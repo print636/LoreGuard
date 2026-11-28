@@ -1,4 +1,5 @@
 import path from "node:path";
+import { reviewInputPlanFixture, type PlanRequestFixture } from "./reviewInputPlanFixture";
 import { expect, test, type Page } from "@playwright/test";
 
 const projectId = "guided-status-project";
@@ -76,6 +77,10 @@ type MockState = {
   extraRuns?: Array<typeof baselineRun>;
   secondProject?: boolean;
   holdPreflight?: Promise<void>;
+  planRequests?: number;
+  planFailures?: number;
+  postPlanConflict?: boolean;
+  lastPlanSignature?: string;
   posts: unknown[];
   unexpected: string[];
 };
@@ -123,15 +128,29 @@ async function mockApi(page: Page, state: MockState) {
     else if (path === `/api/v1/analysis-runs/${baselineRun.id}/clarifications`) body = [];
     else if (path === `/api/v1/analysis-runs/${baselineRun.id}/provisional-clues`) body = { items: [], truncated: false };
     else if (path === `/api/v1/analysis-runs/${baselineRun.id}/review-clues`) body = { items: [], truncated: false, unavailable_count: 0 };
+    else if (path === `${root}/analysis-runs/input-plan` && method === "POST") {
+      state.planRequests = (state.planRequests || 0) + 1;
+      if (state.holdPreflight) await state.holdPreflight;
+      if (state.planFailures) {
+        state.planFailures -= 1;
+        await route.fulfill({ status: 503, json: { detail: "用稿清单暂时不可用" } });
+        return;
+      }
+      const input = route.request().postDataJSON() as PlanRequestFixture;
+      const plan = reviewInputPlanFixture(projectId, input, documents, ["canon-1"], () => "draft_excluded_from_background");
+      state.lastPlanSignature = plan.plan_signature;
+      body = plan;
+    }
     else if (path === `${root}/analysis-runs` && method === "POST") {
       state.posts.push(route.request().postDataJSON());
-      await route.fulfill({ status: 503, json: { detail: "mocked run submit; request captured" } });
+      await route.fulfill(state.postPlanConflict
+        ? { status: 409, json: { detail: { code: "review_input_plan_changed", message: "作品资料已变化，请重新核对本次用稿。" } } }
+        : { status: 503, json: { detail: "mocked run submit; request captured" } });
       return;
     }
     else if (path === `${root}/character-baseline-status`) {
       const requestedRunId = url.searchParams.get("baseline_run_id") || "";
       state.statusRequests?.push(requestedRunId);
-      if (state.holdPreflight && (state.statusRequests?.length || 0) > 1) await state.holdPreflight;
       if (requestedRunId !== (state.expectedBaselineRunId || baselineRun.id)) {
         state.unexpected.push(`GET ${path}?baseline_run_id=${requestedRunId}`);
         await route.fulfill({ status: 400, json: { detail: "wrong baseline run" } });
@@ -234,7 +253,8 @@ test("角色深度审查由作者逐次勾选，提交只绑定本次确认的�
   await expect(deep).not.toBeChecked();
   await start.click();
   await expect.poll(() => state.posts.length).toBe(1);
-  expect(state.posts[0]).toEqual({ mode: "draft_review", sensitivity: "balanced", target_document_ids: ["draft-1"] });
+  expect(state.posts[0]).toEqual({ mode: "draft_review", sensitivity: "balanced", target_document_ids: ["draft-1"],
+    expected_review_plan_signature: state.lastPlanSignature });
   await deep.focus();
   await deep.press("Space");
   await expect(deep).toBeChecked();
@@ -246,8 +266,11 @@ test("角色深度审查由作者逐次勾选，提交只绑定本次确认的�
   expect(state.posts[1]).toEqual({
     mode: "draft_review", sensitivity: "balanced", target_document_ids: ["draft-1"],
     character_review_enabled: true, character_baseline_run_id: baselineRun.id,
+    expected_review_plan_signature: state.lastPlanSignature,
   });
-  await expect(deep).not.toBeChecked();
+  // A rejected transport preserves the author's current draft choice; the
+  // earlier reload above still proves a fresh visit defaults the opt-in off.
+  expect(state.posts).toHaveLength(2);
   expect(state.unexpected).toEqual([]);
 });
 
@@ -293,6 +316,7 @@ test("超过百名角色且有待确认候选时仍可选择单章或批量审�
     mode: "draft_review",
     sensitivity: "balanced",
     target_document_ids: ["draft-2"],
+    expected_review_plan_signature: state.lastPlanSignature,
   });
   expect(state.unexpected).toEqual([]);
 });
@@ -398,47 +422,51 @@ test("旧资料的基线晚完成，也不会盖过当前冻结资料的基线",
   expect(state.unexpected).toEqual([]);
 });
 
-test("提交前发现另一标签页撤销最后特征时，刷新卡片且不创建运行", async ({ page }) => {
-  const state: MockState = { posts: [], unexpected: [], statusRequests: [] };
+test("角色确认在预览后失效时，原签名不可启动；重新核对保留选稿", async ({ page }) => {
+  const state: MockState = { accountDeepReview: true, posts: [], unexpected: [], statusRequests: [] };
   await mockApi(page, state);
   await page.goto(`/app/projects/${projectId}/check`);
   const review = page.locator(".guidedReviewLaunch");
-  await expect(review.getByRole("checkbox", { name: /第一章.md/ })).toBeVisible();
-  await review.getByRole("checkbox", { name: /第一章.md/ }).check();
+  const first = review.getByRole("checkbox", { name: /第一章.md/ });
+  const start = review.getByRole("button", { name: /^开始校验/ });
+  await first.check();
+  await expect(start).toBeEnabled();
   state.confirmed = 0;
-  await review.getByRole("button", { name: /^开始校验/ }).click();
-  await expect(review.getByRole("alert")).toContainText("本次没有启动任务");
-  await expect(review).toContainText("项目级角色档案中暂无已确认特征");
-  await expect(review).toContainText("未覆盖角色不会被判为“通过”");
-  await expect(review.getByRole("button", { name: /^开始校验/ })).toBeEnabled();
-  expect(state.statusRequests).toEqual(["baseline-current", "baseline-current"]);
-  expect(state.posts).toEqual([]);
-  state.confirmed = 3;
-  await page.reload();
-  await expect(review.getByRole("checkbox", { name: /第一章.md/ })).toBeChecked();
+  state.postPlanConflict = true;
+  await start.click();
+  await expect(review.getByRole("alert").last()).toContainText("本次没有启动");
+  await expect(start).toBeDisabled();
+  expect(state.posts).toHaveLength(1);
+  expect(state.posts[0]).toMatchObject({ expected_review_plan_signature: state.lastPlanSignature });
+  state.postPlanConflict = false;
+  await review.getByRole("button", { name: "刷新用稿并重新核对" }).click();
+  await expect(first).toBeChecked();
+  await expect(start).toBeEnabled();
+  expect(state.posts).toHaveLength(1);
   expect(state.unexpected).toEqual([]);
 });
 
-test("提交前基线查询断线时保留选稿、不提交任务，并提供重试路径", async ({ page }) => {
-  const state: MockState = { posts: [], unexpected: [], statusRequests: [] };
+test("用稿预览断线时保留选稿、不提交任务，并可重新读取", async ({ page }) => {
+  const state: MockState = { planFailures: 1, posts: [], unexpected: [], statusRequests: [] };
   await mockApi(page, state);
   await page.goto(`/app/projects/${projectId}/check`);
   const review = page.locator(".guidedReviewLaunch");
-  await expect(review.getByRole("checkbox", { name: /第一章.md/ })).toBeVisible();
-  await review.getByRole("checkbox", { name: /第一章.md/ }).check();
-  state.statusFailures = 1;
-  await review.getByRole("button", { name: /^开始校验/ }).click();
-  await expect(review.getByRole("alert").last()).toContainText("提交前复核失败，本次没有启动任务");
-  await expect(review.getByRole("button", { name: /^开始校验/ })).toBeEnabled();
+  const first = review.getByRole("checkbox", { name: /第一章.md/ });
+  const start = review.getByRole("button", { name: /^开始校验/ });
+  await first.check();
+  await expect(review.getByRole("alert").last()).toBeVisible();
+  await expect(first).toBeChecked();
+  await expect(start).toBeDisabled();
   expect(state.posts).toEqual([]);
-  await review.getByRole("button", { name: "重试读取基线状态" }).click();
-  await expect(review.getByRole("checkbox", { name: /第一章.md/ })).toBeChecked();
-  await expect(review.getByRole("button", { name: /^开始校验/ })).toBeEnabled();
-  expect(state.statusRequests).toEqual(["baseline-current", "baseline-current", "baseline-current"]);
+  await review.getByRole("button", { name: "重试核对用稿" }).click();
+  await expect(first).toBeChecked();
+  await expect(start).toBeEnabled();
+  expect(state.planRequests).toBe(2);
+  expect(state.posts).toEqual([]);
   expect(state.unexpected).toEqual([]);
 });
 
-test("提交前复核未返回就切换项目时，旧请求不能提交或锁住新项目", async ({ page }) => {
+test("用稿预览未返回就切换项目时，旧请求不能提交或锁住新项目", async ({ page }) => {
   let releasePreflight!: () => void;
   const holdPreflight = new Promise<void>((resolve) => { releasePreflight = resolve; });
   const state: MockState = {
@@ -449,9 +477,8 @@ test("提交前复核未返回就切换项目时，旧请求不能提交或锁�
   const review = page.locator(".guidedReviewLaunch");
   await expect(review.getByRole("checkbox", { name: /第一章.md/ })).toBeVisible();
   await review.getByRole("checkbox", { name: /第一章.md/ }).check();
-  await review.getByRole("button", { name: /^开始校验/ }).click();
-  await expect(review.getByRole("button", { name: "正在复核角色基线…" })).toBeDisabled();
-  await expect.poll(() => state.statusRequests?.length).toBe(2);
+  await expect(review.getByRole("button", { name: /^开始校验/ })).toBeDisabled();
+  await expect.poll(() => state.planRequests).toBe(1);
 
   // Same-view route switch reuses the React workspace instead of reloading it.
   await page.evaluate((nextProjectId) => {

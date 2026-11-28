@@ -1,4 +1,5 @@
 import { fulfillLegacyMaterialImpact, fulfillLegacyRunCatalog } from "./materialImpactFixture";
+import { reviewInputPlanFixture, type PlanRequestFixture } from "./reviewInputPlanFixture";
 import { expect, test, type Page } from "@playwright/test";
 
 const projectId = "draft-only-project";
@@ -49,7 +50,8 @@ type MockState = {
   documentReads: number;
   unexpected: string[];
   postFormalConflict?: boolean;
-  mutateOnPreflight?: () => void;
+  mutateOnPlan?: () => void;
+  lastPlanSignature?: string;
   completedRun?: Record<string, unknown>;
 };
 
@@ -74,7 +76,6 @@ async function mockApi(page: Page, state: MockState) {
     };
     else if (path === `${projectRoot}/documents`) {
       state.documentReads += 1;
-      if (state.documentReads > 1) state.mutateOnPreflight?.();
       body = state.documents.map((item) => ({
         ...item,
         project_id: projectId,
@@ -82,6 +83,24 @@ async function mockApi(page: Page, state: MockState) {
         content: "原创剧情正文。",
         story_scope: "main",
       }));
+    }
+    else if (path === `${projectRoot}/analysis-runs/input-plan` && method === "POST") {
+      state.mutateOnPlan?.();
+      const input = route.request().postDataJSON() as PlanRequestFixture;
+      if (input.no_formal_context_expected && state.documents.some(doc => doc.id === "new-setting")) {
+        await route.fulfill({ status: 409, json: { detail: { code: "formal_context_present", message: "项目已有正式资料，请刷新后核对。" } } });
+        return;
+      }
+      if (input.target_document_ids.some(id => !state.documents.some(doc => doc.id === id && doc.active))) {
+        await route.fulfill({ status: 404, json: { detail: "目标文档不存在" } });
+        return;
+      }
+      const backgrounds = state.documents.some(doc => doc.id === "published-first") ? ["published-first"] : [];
+      const plan = reviewInputPlanFixture(projectId, input, state.documents, backgrounds, doc =>
+        doc.id === "old-setting" ? "retired_document" : doc.document_role === "reference" ?
+          "not_authority_or_published_history" : "draft_excluded_from_background");
+      state.lastPlanSignature = plan.plan_signature;
+      body = plan;
     }
     else if (path === `${projectRoot}/analysis-runs` && method === "GET") {
       body = state.completedRun ? [state.completedRun] : [];
@@ -91,7 +110,7 @@ async function mockApi(page: Page, state: MockState) {
       await route.fulfill({
         status: 409,
         json: state.postFormalConflict
-          ? { detail: { code: "formal_context_present", message: "formal context changed", blocking_documents: [] } }
+          ? { detail: { code: "review_input_plan_changed", message: "作品资料已变化，请重新核对本次用稿。" } }
           : { detail: "mocked submission; request captured" },
       });
       return;
@@ -148,8 +167,9 @@ test("没有正式设定的项目可显式选稿自检，已确认退役和参�
     mode: "draft_review", sensitivity: "balanced",
     target_document_ids: ["first-draft"],
     no_formal_context_expected: true,
+    expected_review_plan_signature: state.lastPlanSignature,
   }]);
-  expect(state.documentReads).toBeGreaterThanOrEqual(2);
+  expect(state.lastPlanSignature).toMatch(/^[a-f0-9]{64}$/);
   expect(state.unexpected).toEqual([]);
 });
 
@@ -174,7 +194,7 @@ test("待确认正式设定及已发布历史阻止零背景入口", async ({ pa
   expect(state.unexpected).toEqual([]);
 });
 
-test("提交前刷新发现新增正式资料或新稿版本变化时不发起分析", async ({ page }) => {
+test("读取用稿发现新增正式资料或原稿失效时，禁止发起分析", async ({ page }) => {
   const state: MockState = {
     documents: [document("draft", "chapter", "draft")],
     posts: [], documentReads: 0, unexpected: [],
@@ -183,19 +203,18 @@ test("提交前刷新发现新增正式资料或新稿版本变化时不发起�
   await page.goto(`/app/projects/${projectId}/check`);
   const review = page.locator(".guidedReviewLaunch");
   const start = review.getByRole("button", { name: /^开始校验/ });
+  state.mutateOnPlan = () => { state.documents.push(document("new-setting", "canon", "unknown", "unresolved")); };
   await review.getByRole("checkbox", { name: /draft.md/ }).check();
-  state.mutateOnPreflight = () => state.documents.push(document("new-setting", "canon", "unknown", "unresolved"));
-  await start.click();
-  await expect(review.getByRole("alert")).toContainText("项目已有正式资料");
+  await expect(review.getByRole("alert").last()).toBeVisible();
+  await expect(start).toBeDisabled();
   expect(state.posts).toEqual([]);
 
   state.documents = [document("draft", "chapter", "draft")];
-  state.mutateOnPreflight = undefined;
+  state.mutateOnPlan = () => { state.documents = [{ ...document("draft-new", "chapter", "draft"), version: 2 }]; };
   await page.reload();
   await expect(review.getByRole("checkbox", { name: /draft.md/ })).toBeChecked();
-  state.mutateOnPreflight = () => { state.documents[0] = { ...state.documents[0], version: 2 }; };
-  await start.click();
-  await expect(review.getByRole("alert")).toContainText("所选新稿的版本或资料状态已变化");
+  await expect(review.getByRole("alert").last()).toBeVisible();
+  await expect(start).toBeDisabled();
   expect(state.posts).toEqual([]);
   expect(state.unexpected).toEqual([]);
 });
@@ -216,7 +235,10 @@ test("服务端在提交瞬间检测到正式资料竞态时展示恢复指引�
   await expect(start).toBeEnabled();
   await start.focus();
   await start.press("Enter");
-  await expect(review.getByRole("alert")).toContainText("项目新增了正式资料");
+  await expect(review.getByRole("alert").last()).toContainText("本次没有启动");
+  await expect(review.getByRole("button", { name: "刷新用稿并重新核对" })).toBeVisible();
+  await expect(start).toBeDisabled();
+  expect(state.posts).toHaveLength(1);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
   expect(state.unexpected).toEqual([]);
 });
@@ -241,8 +263,9 @@ test("首章发布后即使没有角色基线，仍可用已确认历史审查�
   await expect.poll(() => state.posts.length).toBe(1);
   expect(state.posts[0]).toEqual({
     mode: "draft_review", sensitivity: "balanced", target_document_ids: ["next-draft"],
+    expected_review_plan_signature: state.lastPlanSignature,
   });
-  expect(state.documentReads).toBeGreaterThanOrEqual(2);
+  expect(state.lastPlanSignature).toMatch(/^[a-f0-9]{64}$/);
   expect(state.unexpected).toEqual([]);
 });
 
