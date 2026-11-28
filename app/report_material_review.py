@@ -98,7 +98,26 @@ def _comparisons(row, receipt, sources) -> list[dict] | None:
             "evidence_indices": sorted({by_handle[h]["evidence_index"] for h in handles}),
             "opinion": event["verdict"],
         })
-    return comparisons if covered == current else None
+    if covered != current:
+        return None
+    # The receipt associates G/X with this adjudication, not an individual
+    # event group. Label an explanation source only when there is one
+    # explained event, one current observation, and one unshared support.
+    if (len(events) == len(current) == 1
+            and row.extra.get("judgement") == "explained"
+            and row.extra.get("final_outcome") == "needs_confirmation"):
+        event = events[0]
+        if (event["verdict"] == "explained"
+                and event.get("actor_match") == event.get("trait_match") == "same"
+                and event.get("actuality") == "actual"
+                and event.get("object_match") in ("same", "not_applicable")
+                and event.get("situation_match") in ("same", "not_applicable")
+                and all(ref.get("role") in ("B", "C", "G", "X", "P") for ref in refs)):
+            support_indices = {ref["evidence_index"] for ref in refs if ref["role"] in ("G", "X")}
+            other_indices = {ref["evidence_index"] for ref in refs if ref["role"] in ("B", "C", "P")}
+            if len(support_indices) == 1 and support_indices.isdisjoint(other_indices):
+                comparisons[0]["explanation_evidence_index"], = support_indices
+    return comparisons
 
 
 def _located_gap(gap, sources):

@@ -436,6 +436,87 @@ def test_material_review_keeps_opinion_and_unresolved_sources_in_one_read_only_c
     assert _get(state, kind="material_gap", item=state.formal).status_code == 404
 
 
+@pytest.mark.parametrize("variant", (
+    "exception", "growth", "no_support", "unclear_event", "outside", "mismatched_judgement",
+    "two_events", "two_supports", "shared_current", "shared_possible", "forged_source",
+))
+def test_report_labels_only_a_unique_verified_explanation_for_one_current_event(evidence_api, variant):
+    state = evidence_api
+    metadata, gap = _attach_material_review(state)
+    receipt = metadata["reviewed_events"]
+    refs = receipt["evidence_refs"]
+    event = receipt["events"][0]
+    event.update(verdict="explained", object_match="same")
+    with state.sessions() as db:
+        row = db.get(IssueRow, state.trait_review.id)
+        evidence = list(row.evidence)
+
+        def add_ref(role, handle, line=None, *, index=None):
+            if index is None:
+                index = len(evidence)
+                evidence.append(_span(state.frozen, line))
+            span = evidence[index]
+            ref = {
+                "handle": handle, "role": role, "evidence_index": index, "response_index": len(refs),
+                "source_input_id_sha256": _hash(state.frozen.id), "document_name": span["document_name"],
+                "document_version": state.frozen.document_version, "content_sha256": state.frozen.content_sha256,
+                "line_start": span["line_start"], "line_end": span["line_end"], "text_sha256": _hash(span["text"]),
+                **({"observation_id_sha256": "b" * 64} if role == "C" else {}),
+            }
+            refs.append(ref)
+            return ref
+
+        if variant == "growth":
+            add_ref("G", "G01", 17)
+        elif variant == "shared_current":
+            add_ref("X", "X01", index=1)
+        elif variant != "no_support":
+            support = add_ref("X", "X01", 17)
+            if variant == "shared_possible":
+                add_ref("P", "P01", index=support["evidence_index"])
+            elif variant == "two_supports":
+                add_ref("X", "X02", 18)
+            elif variant == "forged_source":
+                support["content_sha256"] = "0" * 64
+        if variant == "unclear_event":
+            event["actor_match"] = "unclear"
+        elif variant == "outside":
+            event["situation_match"] = "different"
+        elif variant == "two_events":
+            other = add_ref("C", "C02", 18)
+            receipt["events"].append({**event, "current_citations": ["C02"],
+                "event_group_id": _reviewed_event_group_id(_hash(state.candidate.id), "reading_fixture", [other])})
+        row.evidence = evidence
+        row.extra = {
+            **metadata, "judgement": "contradicts" if variant == "mismatched_judgement" else "explained",
+            "reviewed_events": receipt, "review_citation_refs": [
+                {key: ref[key] for key in ("handle", "role", "evidence_index", "response_index")} for ref in refs
+            ], "material_review_v1": material_review_payload(case_id="cdc_" + "b" * 32,
+                candidate_id=state.candidate.id, reviewed_events=receipt, gaps=[gap]),
+        }
+        db.commit()
+
+    with _read_only(state):
+        response = state.client.get(f"/api/v1/analysis-runs/{state.run.id}/review-clues")
+    assert response.status_code == 200, response.text
+    item = next(row for row in response.json()["items"] if row["id"] == state.trait_review.id)
+    assert item["metadata"]["final_outcome"] == "needs_confirmation"
+    if variant == "forged_source":
+        # The existing material-ledger check rejects corrupt source snapshots.
+        assert "material_review" not in item
+        return
+    review = item["material_review"]
+    assert review["gaps"][0]["count"] == gap["count"]
+    expected = {"evidence_indices": [1], "opinion": "explained"}
+    if variant in {"exception", "growth"}:
+        expected["explanation_evidence_index"] = 2
+        result = _get(state, kind="review_clue", item=state.trait_review, evidence_index=2)
+        assert result.status_code == 200 and result.json()["reference"]["text"] == item["evidence"][2]["text"]
+    assert review["comparisons"][0] == expected
+    if variant == "two_events":
+        assert review["comparisons"][1] == {"evidence_indices": [3], "opinion": "explained"}
+
+
 def test_material_gap_corruption_never_creates_a_source_location_or_hides_the_clue(evidence_api):
     state = evidence_api
     metadata, gap = _attach_material_review(state)
