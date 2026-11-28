@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from hashlib import sha256
 from typing import Any, Literal
@@ -117,6 +117,8 @@ def _confirmed_source(
     reference: dict[str, Any], evidence_index: int,
     verified_evidence: dict[str, frozenset] | None,
     cache: dict | None = None,
+    *,
+    required_input_id: str | None = None,
 ) -> tuple[AnalysisRunInputRow | None, TraitEvidenceInput | None]:
     metadata = row.extra if isinstance(row.extra, dict) else {}
     candidate_id = metadata.get("confirmed_candidate_id")
@@ -173,6 +175,10 @@ def _confirmed_source(
     if not matches or len({span.model_dump_json() for span in matches}) != 1:
         _snapshot_unavailable()
     binding = matches[0]
+    if required_input_id is not None and binding.input_id != required_input_id:
+        # A selected same-name input (or even an identical excerpt) does not
+        # give this packet permission to open the historical source body.
+        _snapshot_unavailable()
     return _confirmed_input(db, run, workspace_id, binding), binding
 
 
@@ -388,9 +394,12 @@ def build_report_evidence_preview(
     item_id: str, evidence_index: int, offset: int | None, limit: int,
     safe_review_clue_payload: Callable[..., dict | None],
     cache: dict | None = None,
+    allowed_run_inputs: Mapping[str, AnalysisRunInputRow] | None = None,
 ) -> dict[str, Any]:
     """Resolve report-owned evidence against immutable bodies using SELECT only."""
     binding = None
+    if allowed_run_inputs is not None and kind != "issue":
+        raise ValueError("selected export inputs only apply to formal issue evidence")
     if kind == "record":
         row = db.scalar(select(AnalysisRecordRow).where(
             AnalysisRecordRow.run_id == run.id, AnalysisRecordRow.id == item_id,
@@ -428,6 +437,11 @@ def build_report_evidence_preview(
         if row is None or not isinstance(row.evidence, list) or evidence_index >= len(row.evidence):
             _not_found()
         reference = _reference(row.evidence[evidence_index])
+        allowed_input = None
+        if allowed_run_inputs is not None:
+            allowed_input = allowed_run_inputs.get(reference["document_id"])
+            if allowed_input is None or allowed_input.run_id != run.id:
+                _snapshot_unavailable(missing=True)
         verified_evidence = None
         if kind == "review_clue":
             try:
@@ -443,9 +457,10 @@ def build_report_evidence_preview(
                 _not_found()
         source, binding = _confirmed_source(
             db, run, workspace_id, row, reference, evidence_index, verified_evidence, cache,
+            required_input_id=allowed_input.id if allowed_input is not None else None,
         )
         if binding is None:
-            source = db.scalar(select(AnalysisRunInputRow).where(
+            source = allowed_input if allowed_input is not None else db.scalar(select(AnalysisRunInputRow).where(
                 AnalysisRunInputRow.run_id == run.id,
                 AnalysisRunInputRow.document_id == reference["document_id"],
             ))

@@ -163,6 +163,8 @@ from .provider import (
 )
 from .rate_limit import SlidingWindowLimiter, WriteRateLimitMiddleware
 from .report_export import render_markdown_report
+from .revision_packet_export import RevisionPacketIn, build_revision_packet_zip
+from .source_materials_export import SOURCE_MATERIAL_HEADERS, SourceMaterialsUnavailable
 from .runtime_provenance import safe_runtime_provenance
 from .execution_timing import EXECUTION_LIMITS_KEY, execution_limits_payload
 from .run_comparison import (
@@ -256,6 +258,11 @@ async def account_provider_no_store(request, call_next):
         and request.url.path.endswith("/metadata")
     ):
         response.headers.update(PROJECT_METADATA_NO_STORE_HEADERS)
+    if (
+        request.url.path.startswith("/api/v1/analysis-runs/")
+        and request.url.path.endswith("/revision-packet.zip")
+    ):
+        response.headers.update(SOURCE_MATERIAL_HEADERS)
     return response
 
 
@@ -7114,8 +7121,7 @@ def export_source_materials(
     document_id: Annotated[list[str], Query(min_length=1, max_length=100)],
     context: AuthContext = Depends(get_auth_context),
 ) -> Response:
-    from .source_materials_export import (SOURCE_MATERIAL_HEADERS, SourceMaterialsUnavailable,
-                                          build_source_materials_zip)
+    from .source_materials_export import build_source_materials_zip
     with SessionLocal() as db:
         run = _run_in_workspace(db, run_id, context.workspace_id)
         if run is None:
@@ -7129,6 +7135,29 @@ def export_source_materials(
             raise HTTPException(exc.status_code, detail=exc.detail, headers=SOURCE_MATERIAL_HEADERS) from None
     return Response(content=archive, media_type="application/zip", headers={
         **SOURCE_MATERIAL_HEADERS, "Content-Disposition": 'attachment; filename="LoreGuard-source-materials.zip"',
+    })
+
+
+@app.post("/api/v1/analysis-runs/{run_id}/revision-packet.zip", response_class=Response)
+def export_revision_packet(
+    run_id: str,
+    selection: RevisionPacketIn,
+    context: AuthContext = Depends(require_csrf),
+) -> Response:
+    with SessionLocal() as db:
+        run = _run_in_workspace(db, run_id, context.workspace_id)
+        if run is None:
+            raise HTTPException(404, detail={"code": "run_not_found", "message": "分析任务不存在"})
+        project = db.get(ProjectRow, run.project_id)
+        try:
+            archive = build_revision_packet_zip(
+                db, run, workspace_id=context.workspace_id, project_name=project.name,
+                selection=selection, safe_review_clue_payload=_safe_review_clue_payload,
+            )
+        except SourceMaterialsUnavailable as exc:
+            raise HTTPException(exc.status_code, detail=exc.detail) from None
+    return Response(content=archive, media_type="application/zip", headers={
+        "Content-Disposition": 'attachment; filename="LoreGuard-revision-packet.zip"',
     })
 
 

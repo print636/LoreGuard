@@ -79,7 +79,7 @@ def _metadata(context, narrative):
     return metadata
 
 
-def _directory(project_name, sources):
+def _directory(project_name, sources, *, has_revision_tasks: bool = False):
     lines = ["# LoreGuard 资料目录", "", f"- 作品：{_inline(project_name)}",
              "- 范围：作者在所选已完成审查中明确勾选的资料；不是整个项目的当前版本。",
              "- 正文均为审查时保存的 UTF-8 文本，未增加版本前言或改写原换行。编号不代表故事时序。",
@@ -113,11 +113,13 @@ def _directory(project_name, sources):
         "- 需要保留 Word 排版时，请在原 Word 文件中编辑后上传；导出的 Markdown 只有解析正文，不会自动转换回原 Word 排版。",
         "- 行号对应 LoreGuard 解析后保存的原文，不是 Word 页码或排版行号。报告引用请按所列版本核对。",
         "- 本包仅含所选本次审查资料；未勾选文稿及此前确认设定的其他来源不在包内，可在报告核对相关引用。",
-        "- 本包不自动附带报告。完整报告请通过原有的报告下载入口另行获取。", ""])
+        ("- 从“修订任务.md”查看所选问题和可核对的原文位置。本包不附完整报告。"
+         if has_revision_tasks else "- 本包不自动附带报告。完整报告请通过原有的报告下载入口另行获取。"), ""])
     return "\n".join(lines).encode("utf-8")
 
 
-def build_source_materials_zip(db, run, *, project_name: str, document_ids: list[str]) -> bytes:
+def load_verified_source_materials(db, run, document_ids: list[str]) -> list:
+    """Load exactly the selected frozen bodies and their verified directory metadata."""
     if run.status != "completed":
         raise SourceMaterialsUnavailable(409, "run_not_completed", "仅已完成的审查可导出当次资料。")
     if (not 1 <= len(document_ids) <= MAX_SOURCE_MATERIALS or len(set(document_ids)) != len(document_ids)
@@ -162,11 +164,22 @@ def build_source_materials_zip(db, run, *, project_name: str, document_ids: list
     if failures:
         raise SourceMaterialsUnavailable(409, "source_materials_unavailable",
             "部分所选资料的原文或身份无法核验；未生成不完整资料包，也未改用当前新版。", failures)
+    return sources
+
+
+def pack_source_materials(project_name: str, sources: list, *, revision_tasks: bytes | None = None) -> bytes:
+    entries = [("资料目录.md", _directory(project_name, sources, has_revision_tasks=revision_tasks is not None))]
+    if revision_tasks is not None:
+        entries.append(("修订任务.md", revision_tasks))
+    entries.extend((name, body) for name, _, _, body in sources)
     out = BytesIO()
     with ZipFile(out, mode="w", compression=ZIP_DEFLATED) as archive:
-        for filename, data in [("资料目录.md", _directory(project_name, sources)),
-                               *((name, body) for name, _, _, body in sources)]:
+        for filename, data in entries:
             info = ZipInfo(filename, date_time=(1980, 1, 1, 0, 0, 0))
             info.compress_type = ZIP_DEFLATED
             archive.writestr(info, data)
     return out.getvalue()
+
+
+def build_source_materials_zip(db, run, *, project_name: str, document_ids: list[str]) -> bytes:
+    return pack_source_materials(project_name, load_verified_source_materials(db, run, document_ids))
