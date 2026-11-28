@@ -6401,6 +6401,23 @@ def get_run(
         return serialize_run(row, db)
 
 
+@app.get("/api/v1/analysis-runs/{run_id}/relations")
+def get_analysis_run_relations(
+    run_id: str,
+    response: Response,
+    context: AuthContext = Depends(get_auth_context),
+) -> dict:
+    from .run_relations import RunRelationsNotFound, build_run_relations
+
+    headers = {"Cache-Control": "private, no-store"}
+    response.headers.update(headers)
+    with SessionLocal() as db:
+        try:
+            return build_run_relations(db, run_id=run_id, workspace_id=context.workspace_id)
+        except RunRelationsNotFound:
+            raise HTTPException(404, "分析任务不存在", headers=headers) from None
+
+
 @app.get("/api/v1/projects/{project_id}/analysis-runs")
 def list_analysis_runs(
     project_id: str,
