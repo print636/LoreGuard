@@ -3,13 +3,34 @@ import assert from "node:assert/strict";
 import { ApiError } from "../src/api/client.ts";
 import {
   appendImportEntries, emptyImportDefaults, importBatchEntries, importContextFields,
-  frozenImportReplacement, importCounts, importFailure, updateImportEntry, verifiedImportReceipt,
+  frozenImportReplacement, importCounts, importFailure, importedReviewStatus, updateImportEntry, verifiedImportReceipt,
 } from "../src/features/imports/importQueueModel.ts";
 
 const files = [
   { name: "设定.docx", size: 140, lastModified: 10 },
   { name: "chapter.json", size: 230, lastModified: 20 },
 ];
+
+test("import queue progress is tied to the exact receipt and checked context, not to opening a document", () => {
+  const receipt = { id: "received", project_id: "project", name: "已导入.md", version: 1 };
+  const row = { ...receipt, active: true, document_role: "chapter" };
+  const context = { resolution_state: "unresolved", publication_status: "draft", revision: 0,
+    scope: { schema_version: 1, timeline_key: "main" } };
+  const unknown = "暂未核实资料身份和发布状态";
+  assert.equal(importedReviewStatus("project", receipt, row), unknown);
+  assert.equal(importedReviewStatus("project", receipt, { ...row, narrative_context: { resolution_state: "confirmed" } }), unknown);
+  assert.equal(importedReviewStatus("project", receipt, { ...row, narrative_context: context }), "资料身份尚未确认");
+  const confirmed = { ...row, narrative_context: { ...context, resolution_state: "confirmed", revision: 1 } };
+  const published = { ...row, narrative_context: { ...confirmed.narrative_context, publication_status: "published", revision: 2 } };
+  assert.equal(importedReviewStatus("project", receipt, confirmed), "资料身份已确认 · 草稿未发布");
+  assert.equal(importedReviewStatus("project", receipt, { ...confirmed, document_role: "character_profile" }), "资料身份已确认");
+  assert.equal(importedReviewStatus("project", receipt, confirmed, published), "本次导入版：已发布");
+  assert.equal(importedReviewStatus("project", receipt, undefined, published), "本次导入版：已发布");
+  assert.equal(importedReviewStatus("project", receipt, { ...published, active: false }, confirmed), "本次导入版：已发布 · 此导入版已是历史修订");
+  assert.equal(importedReviewStatus("project", receipt, { ...published, id: "new", version: 2 }, { ...published, version: 2 }), unknown);
+  assert.equal(importedReviewStatus("project", receipt, { ...published, project_id: "elsewhere" }, { ...published, project_id: "elsewhere" }), unknown);
+  assert.equal(importedReviewStatus("elsewhere", receipt, published, published), unknown);
+});
 function seeded() { let sequence = 0; return appendImportEntries([], files, emptyImportDefaults, () => `operation-${++sequence}`).entries; }
 
 test("queued file defaults do not override the server's existing document role, scope or JSON bytes", () => {

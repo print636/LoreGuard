@@ -60,7 +60,7 @@ import {
 } from "./uploadFormats";
 import ImportQueuePanel from "./features/imports/ImportQueuePanel";
 import ImportedDocumentReview from "./features/imports/ImportedDocumentReview";
-import type { ImportEntry, ImportReceipt } from "./features/imports/importQueueModel";
+import { importedReviewStatus, type ImportEntry, type ImportReceipt, type ImportReviewStateSource } from "./features/imports/importQueueModel";
 import { useImportQueue } from "./features/imports/useImportQueue";
 import ProjectMetadataEditor from "./features/projects/ProjectMetadataEditor";
 import { GuidedStorySampleGuide } from "./features/projects/GuidedStorySample";
@@ -466,6 +466,7 @@ export default function App({ identity, onLoggedOut }: AppProps) {
   const [runs, setRuns] = useState<RunInfo[]>([]);
   const [replaceId, setReplaceId] = useState("");
   const importQueue = useImportQueue(`workspace:${identity.user.id}:${identity.workspace.id}:${project}`);
+  const [importReviewWrites, setImportReviewWrites] = useState<{ owner: string; rows: Map<string, ImportReviewStateSource> } | null>(null);
   const importReviewScope = JSON.stringify([identity.user.id, identity.workspace.id, project, routedProjectId, activeView]);
   const importReviewScopeRef = useRef(importReviewScope);
   importReviewScopeRef.current = importReviewScope;
@@ -1422,6 +1423,30 @@ export default function App({ identity, onLoggedOut }: AppProps) {
       ),
     );
   }
+
+  function importReviewStatusFor(receipt: ImportReceipt) {
+    const listed = docs.find(row => row.project_id === project && row.id === receipt.id && row.version === receipt.version);
+    const saved = importReviewWrites?.owner === sourceSearchOwner
+      ? importReviewWrites.rows.get(JSON.stringify([receipt.id, receipt.version])) : undefined;
+    return importedReviewStatus(project, receipt, listed, saved);
+  }
+
+  function applyImportedNarrativeContext(id: string, role: DocumentRole, context: NarrativeContext) {
+    const receipt = currentImportReview?.receipt;
+    if (!receipt || receipt.id !== id || receipt.project_id !== project ||
+      currentImportReviewRef.current !== currentImportReview || sourceSearchOwnerRef.current !== sourceSearchOwner) return;
+    applyNarrativeContext(id, role, context);
+    // The precise preview can be reachable even when the directory refresh failed.
+    // Keep only verified write results in this view's memory, not whole source documents.
+    const key = JSON.stringify([receipt.id, receipt.version]);
+    setImportReviewWrites(previous => {
+      const rows = new Map(previous?.owner === sourceSearchOwner ? previous.rows : undefined);
+      rows.delete(key);
+      rows.set(key, { id, project_id: project, version: receipt.version, document_role: role, narrative_context: context });
+      if (rows.size > 64) rows.delete(rows.keys().next().value!);
+      return { owner: sourceSearchOwner, rows };
+    });
+  }
   async function demo(kind: "simple" | "advanced") {
     const approval = contextLeaveGuardRef.current?.();
     if (approval === null) return;
@@ -1914,6 +1939,7 @@ export default function App({ identity, onLoggedOut }: AppProps) {
 
   useEffect(() => {
     setSourceSearchMemory(previous => previous?.owner !== sourceSearchOwner ? null : previous);
+    setImportReviewWrites(previous => previous?.owner !== sourceSearchOwner ? null : previous);
   }, [sourceSearchOwner]);
   useEffect(() => {
     setImportReviewSelection(previous => previous?.scope === importReviewScope ? previous : null);
@@ -2334,14 +2360,14 @@ export default function App({ identity, onLoggedOut }: AppProps) {
                   <p className="contextHint">
                     支持 {supportedUploadLabel}。{docxImportBoundary} 上方选项只决定新选文件的默认设置，已有队列可逐文件调整。上传后请在下方核对资料身份，系统不会根据文件名冒充 AI 判断。
                   </p>
-                  <ImportQueuePanel entries={importQueue.entries} busy={importQueue.busy} notice={importQueue.notice} replacements={docs.filter((row) => row.active).map((row) => ({ id: row.id, name: row.name, version: row.version }))} onEdit={importQueue.edit} onRemove={importQueue.remove} onClearCompleted={importQueue.clearCompleted} onRetry={(id) => void uploadDocuments(id)} onCheckDocuments={() => document.getElementById("document-library-title")?.scrollIntoView({ block: "start" })} onReviewImported={project && routedProjectId === project ? openImportedReview : undefined} />
+                  <ImportQueuePanel entries={importQueue.entries} busy={importQueue.busy} notice={importQueue.notice} replacements={docs.filter((row) => row.active).map((row) => ({ id: row.id, name: row.name, version: row.version }))} onEdit={importQueue.edit} onRemove={importQueue.remove} onClearCompleted={importQueue.clearCompleted} onRetry={(id) => void uploadDocuments(id)} onCheckDocuments={() => document.getElementById("document-library-title")?.scrollIntoView({ block: "start" })} onReviewImported={project && routedProjectId === project ? openImportedReview : undefined} reviewStatus={project && routedProjectId === project ? importReviewStatusFor : undefined} />
                   {currentImportReview ? <ImportedDocumentReview
                     key={JSON.stringify([currentImportReview.scope, currentImportReview.queueId])}
                     receipt={currentImportReview.receipt}
                     disabled={projectLoading || importQueue.busy}
                     isCurrent={() => currentImportReviewRef.current === currentImportReview}
                     onBack={closeImportedReview}
-                    onContextSaved={applyNarrativeContext}
+                    onContextSaved={applyImportedNarrativeContext}
                     onOpenProvider={() => navigateWorkspace("provider")}
                     onLeaveGuardChange={(guard) => { contextLeaveGuardRef.current = guard; }}
                   /> : project && (

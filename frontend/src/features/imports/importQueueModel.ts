@@ -2,6 +2,7 @@ import type { DocumentRole } from "../../documentContext.ts";
 import { documentContext } from "../../documentContext.ts";
 import { ApiError, createIdempotencyKey } from "../../api/client.ts";
 import { apiErrorDetail } from "../../app/session.ts";
+import { contextRevision, readableNarrativeContext } from "../workflow/guidedReview.ts";
 
 export type ImportStatus = "queued" | "uploading" | "succeeded" | "failed" | "unknown";
 export type ImportReplacement = Readonly<{ id: string; name: string; version: number }>;
@@ -14,6 +15,38 @@ export type ImportDefaults = {
 export type ImportReceipt = { id: string; project_id: string; name: string; version: number; deduplicated?: boolean;
   uploaded_filename?: string; uploaded_format?: string; replaces_document_id?: string | null; replaces_document_version?: number | null;
   upload_metadata_source?: "stored_receipt" | "verified_request" | "current_request" };
+export type ImportReviewStateSource = Pick<ImportReceipt, "id" | "project_id" | "version"> & {
+  active?: boolean;
+  document_role: DocumentRole;
+  narrative_context?: unknown;
+};
+
+export function importedReviewStatus(
+  projectId: string, receipt: ImportReceipt,
+  listed?: ImportReviewStateSource, saved?: ImportReviewStateSource,
+): string {
+  function matches(source?: ImportReviewStateSource): source is ImportReviewStateSource {
+    return Boolean(projectId && receipt.project_id === projectId && source?.project_id === projectId &&
+      source.id === receipt.id && source.version === receipt.version);
+  }
+  const row = matches(listed) ? listed : undefined;
+  const write = matches(saved) ? saved : undefined;
+  const listedContext = readableNarrativeContext(row?.narrative_context) ? row.narrative_context : undefined;
+  const savedContext = readableNarrativeContext(write?.narrative_context) ? write.narrative_context : undefined;
+  const hasFresherWrite = savedContext && (!listedContext || contextRevision(savedContext) > contextRevision(listedContext));
+  const context = hasFresherWrite ? savedContext : listedContext;
+  const role = hasFresherWrite ? write?.document_role : row?.document_role;
+  const historical = row?.active === false ? " · 此导入版已是历史修订" : "";
+  if (!context) return "暂未核实资料身份和发布状态" + historical;
+  if (context.publication_status === "published") {
+    return "本次导入版：已发布" + (context.resolution_state === "confirmed" ? "" : " · 资料身份尚未确认") + historical;
+  }
+  if (context.resolution_state !== "confirmed") return "资料身份尚未确认" + historical;
+  const phase = role === "chapter" && context.publication_status === "draft" ? " · 草稿未发布"
+    : role === "chapter" && context.publication_status === "in_review" ? " · 审阅中，未发布" : "";
+  return "资料身份已确认" + phase + historical;
+}
+
 export type ImportFile = { name: string; size: number; lastModified: number };
 export type ImportEntry<TFile extends ImportFile = File> = ImportDefaults & {
   id: string;

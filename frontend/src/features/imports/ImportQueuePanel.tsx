@@ -1,5 +1,5 @@
 import { documentRoles, type DocumentRole } from "../../documentContext";
-import { importCounts, type ImportDefaults, type ImportEntry, type ImportStatus } from "./importQueueModel";
+import { importCounts, type ImportDefaults, type ImportEntry, type ImportReceipt, type ImportStatus } from "./importQueueModel";
 import "./import-queue.css";
 
 const labels: Record<ImportStatus, string> = { queued: "等待导入", uploading: "上传中", succeeded: "已导入", failed: "导入失败", unknown: "结果待核对" };
@@ -14,10 +14,11 @@ type Props = {
   onRetry: (id: string) => void;
   onCheckDocuments?: () => void;
   onReviewImported?: (entry: ImportEntry, trigger: HTMLButtonElement) => void;
+  reviewStatus?: (receipt: ImportReceipt) => string;
   checkDocumentsHref?: string;
 };
 
-export default function ImportQueuePanel({ entries, busy, notice, replacements, onEdit, onRemove, onClearCompleted, onRetry, onCheckDocuments, onReviewImported, checkDocumentsHref }: Props) {
+export default function ImportQueuePanel({ entries, busy, notice, replacements, onEdit, onRemove, onClearCompleted, onRetry, onCheckDocuments, onReviewImported, reviewStatus, checkDocumentsHref }: Props) {
   const counts = importCounts(entries);
   if (entries.length === 0) return notice ? <p className="importQueueNotice" role="status">{notice}</p> : null;
   return <section className="importQueue" aria-label="文稿导入队列" aria-busy={busy}>
@@ -30,6 +31,7 @@ export default function ImportQueuePanel({ entries, busy, notice, replacements, 
     <ul>
       {entries.map((entry) => {
         const editable = !busy && (entry.status === "queued" || entry.status === "failed");
+        const materialsStatus = entry.status === "succeeded" && entry.receipt && reviewStatus ? reviewStatus(entry.receipt) : "";
         return <li key={entry.id} className={`importQueueItem ${entry.status}`}>
           <div className="importQueueIdentity"><strong title={entry.file.name}>{entry.file.name}</strong><span>{labels[entry.status]}{entry.receipt ? ` · ${entry.receipt.name} v${entry.receipt.version}` : ""}</span></div>
           <div className="importQueueFields">
@@ -47,7 +49,8 @@ export default function ImportQueuePanel({ entries, busy, notice, replacements, 
           {entry.replaceDocumentId && <p className="importQueueMessage importTargetPreview" aria-label="上传目标对应">
             上传文件“{entry.file.name}” → {entry.receipt ? `已保存为“${entry.receipt.name}” · v${entry.receipt.version}` : entry.replacement ? `将更新“${entry.replacement.name}” · v${entry.replacement.version}，保留原文稿名称并保存新版本。` : "原文稿目标未能核对，请重新选择。"}
           </p>}
-          {entry.message && <p className="importQueueMessage" role={entry.status === "failed" || entry.status === "unknown" ? "alert" : undefined}>{entry.message}</p>}
+          {materialsStatus && <p className="importQueueMessage" role="status">{materialsStatus}</p>}
+          {entry.message && (!materialsStatus || entry.receipt?.deduplicated) && <p className="importQueueMessage" role={entry.status === "failed" || entry.status === "unknown" ? "alert" : undefined}>{entry.message}</p>}
           <div className="importQueueActions">
             {entry.status === "succeeded" && entry.receipt && onReviewImported && <button type="button" disabled={busy}
               onClick={(event) => onReviewImported(entry, event.currentTarget)}>核对本次导入版</button>}
