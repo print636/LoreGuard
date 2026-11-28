@@ -1,8 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
-  documentNameKey, documentPreviewPath, filterDocumentGroups, groupDocuments,
-  initialLibraryState, isCurrentPreviewRequest, libraryPage, literalHighlightSegments,
+  activityFilterValue, documentMatchesLibraryFilters, documentNameKey, documentPreviewPath, filterDocumentGroups, groupDocuments,
+  initialLibraryState, isCurrentPreviewRequest, libraryActivityOptions, libraryPage, libraryPlacementLabels, literalHighlightSegments,
   matchingVersions, normalizeDocumentPreview, preferredGroupVersion, publicationLabel,
 } from "../src/features/documents/libraryModel.ts";
 
@@ -55,6 +55,51 @@ test("filters apply to actual matching versions and select a historical version 
   assert.equal(preferredGroupVersion(filtered[0], initialLibraryState("project-1")).id, "doc-current");
   assert.deepEqual(matchingVersions(filtered[0], "canon", "history"), []);
   assert.equal(filterDocumentGroups(groups, { ...filters, roleFilter: "chapter" }).length, 0);
+});
+
+function storyContext(activity, release, resolution = "confirmed") {
+  return { publication_status: "draft", resolution_state: resolution,
+    scope: { schema_version: 1, timeline_key: "main", ...(activity === undefined ? {} : { activity_key: activity }),
+      ...(release ? { release: { key: release, ordinal: 1 } } : {}) } };
+}
+
+test("activity is matched per exact confirmed file revision, independently of release and other filters", () => {
+  const currentB = document({ id: "current-b", narrative_context: storyContext("冬灯", "2.2") });
+  const historicalA = document({ id: "old-a", active: false, version: 1, narrative_context: storyContext("夏灯", "2.1") });
+  const inferred = document({ id: "suggested", name: "夏灯-未确认.md", narrative_context: storyContext("只建议", "2.1", "inferred") });
+  const global = document({ id: "untagged", name: "正式设定.md", document_role: "canon", narrative_context: storyContext(undefined, "2.1") });
+  const legacy = document({ id: "legacy", name: "旧稿无范围.md", narrative_context: { publication_status: "published", resolution_state: "confirmed" } });
+  const other = document({ id: "foreign", project_id: "project-2", narrative_context: storyContext("别的作品", "3.1") });
+  const groups = groupDocuments([currentB, historicalA, inferred, global, legacy, other], "project-1");
+  assert.deepEqual(new Set(libraryActivityOptions(groups)), new Set(["夏灯", "冬灯"]));
+  const state = { ...initialLibraryState("project-1"), activityFilter: activityFilterValue("activity:夏灯") };
+  const onlyA = filterDocumentGroups(groups, state);
+  assert.equal(onlyA.length, 1);
+  assert.equal(preferredGroupVersion(onlyA[0], state).id, historicalA.id);
+  assert.equal(documentMatchesLibraryFilters(currentB, state), false);
+  assert.equal(filterDocumentGroups(groups, { ...state, versionFilter: "current" }).length, 0);
+  assert.equal(filterDocumentGroups(groups, { ...state, roleFilter: "canon" }).length, 0);
+  assert.deepEqual(filterDocumentGroups(groups, { ...state, activityFilter: "untagged" }).map(group => group.name), [global.name]);
+  assert.deepEqual(new Set(filterDocumentGroups(groups, { ...state, activityFilter: "pending" }).map(group => group.name)), new Set([inferred.name, legacy.name]));
+  assert.deepEqual(libraryPlacementLabels(historicalA), { activity: "活动：夏灯", release: "2.1" });
+  assert.deepEqual(libraryPlacementLabels(global), { activity: "已确认 · 未标活动", release: "2.1" });
+  assert.equal(libraryPlacementLabels(inferred).activity, "资料身份未确认");
+  assert.equal(activityFilterValue("activity:all"), "activity:all");
+  assert.equal(activityFilterValue("activity:夏灯\n"), "all");
+});
+
+test("exact document preview retains only verified activity and release labels, not candidate/private scope fields", () => {
+  const raw = preview();
+  raw.document.narrative_context = storyContext("夏灯", "2.1");
+  raw.document.narrative_context.scope.unexpected = "private";
+  const projected = normalizeDocumentPreview(raw, request()).document;
+  assert.deepEqual(libraryPlacementLabels(projected), { activity: "活动：夏灯", release: "2.1" });
+  assert.equal("unexpected" in projected.narrative_context.scope, false);
+  raw.document.narrative_context.resolution_state = "inferred";
+  assert.match(libraryPlacementLabels(normalizeDocumentPreview(raw, request()).document).activity, /未确认/);
+  raw.document.narrative_context.resolution_state = "confirmed";
+  raw.document.narrative_context.scope.timeline_key = "";
+  assert.match(libraryPlacementLabels(normalizeDocumentPreview(raw, request()).document).activity, /未确认/);
 });
 
 test("logical manuscripts paginate at 20, clamp empty and obsolete pages, and keep every manuscript reachable", () => {

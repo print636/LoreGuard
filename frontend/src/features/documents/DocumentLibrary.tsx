@@ -5,8 +5,8 @@ import { revealWorkbenchTarget } from "../workbench/revealTarget";
 import ProjectSourceSearch from "./ProjectSourceSearch";
 import { sourceHitKey, sourceSearchReturn, type SourceSearchHit, type SourceSearchState } from "./sourceSearchModel";
 import {
-  documentPreviewPath, filterDocumentGroups, groupDocuments, initialLibraryState,
-  isCurrentPreviewRequest, libraryPage, literalHighlightSegments,
+  activityFilterValue, documentMatchesLibraryFilters, documentPreviewPath, filterDocumentGroups, groupDocuments, initialLibraryState,
+  isCurrentPreviewRequest, libraryActivityOptions, libraryPage, libraryPlacementLabels, literalHighlightSegments,
   normalizeDocumentPreview, preferredGroupVersion, PREVIEW_PAGE_SIZE,
   PREVIEW_QUERY_LIMIT, publicationLabel,
   type DocumentPreview, type LibraryDocument, type LibraryState,
@@ -65,7 +65,9 @@ export default function DocumentLibrary({ projectId, documents, loading, state: 
   previewCallback.current = onPreview;
   const state = savedState.projectId === projectId ? savedState : initialLibraryState(projectId);
   const groups = useMemo(() => groupDocuments(documents, projectId), [documents, projectId]);
-  const filtered = useMemo(() => filterDocumentGroups(groups, state), [groups, state.appliedFilenameQuery, state.roleFilter, state.versionFilter]);
+  const filtered = useMemo(() => filterDocumentGroups(groups, state), [groups, state.appliedFilenameQuery, state.roleFilter, state.versionFilter, state.activityFilter]);
+  const activityOptions = useMemo(() => libraryActivityOptions(groups), [groups]);
+  const activeActivityKey = state.activityFilter.startsWith("activity:") ? state.activityFilter.slice("activity:".length) : null;
   const page = libraryPage(filtered, state.page);
   const searchHit = readerOnly ? null : sourceSearch?.hit ?? null;
   const hit = searchHit?.item;
@@ -79,14 +81,14 @@ export default function DocumentLibrary({ projectId, documents, loading, state: 
   const readerOffset = searchHit?.offset ?? state.offset;
   const readerQuery = hit ? "" : state.appliedQuery;
   const listedActive = hit ? undefined : listedSelection?.active;
-  const listedPublication = hit ? undefined : listedSelection?.narrative_context?.publication_status;
+  const listedContext = hit ? undefined : listedSelection?.narrative_context;
   const request = useMemo<PreviewRequest | null>(() => !loading && selected && selected.project_id === projectId ? {
     projectId, documentId: selected.id, version: selected.version, name: selected.name,
     offset: readerOffset, limit: PREVIEW_PAGE_SIZE, query: readerQuery,
     ...(hit ? { expectedContentSha256: hit.content_sha256, expectedSourceLine: hit.line_number,
       expectedSourceExcerpt: hit.excerpt, expectedSourceExcerptIsPartial: hit.excerpt_has_before || hit.excerpt_has_after } : {}),
   } : null, [loading, projectId, selected?.id, selected?.project_id, selected?.version, selected?.name,
-    listedActive, listedPublication, readerOffset, readerQuery, hit]);
+    listedActive, listedContext, readerOffset, readerQuery, hit]);
   const [reader, setReader] = useState<ReaderState>({ request: null, status: "idle", preview: null, error: "" });
   const [retry, setRetry] = useState(0);
   const requestSequence = useRef(0);
@@ -225,7 +227,9 @@ export default function DocumentLibrary({ projectId, documents, loading, state: 
     return () => { disposed = true; controller.abort(); clearTimeout(timeout); };
   }, [request, retry]);
 
-  const hasFilters = Boolean(state.appliedFilenameQuery || state.roleFilter !== "all" || state.versionFilter !== "all");
+  const hasFilters = Boolean(state.appliedFilenameQuery || state.roleFilter !== "all" || state.versionFilter !== "all" || state.activityFilter !== "all");
+  const metadataPlacement = metadata ? libraryPlacementLabels(metadata) : null;
+  const outsideCatalogFilter = !hit && !readerOnly && Boolean(metadata && !documentMatchesLibraryFilters(metadata, state));
   const currentVersion = selectedGroup?.current;
   const canCompare = Boolean(listedSelection && !listedSelection.active && currentVersion && currentVersion.id !== listedSelection.id &&
     (!hit || preview?.document.active === false));
@@ -261,34 +265,51 @@ export default function DocumentLibrary({ projectId, documents, loading, state: 
                 {documentRoles.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
               </select>
             </label>
-            <label htmlFor="library-version-filter">版本范围
+            <label htmlFor="library-version-filter">文件修订范围
               <select id="library-version-filter" value={state.versionFilter} disabled={!projectId || loading}
                 onChange={(event) => resetSelection({ versionFilter: event.target.value as VersionFilter })}>
-                <option value="all">全部版本</option>
-                <option value="current">当前版本</option>
-                <option value="history">历史版本</option>
+                <option value="all">全部修订</option>
+                <option value="current">当前修订</option>
+                <option value="history">历史修订</option>
               </select>
             </label>
+            <label className="documentLibraryActivityFilter" htmlFor="library-activity-filter">活动标签
+              <select id="library-activity-filter" value={state.activityFilter} disabled={!projectId || loading}
+                aria-describedby="library-activity-help"
+                onChange={event => resetSelection({ activityFilter: activityFilterValue(event.target.value) })}>
+                <option value="all">全部活动</option>
+                <option value="untagged">已确认 · 未标活动</option>
+                <option value="pending">资料身份未确认</option>
+                {activityOptions.map(activity => <option key={activity} value={`activity:${activity}`}>活动：{activity}</option>)}
+                {activeActivityKey && !activityOptions.includes(activeActivityKey) &&
+                  <option value={state.activityFilter}>活动：{activeActivityKey}（当前无资料）</option>}
+              </select>
+            </label>
+            <p className="documentLibraryActivityHelp" id="library-activity-help">这里只筛资料目录，不改变审查用稿。已确认但未标活动的资料仍可能作为共享背景。</p>
           </div>
           <div className="documentLibraryListHeading">
             <h4>文稿</h4>
-            {hasFilters && <button type="button" disabled={loading} onClick={() => resetSelection({ filenameQuery: "", appliedFilenameQuery: "", roleFilter: "all", versionFilter: "all" })}>清除筛选</button>}
+            {hasFilters && <button type="button" disabled={loading} onClick={() => resetSelection({ filenameQuery: "", appliedFilenameQuery: "", roleFilter: "all", versionFilter: "all", activityFilter: "all" })}>清除筛选</button>}
           </div>
           {loading ? <p className="documentLibraryNotice" role="status">正在读取文稿与版本…</p>
             : !projectId ? <p className="documentLibraryNotice">选择项目后查看文稿。</p>
             : groups.length === 0 ? <p className="documentLibraryNotice">项目中还没有文稿。导入文稿后，可在这里阅读正文与历史版本。</p>
-            : page.total === 0 ? <p className="documentLibraryNotice" role="status">没有符合条件的文稿。调整文件名或筛选条件后重试。</p>
+            : page.total === 0 ? <p className="documentLibraryNotice" role="status">没有符合条件的文稿。可以调整文件名、资料类型、活动标签或文件修订范围。</p>
             : <>
               <ul className="documentLibraryList" aria-label="文稿列表" tabIndex={0} ref={catalogList}>
                 {page.items.map((group) => {
                   const preferred = preferredGroupVersion(group, state);
+                  const preferredPlacement = preferred ? libraryPlacementLabels(preferred) : null;
+                  const showMatchingVersion = preferred && (state.activityFilter !== "all" || preferred.id !== group.current?.id);
                   return <li key={group.key}>
                     <button type="button" className={selectedGroup?.key === group.key ? "selected" : ""}
                       aria-pressed={selectedGroup?.key === group.key} aria-controls="document-library-reader"
                       onClick={() => { if (preferred) selectVersion(preferred, group.key); }}>
                       <strong>{group.name}</strong>
-                      <span>{group.current ? `当前版本 v${group.current.version}` : "仅有历史版本"}<span>{group.versions.length} 个版本</span></span>
+                      <span>{showMatchingVersion ? `匹配文件修订 v${preferred.version}（${preferred.active ? "当前" : "历史"}）` :
+                        group.current ? `当前版本 v${group.current.version}` : "仅有历史版本"}<span>{group.versions.length} 个版本</span></span>
                       <small>{documentRoles.find(([value]) => value === preferred?.document_role)?.[1] || "资料类型未记录"}</small>
+                      {preferredPlacement && <small className="documentLibraryPlacement">{preferredPlacement.activity}</small>}
                     </button>
                   </li>;
                 })}
@@ -339,11 +360,16 @@ export default function DocumentLibrary({ projectId, documents, loading, state: 
                     {refreshingVersions ? "正在刷新版本…" : "刷新版本以比较"}
                   </button>}
               </div>
+              {outsideCatalogFilter && <p className="documentLibrarySourceNote" role="status">当前阅读的文件修订不符合目录筛选。这里仍可阅读同名文稿的各版，返回目录时保留筛选。</p>}
               {refreshVersionsError && <p className="projectSourceSearchNotice" role="alert">{refreshVersionsError}</p>}
               {metadata && <dl className="documentLibraryMetadata">
-                <div><dt>版本状态</dt><dd>v{metadata.version} · {metadata.active ? "当前版本（在用）" : "历史版本（仅阅读）"}</dd></div>
+                <div><dt>文件修订状态</dt><dd>v{metadata.version} · {metadata.active ? "当前版本（在用）" : "历史版本（仅阅读）"}</dd></div>
                 <div><dt>发布状态</dt><dd>{publicationLabel(metadata)}</dd></div>
                 <div><dt>资料类型</dt><dd>{documentRoles.find(([value]) => value === metadata.document_role)?.[1] || metadata.document_role}</dd></div>
+                {!readerOnly && metadataPlacement && <>
+                  <div><dt>活动标签</dt><dd>{metadataPlacement.activity}</dd></div>
+                  <div><dt>故事发布版本</dt><dd>{metadataPlacement.release}</dd></div>
+                </>}
                 <div><dt>保存时间</dt><dd>{readableDate(metadata.created_at)}</dd></div>
                 {preview && <div><dt>正文规模</dt><dd>{preview.document.char_count.toLocaleString("zh-CN")} 字符，{preview.document.line_count.toLocaleString("zh-CN")} 行</dd></div>}
               </dl>}

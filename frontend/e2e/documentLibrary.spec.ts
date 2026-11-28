@@ -190,7 +190,7 @@ test("游戏剧情策划：同名文稿聚合、筛选历史稿，比较准确�
   await filenameSearch.fill("主线");
   await filenameSearch.press("Enter");
   await library.getByRole("combobox", { name: "资料类型", exact: true }).selectOption("chapter");
-  await library.getByRole("combobox", { name: "版本范围" }).selectOption("history");
+  await library.getByRole("combobox", { name: "文件修订范围" }).selectOption("history");
   await expect(list.locator(":scope > li")).toHaveCount(1);
   const chapter = list.getByRole("button", { name: /01-北港主线\.md/ });
   await chapter.focus();
@@ -218,7 +218,7 @@ test("游戏剧情策划：同名文稿聚合、筛选历史稿，比较准确�
   await expect(page).toHaveURL(new RegExp(`/app/projects/${projectId}/documents$`));
   await expect(filenameSearch).toHaveValue("主线");
   await expect(library.getByRole("combobox", { name: "资料类型", exact: true })).toHaveValue("chapter");
-  await expect(library.getByRole("combobox", { name: "版本范围" })).toHaveValue("history");
+  await expect(library.getByRole("combobox", { name: "文件修订范围" })).toHaveValue("history");
   await expect(reader.getByRole("combobox", { name: "阅读版本" })).toHaveValue("chapter-old");
   await expect(chapter).toHaveAttribute("aria-pressed", "true");
   await expect(reader.locator(".documentLibraryLines > li")).toHaveCount(2);
