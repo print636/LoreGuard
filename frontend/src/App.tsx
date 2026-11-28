@@ -136,6 +136,7 @@ import RevisionPacketExport from "./features/source-materials/RevisionPacketExpo
 import { journeyRoute, journeySearch } from "./features/item-journey/itemJourneyModel";
 import { revealWorkbenchTarget } from "./features/workbench/revealTarget";
 import { isSituationalPattern, issueSeverityLabel, reviewStatusLabel, reviewTimeLabel } from "./productLanguage";
+import { initialSourceSearch, sourceSearchReturn, type SourceSearchState } from "./features/documents/sourceSearchModel";
 import { frozenReportChapters, matchesReportChapter, reportChapterFilter, type ReportChapterFilter, type ReportChapterMembership } from "./batchReportChapters";
 
 const RelationGraph = lazy(() => import("./components/RelationGraph"));
@@ -451,6 +452,11 @@ export default function App({ identity, onLoggedOut }: AppProps) {
   const materialToolsRef = useRef<HTMLDetailsElement | null>(null);
   const documentReadingPositions = useRef(new Map<string, number>());
   const [documentLibraryState, setDocumentLibraryState] = useState(() => initialLibraryState(""));
+  const sourceSearchOwner = JSON.stringify([identity.user.id, identity.workspace.id, project]);
+  const sourceSearchOwnerRef = useRef(sourceSearchOwner);
+  sourceSearchOwnerRef.current = sourceSearchOwner;
+  const [sourceSearchMemory, setSourceSearchMemory] = useState<SourceSearchState | null>(null);
+  const sourceSearch = sourceSearchMemory?.owner === sourceSearchOwner ? sourceSearchMemory : initialSourceSearch(sourceSearchOwner);
   const [runs, setRuns] = useState<RunInfo[]>([]);
   const [replaceId, setReplaceId] = useState("");
   const importQueue = useImportQueue(`workspace:${identity.user.id}:${identity.workspace.id}:${project}`);
@@ -1652,6 +1658,20 @@ export default function App({ identity, onLoggedOut }: AppProps) {
     navigateWorkspace("diff");
     void compareVersions(fromId, toId);
   }
+  function updateSourceSearch(apply: (state: SourceSearchState) => SourceSearchState) {
+    setSourceSearchMemory(previous => sourceSearchOwnerRef.current === sourceSearchOwner
+      ? apply(previous?.owner === sourceSearchOwner ? previous : initialSourceSearch(sourceSearchOwner)) : previous);
+  }
+  async function refreshSourceSearchVersions(signal: AbortSignal): Promise<boolean> {
+    const projectId = project;
+    const epoch = viewEpochRef.current;
+    if (!projectId || projectId !== routedProjectId || currentProjectRef.current !== projectId || projectLoading || routeProblem) return false;
+    const rows = await apiJson<Doc[]>(`/api/v1/projects/${encodeURIComponent(projectId)}/documents?include_history=true`, { signal });
+    if (signal.aborted || epoch !== viewEpochRef.current || currentProjectRef.current !== projectId ||
+      sourceSearchOwnerRef.current !== sourceSearchOwner || !Array.isArray(rows) || rows.some(row => !row || row.project_id !== projectId)) return false;
+    setDocs(rows);
+    return true;
+  }
   function selectReplacement(id: string) {
     setReplaceId(id);
     const selected = docs.find((row) => row.id === id);
@@ -1826,6 +1846,10 @@ export default function App({ identity, onLoggedOut }: AppProps) {
   useEffect(() => {
     setExportStatus("");
   }, [run]);
+
+  useEffect(() => {
+    setSourceSearchMemory(previous => previous?.owner !== sourceSearchOwner ? null : previous);
+  }, [sourceSearchOwner]);
 
   useEffect(() => {
     setChapterSelection(current => current && current.scope !== chapterScope ? null : current);
@@ -2054,7 +2078,7 @@ export default function App({ identity, onLoggedOut }: AppProps) {
                   {activeView === "projects" && (
                     <Suspense fallback={<p role="status">正在打开资料库…</p>}>
                       <DocumentLibrary
-                        key={project}
+                        key={sourceSearchOwner}
                         projectId={project}
                         documents={docs}
                         loading={projectLoading}
@@ -2062,6 +2086,9 @@ export default function App({ identity, onLoggedOut }: AppProps) {
                         state={documentLibraryState}
                         onStateChange={setDocumentLibraryState}
                         onCompare={openLibraryComparison}
+                        sourceSearch={routedProjectId === project ? sourceSearch : undefined}
+                        onSourceSearchChange={updateSourceSearch}
+                        onRefreshSourceVersions={refreshSourceSearchVersions}
                       />
                     </Suspense>
                   )}
@@ -2274,6 +2301,10 @@ export default function App({ identity, onLoggedOut }: AppProps) {
                     </div>
                     <small>只比较文稿改动，不调用模型、不产生模型费用</small>
                     <button type="button" onClick={() => navigateWorkspace("projects")}>返回资料库</button>
+                    {sourceSearch.hit && <button type="button" onClick={() => {
+                      updateSourceSearch(sourceSearchReturn);
+                      navigateWorkspace("projects");
+                    }}>返回查找结果</button>}
                   </div>
                   <div className="diffControls">
                     <select

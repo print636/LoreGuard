@@ -65,6 +65,25 @@
 .documentLibraryPagination > div > span { color: var(--color-text-muted); font-size: 13px; font-variant-numeric: tabular-nums; }
 .documentLibraryBodyPagination { padding: var(--space-4) 0 0; border-top: 0; }
 
+.projectSourceSearch { min-width: 0; margin-bottom: var(--space-4); border-block: 1px solid var(--color-border); }
+.projectSourceSearch > summary { min-height: 44px; padding-block: var(--space-3); color: var(--color-lavender); cursor: pointer; font-weight: 650; }
+.projectSourceSearch > summary:focus-visible { outline: 2px solid var(--color-focus); outline-offset: 2px; }
+.projectSourceSearchBody { padding-block: 0 var(--space-4); }
+.projectSourceSearchBody p, .projectSourceSearchPinned, .projectSourceSearchNotice { color: var(--color-text-secondary); font-size: 14px; line-height: 1.7; overflow-wrap: anywhere; }
+.projectSourceSearchForm { display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr) auto; align-items: end; gap: var(--space-3); }
+.projectSourceSearchForm button { justify-self: start; }
+.projectSourceSearchNotice { padding: var(--space-2) var(--space-3); border-left: 2px solid var(--color-warning); }
+.projectSourceSearchHits { margin: var(--space-3) 0; padding: 0; list-style: none; }
+.projectSourceSearchHits li { min-width: 0; padding: var(--space-3) 0; border-top: 1px solid var(--color-border); }
+.projectSourceSearchHits h4 { overflow-wrap: anywhere; }
+.projectSourceSearchHits .projectSourceSearchSourceMeta { margin: 4px 0; }
+.projectSourceSearchHits blockquote { margin: var(--space-2) 0; padding: var(--space-2) var(--space-3); border-left: 2px solid var(--color-lavender); color: var(--color-text); background: var(--color-field); white-space: pre-wrap; overflow-wrap: anywhere; }
+.projectSourceSearchPages { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-3); }
+.documentLibrary .projectSourceSearchBack { margin-block-end: var(--space-3); }
+.projectSourceSearchPinned { margin: 0; }
+.documentLibraryLines > li[data-source-hit-line] { border-left: 2px solid var(--color-lavender); background: var(--color-subtle); }
+.projectSourceHitLabel { display: block; color: var(--color-lavender); font-size: 13px; }
+
 @media (max-width: 1023px) {
   .documentLibrarySurface { grid-template-columns: 1fr; }
   .documentLibraryCatalog { border-right: 0; border-bottom: 1px solid var(--color-border); }
@@ -79,6 +98,7 @@
   .documentLibrary :is(input, select) { font-size: 16px; }
   .documentLibraryNotice { font-size: 16px; }
   .documentLibraryLines > li { grid-template-columns: 3.5ch minmax(0, 1fr); gap: var(--space-2); }
+  .projectSourceSearchForm { grid-template-columns: minmax(0, 1fr); }
 }
 
 @media (prefers-reduced-motion: reduce) {

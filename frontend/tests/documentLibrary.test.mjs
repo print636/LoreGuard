@@ -97,6 +97,19 @@ test("normalization preserves literal source, blank lines and historical metadat
   assert.equal(publicationLabel(result.document), "草稿");
 });
 
+test("cross-document hit must retain the exact saved body and literal line even after it becomes historical", () => {
+  const value = preview();
+  value.document.active = false;
+  const expected = request({ expectedContentSha256: "b".repeat(64), expectedSourceLine: 3,
+    expectedSourceExcerpt: "literal", expectedSourceExcerptIsPartial: true });
+  assert.equal(normalizeDocumentPreview(value, expected).document.active, false);
+  assert.doesNotMatch(documentPreviewPath(expected), /literal|hash|expectedSource/);
+  assert.equal(isCurrentPreviewRequest(expected, { ...expected, expectedSourceLine: 1 }), false);
+  assert.throws(() => normalizeDocumentPreview(value, { ...expected, expectedContentSha256: "c".repeat(64) }), TypeError);
+  assert.throws(() => normalizeDocumentPreview(value, { ...expected, expectedSourceLine: 1 }), TypeError);
+  assert.throws(() => normalizeDocumentPreview(value, { ...expected, expectedSourceExcerptIsPartial: false }), TypeError);
+});
+
 test("filtered pages preserve sparse original line numbers and accept empty documents and past-end offsets", () => {
   const sparse = preview({ query: "林澈", lines: [{ line_number: 2, text: "林澈" }, { line_number: 120, text: "林澈" }] });
   sparse.document.line_count = 150;

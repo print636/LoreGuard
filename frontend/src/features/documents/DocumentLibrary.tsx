@@ -2,6 +2,8 @@ import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState } from 
 import { ApiError, apiJson } from "../../api/client";
 import { documentRoles, type DocumentRole } from "../../documentContext";
 import { revealWorkbenchTarget } from "../workbench/revealTarget";
+import ProjectSourceSearch from "./ProjectSourceSearch";
+import { sourceHitKey, sourceSearchReturn, type SourceSearchHit, type SourceSearchState } from "./sourceSearchModel";
 import {
   documentPreviewPath, filterDocumentGroups, groupDocuments, initialLibraryState,
   isCurrentPreviewRequest, libraryPage, literalHighlightSegments,
@@ -22,6 +24,9 @@ type Props = {
   readingPositions?: Map<string, number>;
   readerOnly?: boolean;
   onPreview?: (document: DocumentPreview["document"]) => void;
+  sourceSearch?: SourceSearchState;
+  onSourceSearchChange?: (apply: (state: SourceSearchState) => SourceSearchState) => void;
+  onRefreshSourceVersions?: (signal: AbortSignal) => Promise<boolean>;
 };
 
 type ReaderState = {
@@ -54,20 +59,34 @@ function readableDate(value: string): string {
   return Number.isNaN(date.getTime()) ? "时间未记录" : date.toLocaleString("zh-CN");
 }
 
-export default function DocumentLibrary({ projectId, documents, loading, state: savedState, onStateChange, onCompare, readingPositions, readerOnly = false, onPreview }: Props) {
+export default function DocumentLibrary({ projectId, documents, loading, state: savedState, onStateChange, onCompare, readingPositions, readerOnly = false, onPreview,
+  sourceSearch, onSourceSearchChange, onRefreshSourceVersions }: Props) {
   const previewCallback = useRef(onPreview);
   previewCallback.current = onPreview;
   const state = savedState.projectId === projectId ? savedState : initialLibraryState(projectId);
   const groups = useMemo(() => groupDocuments(documents, projectId), [documents, projectId]);
   const filtered = useMemo(() => filterDocumentGroups(groups, state), [groups, state.appliedFilenameQuery, state.roleFilter, state.versionFilter]);
   const page = libraryPage(filtered, state.page);
-  const selectedGroup = filtered.find((group) => group.key === state.selectedGroupKey) || null;
-  const selected = selectedGroup?.versions.find((document) => document.id === state.selectedDocumentId) || null;
+  const searchHit = readerOnly ? null : sourceSearch?.hit ?? null;
+  const hit = searchHit?.item;
+  const exactHit = (document: LibraryDocument) => Boolean(hit && document.id === hit.document_id &&
+    document.name === hit.document_name && document.version === hit.document_version);
+  const selectedGroup = (hit ? groups.find(group => group.versions.some(exactHit)) :
+    filtered.find(group => group.key === state.selectedGroupKey)) || null;
+  const listedSelection = selectedGroup?.versions.find(document => hit ? exactHit(document) : document.id === state.selectedDocumentId) || null;
+  // A search may return a version that a previously loaded directory has not seen yet.
+  const selected = hit ? { id: hit.document_id, project_id: projectId, name: hit.document_name, version: hit.document_version } : listedSelection;
+  const readerOffset = searchHit?.offset ?? state.offset;
+  const readerQuery = hit ? "" : state.appliedQuery;
+  const listedActive = hit ? undefined : listedSelection?.active;
+  const listedPublication = hit ? undefined : listedSelection?.narrative_context?.publication_status;
   const request = useMemo<PreviewRequest | null>(() => !loading && selected && selected.project_id === projectId ? {
     projectId, documentId: selected.id, version: selected.version, name: selected.name,
-    offset: state.offset, limit: PREVIEW_PAGE_SIZE, query: state.appliedQuery,
+    offset: readerOffset, limit: PREVIEW_PAGE_SIZE, query: readerQuery,
+    ...(hit ? { expectedContentSha256: hit.content_sha256, expectedSourceLine: hit.line_number,
+      expectedSourceExcerpt: hit.excerpt, expectedSourceExcerptIsPartial: hit.excerpt_has_before || hit.excerpt_has_after } : {}),
   } : null, [loading, projectId, selected?.id, selected?.project_id, selected?.version, selected?.name,
-    selected?.active, selected?.narrative_context?.publication_status, state.offset, state.appliedQuery]);
+    listedActive, listedPublication, readerOffset, readerQuery, hit]);
   const [reader, setReader] = useState<ReaderState>({ request: null, status: "idle", preview: null, error: "" });
   const [retry, setRetry] = useState(0);
   const requestSequence = useRef(0);
@@ -75,16 +94,35 @@ export default function DocumentLibrary({ projectId, documents, loading, state: 
   const readerHeading = useRef<HTMLHeadingElement | null>(null);
   const readerLines = useRef<HTMLOListElement | null>(null);
   const focusFrame = useRef<number | null>(null);
+  const lastLocatedHit = useRef<string | null>(null);
+  const refreshVersionsRef = useRef<AbortController | null>(null);
+  const [refreshingVersions, setRefreshingVersions] = useState(false);
+  const [refreshVersionsError, setRefreshVersionsError] = useState("");
   const [readingOnMobile, setReadingOnMobile] = useState(Boolean(state.selectedDocumentId));
   const currentReader = isCurrentPreviewRequest(reader.request, request) ? reader : null;
   const preview = currentReader?.status === "ready" ? currentReader.preview : null;
-  const metadata = preview?.document || selected;
-  const readingKey = JSON.stringify([projectId, selected?.id, selected?.version, state.offset, state.appliedQuery]);
+  const metadata = preview?.document || (hit ? null : listedSelection);
+  const readingKey = JSON.stringify([projectId, selected?.id, selected?.version, readerOffset, readerQuery, hit && sourceHitKey(hit)]);
 
   useLayoutEffect(() => {
-    if (preview && readerLines.current) readerLines.current.scrollTop = readingPositions?.get(readingKey) || 0;
-  }, [preview, readingKey, readingPositions]);
-  useEffect(() => () => { if (focusFrame.current !== null) cancelAnimationFrame(focusFrame.current); }, []);
+    if (!hit) lastLocatedHit.current = null;
+    if (!preview || !readerLines.current) return;
+    const lines = readerLines.current;
+    lines.scrollTop = readingPositions?.get(readingKey) || 0;
+    const key = hit ? sourceHitKey(hit) : null;
+    if (hit && key !== lastLocatedHit.current) {
+      const line = lines.querySelector<HTMLElement>(`[data-source-hit-line="${hit.line_number}"]`);
+      if (line) {
+        lines.scrollTop += line.getBoundingClientRect().top - lines.getBoundingClientRect().top - 8;
+        lastLocatedHit.current = key;
+      }
+    }
+  }, [preview, readingKey, readingPositions, hit]);
+  useLayoutEffect(() => () => {
+    if (focusFrame.current !== null) cancelAnimationFrame(focusFrame.current);
+    refreshVersionsRef.current?.abort();
+    refreshVersionsRef.current = null;
+  }, []);
 
   function update(next: Partial<LibraryState>) {
     onStateChange({ ...state, ...next, projectId });
@@ -94,17 +132,69 @@ export default function DocumentLibrary({ projectId, documents, loading, state: 
     update({ ...next, page: 1, selectedGroupKey: "", selectedDocumentId: "", offset: 0, queryDraft: "", appliedQuery: "" });
   }
 
-  function selectVersion(document: LibraryDocument, groupKey: string, focusReader = true) {
+  function focusReaderHeading() {
     const previousFocus = globalThis.document.activeElement;
     if (focusFrame.current !== null) cancelAnimationFrame(focusFrame.current);
-    update({ selectedGroupKey: groupKey, selectedDocumentId: document.id, offset: 0, queryDraft: "", appliedQuery: "" });
-    setReadingOnMobile(true);
-    if (focusReader) focusFrame.current = requestAnimationFrame(() => {
+    focusFrame.current = requestAnimationFrame(() => {
       focusFrame.current = null;
       if (globalThis.document.activeElement !== previousFocus && globalThis.document.activeElement !== globalThis.document.body) return;
       readerHeading.current?.focus({ preventScroll: true });
       revealWorkbenchTarget(readerHeading.current);
     });
+  }
+
+  function stopRefreshingVersions() {
+    const controller = refreshVersionsRef.current;
+    refreshVersionsRef.current = null;
+    controller?.abort();
+    setRefreshingVersions(false);
+    setRefreshVersionsError("");
+  }
+
+  function selectVersion(document: LibraryDocument, groupKey: string, focusReader = true) {
+    if (hit) {
+      stopRefreshingVersions();
+      onSourceSearchChange?.(current => ({ ...current, hit: null, focusHit: null }));
+    }
+    update({ selectedGroupKey: groupKey, selectedDocumentId: document.id, offset: 0, queryDraft: "", appliedQuery: "" });
+    setReadingOnMobile(true);
+    if (focusReader) focusReaderHeading();
+  }
+
+  function openSearchHit(item: SourceSearchHit) {
+    if (loading) return;
+    stopRefreshingVersions();
+    lastLocatedHit.current = null;
+    onSourceSearchChange?.(current => ({ ...current, focusHit: null,
+      hit: { item, offset: Math.floor((item.line_number - 1) / PREVIEW_PAGE_SIZE) * PREVIEW_PAGE_SIZE } }));
+    focusReaderHeading();
+  }
+
+  function returnToSearchResults() {
+    stopRefreshingVersions();
+    setReadingOnMobile(false);
+    onSourceSearchChange?.(sourceSearchReturn);
+  }
+
+  function updateReaderOffset(offset: number) {
+    if (hit) onSourceSearchChange?.(current => current.hit ? { ...current, hit: { ...current.hit, offset } } : current);
+    else update({ offset });
+  }
+
+  async function refreshVersionsForComparison() {
+    if (!onRefreshSourceVersions || refreshVersionsRef.current) return;
+    const controller = new AbortController();
+    refreshVersionsRef.current = controller;
+    const timeout = setTimeout(() => controller.abort(), 15_000);
+    setRefreshingVersions(true); setRefreshVersionsError("");
+    try {
+      if (!await onRefreshSourceVersions(controller.signal)) throw new Error("scope changed");
+    } catch {
+      if (refreshVersionsRef.current === controller) setRefreshVersionsError("没能刷新版本。你可以继续阅读命中原文，或重试刷新。");
+    } finally {
+      clearTimeout(timeout);
+      if (refreshVersionsRef.current === controller) { refreshVersionsRef.current = null; setRefreshingVersions(false); }
+    }
   }
 
   useEffect(() => { if (catalogList.current) catalogList.current.scrollTop = 0; }, [page.page]);
@@ -137,7 +227,8 @@ export default function DocumentLibrary({ projectId, documents, loading, state: 
 
   const hasFilters = Boolean(state.appliedFilenameQuery || state.roleFilter !== "all" || state.versionFilter !== "all");
   const currentVersion = selectedGroup?.current;
-  const canCompare = Boolean(selected && !selected.active && currentVersion && currentVersion.id !== selected.id);
+  const canCompare = Boolean(listedSelection && !listedSelection.active && currentVersion && currentVersion.id !== listedSelection.id &&
+    (!hit || preview?.document.active === false));
 
   return (
     <section className={`documentLibrary ${readerOnly ? "documentLibraryReaderOnly" : ""}`} aria-label={readerOnly ? "所选版本原文" : undefined} aria-labelledby={readerOnly ? undefined : "document-library-title"} aria-busy={loading}>
@@ -146,8 +237,10 @@ export default function DocumentLibrary({ projectId, documents, loading, state: 
         <h3 id="document-library-title">资料库</h3>
         {!loading && projectId && <span>{groups.length} 份文稿，{documents.filter((document) => document.project_id === projectId).length} 个版本</span>}
       </div>
+      {!hit && projectId && sourceSearch && onSourceSearchChange && <ProjectSourceSearch projectId={projectId}
+        disabled={loading} state={sourceSearch} update={onSourceSearchChange} onHit={openSearchHit} />}
       </>}
-      <div className={`documentLibrarySurface ${readingOnMobile && selected ? "readingOnMobile" : ""}`}>
+      <div className={`documentLibrarySurface ${(hit || readingOnMobile && selected) ? "readingOnMobile" : ""}`}>
         {!readerOnly && <div className="documentLibraryCatalog">
           <form className="documentLibrarySearch" onSubmit={(event) => {
             event.preventDefault();
@@ -211,7 +304,8 @@ export default function DocumentLibrary({ projectId, documents, loading, state: 
             </>}
         </div>}
         <section className="documentLibraryReader" id="document-library-reader" aria-labelledby="document-reader-heading" aria-busy={Boolean(request && (!currentReader || currentReader.status === "loading"))}>
-          {selected && !readerOnly && <button type="button" className="documentLibraryBack" onClick={() => {
+          {hit && <button type="button" className="projectSourceSearchBack" onClick={returnToSearchResults}>返回查找结果</button>}
+          {selected && !readerOnly && !hit && <button type="button" className="documentLibraryBack" onClick={() => {
             setReadingOnMobile(false);
             const previousFocus = document.activeElement;
             if (focusFrame.current !== null) cancelAnimationFrame(focusFrame.current);
@@ -225,10 +319,11 @@ export default function DocumentLibrary({ projectId, documents, loading, state: 
           }}>返回文稿目录</button>}
           <h4 id="document-reader-heading" ref={readerHeading} tabIndex={-1}>{!loading && selected ? selected.name : "文稿阅读"}</h4>
           {loading ? <p className="documentLibraryNotice" role="status">正在读取项目资料…</p>
-            : !selected || !selectedGroup ? <p className="documentLibraryNotice">选择文稿，阅读当前或历史版本。</p>
+            : !selected || (!hit && !selectedGroup) ? <p className="documentLibraryNotice">选择文稿，阅读当前或历史版本。</p>
             : <>
               <div className="documentLibraryVersionPicker">
-                <label htmlFor="library-selected-version">阅读版本
+                {hit ? <p className="projectSourceSearchPinned">命中版本 v{hit.document_version} · 第 {hit.line_number} 行。此处读取查找时记录的版本。</p>
+                  : selectedGroup && <label htmlFor="library-selected-version">阅读版本
                   <select id="library-selected-version" value={selected.id} onChange={(event) => {
                     const document = selectedGroup.versions.find((version) => version.id === event.target.value);
                     if (document) selectVersion(document, selectedGroup.key, false);
@@ -237,9 +332,14 @@ export default function DocumentLibrary({ projectId, documents, loading, state: 
                       v{document.version} · {document.active ? "当前版本" : "历史版本"} · {publicationLabel(document)}
                     </option>)}
                   </select>
-                </label>
+                </label>}
                 {canCompare && !readerOnly && <button type="button" onClick={() => { if (currentVersion) onCompare(selected.id, currentVersion.id); }}>与当前版本比较</button>}
+                {hit && preview?.document.active === false && !canCompare && onRefreshSourceVersions &&
+                  <button type="button" disabled={refreshingVersions} onClick={() => void refreshVersionsForComparison()}>
+                    {refreshingVersions ? "正在刷新版本…" : "刷新版本以比较"}
+                  </button>}
               </div>
+              {refreshVersionsError && <p className="projectSourceSearchNotice" role="alert">{refreshVersionsError}</p>}
               {metadata && <dl className="documentLibraryMetadata">
                 <div><dt>版本状态</dt><dd>v{metadata.version} · {metadata.active ? "当前版本（在用）" : "历史版本（仅阅读）"}</dd></div>
                 <div><dt>发布状态</dt><dd>{publicationLabel(metadata)}</dd></div>
@@ -248,7 +348,7 @@ export default function DocumentLibrary({ projectId, documents, loading, state: 
                 {preview && <div><dt>正文规模</dt><dd>{preview.document.char_count.toLocaleString("zh-CN")} 字符，{preview.document.line_count.toLocaleString("zh-CN")} 行</dd></div>}
               </dl>}
               {/\.docx$/i.test(selected.name) && <p className="documentLibrarySourceNote">这里阅读的是导入后保存的正文，不还原 Word 排版。</p>}
-              <form className="documentLibraryTextSearch" onSubmit={(event) => {
+              {!hit && <form className="documentLibraryTextSearch" onSubmit={(event) => {
                 event.preventDefault();
                 update({ appliedQuery: state.queryDraft.trim(), offset: 0 });
               }}>
@@ -260,8 +360,8 @@ export default function DocumentLibrary({ projectId, documents, loading, state: 
                   {(state.appliedQuery || state.queryDraft) && <button type="button" onClick={() => update({ queryDraft: "", appliedQuery: "", offset: 0 })}>清除</button>}
                 </div>
                 <p id="library-text-query-help">按文字查找，不区分大小写；结果保留原文行号。</p>
-              </form>
-              {!currentReader || currentReader.status === "loading" ? <p className="documentLibraryNotice documentLibraryReadingStatus" role="status">正在读取 v{selected.version} 的{state.appliedQuery ? "匹配原文" : "正文"}…</p>
+              </form>}
+              {!currentReader || currentReader.status === "loading" ? <p className="documentLibraryNotice documentLibraryReadingStatus" role="status">正在读取 v{selected.version} 的{readerQuery ? "匹配原文" : "正文"}…</p>
                 : currentReader.status === "error" ? <div className="documentLibraryError" role="alert">
                   <p>{currentReader.error}</p>
                   <button type="button" onClick={() => setRetry((value) => value + 1)}>重试读取</button>
@@ -273,23 +373,25 @@ export default function DocumentLibrary({ projectId, documents, loading, state: 
                   </div>
                   {preview.lines.length === 0 ? <div className="documentLibraryNotice">
                     <p>{preview.page.total > 0 ? "这一页已没有原文。" : preview.query ? "此版本中没有匹配文字。修改搜索文字，或清除搜索阅读全部正文。" : "此版本保存的正文为空。"}</p>
-                    {state.offset > 0 && <button type="button" onClick={() => update({ offset: 0 })}>返回第一页</button>}
+                    {readerOffset > 0 && <button type="button" onClick={() => updateReaderOffset(0)}>返回第一页</button>}
                   </div> : <ol className="documentLibraryLines" ref={readerLines} tabIndex={0}
                     onScroll={event => { if (readingPositions) {
                       readingPositions.set(readingKey, event.currentTarget.scrollTop);
                       if (readingPositions.size > 80) readingPositions.delete(readingPositions.keys().next().value!);
                     } }} aria-label={preview.query ? "匹配原文与原始行号" : "正文与原始行号"}>
-                    {preview.lines.map((line) => <li key={line.line_number}>
+                    {preview.lines.map((line) => <li key={line.line_number}
+                      data-source-hit-line={hit?.line_number === line.line_number ? line.line_number : undefined}>
                       <span className="documentLibraryLineNumber" aria-label={`原文第 ${line.line_number} 行`}>{line.line_number}</span>
-                      <p><LiteralText text={line.text} query={preview.query} /></p>
+                      <p>{hit?.line_number === line.line_number && <small className="projectSourceHitLabel">查找命中</small>}
+                        <LiteralText text={line.text} query={preview.query} /></p>
                     </li>)}
                   </ol>}
                   {preview.page.total > 0 && <nav className="documentLibraryPagination documentLibraryBodyPagination" aria-label="原文分页">
                     <p>{preview.query ? "匹配结果" : "原文"}第 {Math.min(preview.page.offset + 1, preview.page.total)}–{Math.min(preview.page.offset + preview.lines.length, preview.page.total)} 行，共 {preview.page.total} 行</p>
                     <div>
-                      <button type="button" disabled={state.offset === 0} onClick={() => update({ offset: Math.max(0, state.offset - PREVIEW_PAGE_SIZE) })}>上一页原文</button>
-                      <span>{Math.floor(state.offset / PREVIEW_PAGE_SIZE) + 1} / {Math.ceil(preview.page.total / PREVIEW_PAGE_SIZE)}</span>
-                      <button type="button" disabled={!preview.page.has_more} onClick={() => update({ offset: state.offset + PREVIEW_PAGE_SIZE })}>下一页原文</button>
+                      <button type="button" disabled={readerOffset === 0} onClick={() => updateReaderOffset(Math.max(0, readerOffset - PREVIEW_PAGE_SIZE))}>上一页原文</button>
+                      <span>{Math.floor(readerOffset / PREVIEW_PAGE_SIZE) + 1} / {Math.ceil(preview.page.total / PREVIEW_PAGE_SIZE)}</span>
+                      <button type="button" disabled={!preview.page.has_more} onClick={() => updateReaderOffset(readerOffset + PREVIEW_PAGE_SIZE)}>下一页原文</button>
                     </div>
                   </nav>}
                 </>}

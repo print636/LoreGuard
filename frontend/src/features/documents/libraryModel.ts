@@ -110,6 +110,10 @@ export type PreviewRequest = {
   offset: number;
   limit: number;
   query: string;
+  expectedContentSha256?: string;
+  expectedSourceLine?: number;
+  expectedSourceExcerpt?: string;
+  expectedSourceExcerptIsPartial?: boolean;
 };
 
 export type DocumentPreview = {
@@ -123,7 +127,9 @@ export function isCurrentPreviewRequest(received: PreviewRequest | null, selecte
   return Boolean(received && selected &&
     received.projectId === selected.projectId && received.documentId === selected.documentId &&
     received.version === selected.version && received.name === selected.name &&
-    received.offset === selected.offset && received.limit === selected.limit && received.query === selected.query);
+    received.offset === selected.offset && received.limit === selected.limit && received.query === selected.query &&
+    received.expectedContentSha256 === selected.expectedContentSha256 && received.expectedSourceLine === selected.expectedSourceLine &&
+    received.expectedSourceExcerpt === selected.expectedSourceExcerpt && received.expectedSourceExcerptIsPartial === selected.expectedSourceExcerptIsPartial);
 }
 
 export function documentPreviewPath(request: PreviewRequest): string {
@@ -156,6 +162,7 @@ export function normalizeDocumentPreview(value: unknown, request: PreviewRequest
     typeof document.story_scope !== "string" ||
     !nonNegativeInteger(document.char_count) || !nonNegativeInteger(document.line_count) ||
     typeof document.content_sha256 !== "string" || !/^[a-f0-9]{64}$/i.test(document.content_sha256) ||
+    (request.expectedContentSha256 !== undefined && document.content_sha256 !== request.expectedContentSha256) ||
     (document.narrative_context != null && (!context || typeof context.publication_status !== "string" || !publications.includes(context.publication_status))) ||
     source.query !== request.query || !Array.isArray(source.lines) ||
     page.offset !== request.offset || page.limit !== request.limit ||
@@ -181,6 +188,13 @@ export function normalizeDocumentPreview(value: unknown, request: PreviewRequest
     previousLine = line.line_number;
     return { line_number: line.line_number, text: line.text };
   });
+  if (request.expectedSourceLine !== undefined && request.expectedSourceLine > request.offset && request.expectedSourceLine <= request.offset + request.limit) {
+    const hit = lines.find(line => line.line_number === request.expectedSourceLine);
+    if (!hit || request.expectedSourceExcerpt === undefined || !(request.expectedSourceExcerptIsPartial
+      ? hit.text.includes(request.expectedSourceExcerpt) : hit.text === request.expectedSourceExcerpt)) {
+      throw new TypeError("返回的原文与这条查找结果不一致。请返回查找结果后重新核对。");
+    }
+  }
   return {
     // Keep only reader metadata; never retain a server-provided full content field.
     document: {
