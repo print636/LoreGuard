@@ -297,6 +297,130 @@ def test_question_and_clarification_previews_only_accept_unique_frozen_line_exce
     assert corrupt.status_code == 409 and "lines" not in corrupt.json()
 
 
+def _chapter_fixture(state):
+    with state.sessions() as db:
+        run = db.get(AnalysisRunRow, state.run.id)
+        history = AnalysisRunInputRow(run_id=run.id, document_id=str(uuid4()), document_name="history.md",
+            document_version=1, content="已发布旧章。", content_sha256=_hash("已发布旧章。"), ordinal=2)
+        db.add(history)
+        db.flush()
+        db.add_all([
+            AnalysisRunInputContextRow(input_id=state.replacement.id, batch_role="target", document_role="chapter", story_scope="main"),
+            AnalysisRunInputContextRow(input_id=history.id, batch_role="background", document_role="chapter", story_scope="main"),
+        ])
+        coverage = {"target_document_ids": [state.frozen.document_id, state.replacement.document_id],
+                    "background_document_ids": [history.document_id]}
+        run.batch_mode = "draft_review"
+        run.batch_coverage = coverage
+        run_url = f"/api/v1/analysis-runs/{run.id}"
+        db.commit()
+        return history, coverage, run_url
+
+
+def _chapter_clue(source, line, statement):
+    clue = ProvisionalDraftClue(id="pc_" + "0" * 32, input_id=source.id, content_sha256=source.content_sha256,
+        document_id=source.document_id, document_version=source.document_version, document_name=source.document_name,
+        line_start=line, line_end=line, evidence=_span(source, line)["text"], character="阅读角色",
+        dimension="core_personality", proposed_statement=statement, reason="partial_model_package")
+    return clue.model_copy(update={"id": _provisional_clue_id(clue)})
+
+
+def test_chapter_membership_requires_exact_frozen_evidence_across_all_three_read_lists(evidence_api):
+    state = evidence_api
+    history, coverage, url = _chapter_fixture(state)
+    with state.sessions() as db:
+        both = [_span(state.replacement, 3), _span(state.frozen, 16)]
+        cross = _issue(state.run, [*both, _span(state.frozen, 17)])
+        cross_review = _issue(state.run, both, report_class="review_clue")
+        background = _issue(state.run, [_span(history, 1)])
+        corrupt = _issue(state.run, [{**_span(state.replacement, 2), "text": "不是分析时原文。"}])
+        # No reliable C for this issue: only a historical confirmed B with
+        # the same ID and exact excerpt as a newer frozen target version.
+        historical_only = _issue(state.run, [_span(state.original, 2)], metadata={
+            "confirmed_candidate_id": state.candidate.id,
+            "evidence_binding": "review_citations_v1", "review_citation_refs": [
+                {"handle": "B01", "role": "B", "evidence_index": 0, "response_index": 0},
+                {"handle": "C01", "role": "C", "evidence_index": 1, "response_index": 1},
+            ],
+        })
+        # Keep the historical receipt structurally valid, but its C is a background input.
+        historical_only.evidence = [*historical_only.evidence, _span(history, 1)]
+        db.add_all([cross, cross_review, background, corrupt, historical_only])
+        history_clue = _chapter_clue(history, 1, "只与背景相关的原有记录。")
+        diagnostic = db.get(AnalysisDiagnosticRow, state.run.id)
+        diagnostic.payload = {PROVISIONAL_DRAFT_CLUES_PAYLOAD_KEY: {
+            "items": [state.provisional.model_dump(mode="json"), history_clue.model_dump(mode="json")],
+            "truncated": False,
+        }}
+        db.commit()
+
+    key = "chapter_target_document_ids"
+    with _read_only(state):
+        formal_response = state.client.get(url + "/issues")
+        review_response = state.client.get(url + "/review-clues")
+        provisional_response = state.client.get(url + "/provisional-clues")
+    assert formal_response.status_code == review_response.status_code == provisional_response.status_code == 200
+    formal = {row["id"]: row for row in formal_response.json()}
+    assert formal[cross.id][key] == coverage["target_document_ids"]
+    assert formal[state.trait_issue.id][key] == [state.frozen.document_id]
+    assert all(formal[item.id][key] == [] for item in (background, corrupt, historical_only))
+    assert formal[historical_only.id]["evidence"][0]["document_id"] == state.replacement.document_id
+    old_source = _get(state, item=state.trait_issue, evidence_index=0).json()["source"]
+    assert (old_source["source_run_id"], old_source["document_version"]) == (state.old_run.id, 1)
+    review = {row["id"]: row for row in review_response.json()["items"]}
+    assert review[cross_review.id][key] == coverage["target_document_ids"]
+    assert review[state.trait_review.id][key] == [state.frozen.document_id]
+    assert [row[key] for row in provisional_response.json()["items"]] == [[state.frozen.document_id], []]
+
+
+def test_unknown_or_single_chapter_scope_omits_the_projection_and_existing_list_limits_stay(evidence_api):
+    state = evidence_api
+    _history, coverage, url = _chapter_fixture(state)
+    with state.sessions() as db:
+        # Genuine constructed persisted records exceed the old review surface
+        # limit; the chapter projection must never replace its qualifiers.
+        db.add_all([_issue(state.run, [_span(state.frozen, 14), _span(state.replacement, 3)], report_class="review_clue")
+                    for _ in range(65)])
+        diagnostic = db.get(AnalysisDiagnosticRow, state.run.id)
+        diagnostic.payload = {PROVISIONAL_DRAFT_CLUES_PAYLOAD_KEY: {
+            "items": [_chapter_clue(state.frozen, 14, f"待核提案 {i}。").model_dump(mode="json") for i in range(64)],
+            "truncated": True,
+        }}
+        db.commit()
+    key = "chapter_target_document_ids"
+    with _read_only(state):
+        review = state.client.get(url + "/review-clues").json()
+        provisional = state.client.get(url + "/provisional-clues").json()
+    assert len(review["items"]) == len(provisional["items"]) == 64
+    assert review["truncated"] is provisional["truncated"] is True
+    assert review["unavailable_count"] == 0 and review["scan_limited"] is False
+    assert all(key in item for item in review["items"] + provisional["items"])
+
+    invalid = (
+        {},
+        {**coverage, "target_document_ids": [state.frozen.document_id]},
+        {**coverage, "target_document_ids": [state.frozen.document_id, str(uuid4())]},
+        {**coverage, "background_document_ids": [state.frozen.document_id]},
+        {"target_document_ids": coverage["target_document_ids"]},
+        {**coverage, "background_document_ids": []},
+        coverage,  # install it with a missing explicit target role
+    )
+    for index, batch in enumerate(invalid):
+        with state.sessions() as db:
+            run = db.get(AnalysisRunRow, state.run.id)
+            run.batch_coverage = batch
+            if index == len(invalid) - 1:
+                db.delete(db.get(AnalysisRunInputContextRow, state.replacement.id))
+            db.commit()
+        with _read_only(state):
+            formal = state.client.get(url + "/issues").json()
+            review = state.client.get(url + "/review-clues").json()
+            provisional = state.client.get(url + "/provisional-clues").json()
+        assert formal and len(review["items"]) == len(provisional["items"]) == 64
+        assert all(key not in item for item in formal + review["items"] + provisional["items"])
+        assert review["truncated"] is provisional["truncated"] is True
+
+
 def test_preview_reads_old_run_body_after_live_document_and_context_update(evidence_api):
     state = evidence_api
     before = _get(state)

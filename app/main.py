@@ -113,6 +113,7 @@ from .report_evidence_preview import (
     build_report_evidence_preview,
     project_habit_scope_notes,
 )
+from .report_chapter_scope import CHAPTER_TARGET_DOCUMENT_IDS, load_report_chapter_scope
 from .report_material_review import MATERIAL_REVIEW_KEY, project_material_review
 from .docx_import import DocxImportError, extract_docx_text
 from .document_upload_receipts import (
@@ -7038,13 +7039,21 @@ def get_issues(
     context: AuthContext = Depends(get_auth_context),
 ) -> list[dict]:
     with SessionLocal() as db:
-        if not _run_in_workspace(db, run_id, context.workspace_id):
+        run = _run_in_workspace(db, run_id, context.workspace_id)
+        if run is None:
             raise HTTPException(404, "分析任务不存在")
         rows = db.scalars(select(IssueRow).where(
             IssueRow.run_id == run_id,
             IssueRow.report_class == "formal",
         )).all()
-        return [_serialize_issue(row) for row in rows]
+        chapter_scope = load_report_chapter_scope(db, run) if rows else None
+        items = []
+        for row in rows:
+            item = _serialize_issue(row)
+            if chapter_scope is not None:
+                item[CHAPTER_TARGET_DOCUMENT_IDS] = chapter_scope.finding_ids(db, run, context.workspace_id, row)
+            items.append(item)
+        return items
 
 
 @app.get("/api/v1/analysis-runs/{run_id}/review-clues")
@@ -7087,6 +7096,9 @@ def get_review_clues(
                 # A run without verifiable frozen inputs cannot prove the
                 # displayed source lines. Keep its row, but omit content.
                 legacy_documents = None
+        chapter_scope = load_report_chapter_scope(db, run, verified_document_bodies={
+            document.id: document.content for document in legacy_documents
+        }) if legacy_documents is not None else None
         items: list[dict] = []
         valid_count = 0
         unavailable_count = 0
@@ -7107,6 +7119,10 @@ def get_review_clues(
                 material_review = project_material_review(db, run, row)
                 if material_review is not None:
                     payload["material_review"] = material_review
+                if chapter_scope is not None:
+                    payload[CHAPTER_TARGET_DOCUMENT_IDS] = chapter_scope.finding_ids(
+                        db, run, context.workspace_id, row, verified_evidence=confirmed_trait_evidence_by_candidate,
+                    )
                 items.append(payload)
         response.headers["Cache-Control"] = "private, no-store"
         scope_notes = project_habit_scope_notes(db, run, context.workspace_id)
@@ -7477,9 +7493,14 @@ def get_provisional_clues(
             .order_by(AnalysisRunInputRow.ordinal, AnalysisRunInputRow.id)
         ).all())
         try:
-            return project_provisional_draft_clues(payload, frozen_inputs)
+            projection = project_provisional_draft_clues(payload, frozen_inputs)
         except ProvisionalCluesUnavailable:
             raise HTTPException(409, "待复核线索数据无法核验") from None
+        chapter_scope = load_report_chapter_scope(db, run) if projection["items"] else None
+        if chapter_scope is not None:
+            for item, private_item in zip(projection["items"], payload["items"], strict=True):
+                item[CHAPTER_TARGET_DOCUMENT_IDS] = chapter_scope.provisional_ids(item, private_item)
+        return projection
 
 
 @app.get("/api/v1/analysis-runs/{run_id}/events")
