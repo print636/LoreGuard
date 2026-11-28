@@ -21,6 +21,7 @@ from app.character_consistency_stage import (
 from app.character_material_coverage import material_review_payload
 from app.db import (
     AnalysisDiagnosticRow,
+    AnalysisRecordRow,
     AnalysisRunCharacterTraitInputRow,
     AnalysisRunInputContextRow,
     AnalysisRunInputNarrativeContextRow,
@@ -243,6 +244,57 @@ def _get(state, *, kind="issue", item=None, run=None, **parameters):
             f"/api/v1/analysis-runs/{run_id}/evidence-preview",
             params={"kind": kind, "item_id": item_id, **parameters},
         )
+
+
+def test_question_and_clarification_previews_only_accept_unique_frozen_line_excerpts(evidence_api):
+    state = evidence_api
+    excerpt = "第三铃到底有没有故障？😀"
+    source_line = f"换班前。{excerpt}回执已经打湿。"
+    with state.sessions() as db:
+        source = db.get(AnalysisRunInputRow, state.frozen.id)
+        lines = source.content.splitlines()
+        lines[:3] = ["前文不动。", source_line, "甲甲甲。后文不动。"]
+        source.content = "\r\n".join(lines) + "\r\n"
+        source.content_sha256 = frozen_sha = _hash(source.content)
+        live = db.get(DocumentRow, state.document.id)
+        live.version, live.content = 2, "这是与冻结正文不同的当前稿。"
+
+        full_span = _span(source, 2)
+        short_span = {**full_span, "text": excerpt}
+        question = AnalysisRecordRow(run_id=state.run.id, kind="open_question", attrs={}, evidence=short_span)
+        clarification = AnalysisRecordRow(run_id=state.run.id, kind="clarification", attrs={}, evidence=short_span)
+        full = AnalysisRecordRow(run_id=state.run.id, kind="open_question", attrs={}, evidence=full_span)
+        overlap = AnalysisRecordRow(run_id=state.run.id, kind="open_question", attrs={},
+                                    evidence={**_span(source, 3), "text": "甲甲"})
+        wrong_line = AnalysisRecordRow(run_id=state.run.id, kind="open_question", attrs={},
+                                       evidence={**_span(source, 1), "text": excerpt})
+        cross_line = AnalysisRecordRow(run_id=state.run.id, kind="clarification", attrs={},
+                                        evidence={**_span(source, 2, 3), "text": "打湿。\n甲甲"})
+        ordinary = AnalysisRecordRow(run_id=state.run.id, kind="item", attrs={}, evidence=short_span)
+        issue = _issue(state.run, [short_span])
+        db.add_all([question, clarification, full, overlap, wrong_line, cross_line, ordinary, issue])
+        db.commit()
+
+    for item, text in ((question, excerpt), (clarification, excerpt), (full, source_line)):
+        response = _get(state, kind="record", item=item, offset=0, limit=3)
+        assert response.status_code == 200, response.text
+        assert response.headers["cache-control"] == "no-store"
+        payload = response.json()
+        assert payload["reference"]["text"] == text
+        assert payload["source"]["document_version"] == 1
+        assert payload["source"]["content_sha256"] == frozen_sha
+        assert [line["text"] for line in payload["lines"]] == lines[:3]
+        assert [line["line_number"] for line in payload["lines"] if line["is_evidence"]] == [2]
+
+    for item in (overlap, wrong_line, cross_line, ordinary):
+        assert _get(state, kind="record", item=item).status_code == 409
+    assert _get(state, item=issue).status_code == 409
+    assert _get(state, kind="record", item=question, run=state.other_run).status_code == 404
+    with state.sessions() as db:
+        db.get(AnalysisRunInputRow, state.frozen.id).content_sha256 = "0" * 64
+        db.commit()
+    corrupt = _get(state, kind="record", item=question)
+    assert corrupt.status_code == 409 and "lines" not in corrupt.json()
 
 
 def test_preview_reads_old_run_body_after_live_document_and_context_update(evidence_api):

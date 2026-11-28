@@ -86,7 +86,10 @@ def _identity(span: dict[str, Any]) -> tuple[str, str, int, int, str]:
     ))
 
 
-def _verified_lines(source: AnalysisRunInputRow, reference: dict[str, Any], *, cache: dict | None = None) -> list[str]:
+def _verified_lines(
+    source: AnalysisRunInputRow, reference: dict[str, Any], *, cache: dict | None = None,
+    allow_unique_line_excerpt: bool = False,
+) -> list[str]:
     if (
         not isinstance(source.content, str)
         or source.document_id != reference["document_id"]
@@ -107,8 +110,14 @@ def _verified_lines(source: AnalysisRunInputRow, reference: dict[str, Any], *, c
     if end > len(lines):
         _snapshot_unavailable()
     literal = "\n".join(lines[start - 1:end])
-    if reference["text"] not in {literal, literal.strip()}:
-        _snapshot_unavailable()
+    excerpt = reference["text"]
+    if excerpt not in {literal, literal.strip()}:
+        if not allow_unique_line_excerpt or start != end:
+            _snapshot_unavailable()
+        first = literal.find(excerpt)
+        # Start one code point later to guard against overlapping matches.
+        if first < 0 or literal.find(excerpt, first + 1) != -1:
+            _snapshot_unavailable()
     return lines
 
 
@@ -398,6 +407,7 @@ def build_report_evidence_preview(
 ) -> dict[str, Any]:
     """Resolve report-owned evidence against immutable bodies using SELECT only."""
     binding = None
+    allow_unique_line_excerpt = False
     if allowed_run_inputs is not None and kind != "issue":
         raise ValueError("selected export inputs only apply to formal issue evidence")
     if kind == "record":
@@ -407,6 +417,10 @@ def build_report_evidence_preview(
         if row is None or evidence_index != 0:
             _not_found()
         reference = _reference(row.evidence)
+        # The extraction path can save one literal question/clarification
+        # within a source line. Other record and finding kinds keep the
+        # original whole-line evidence contract.
+        allow_unique_line_excerpt = row.kind in {"open_question", "clarification"}
         source = db.scalar(select(AnalysisRunInputRow).where(
             AnalysisRunInputRow.run_id == run.id,
             AnalysisRunInputRow.document_id == reference["document_id"],
@@ -488,7 +502,9 @@ def build_report_evidence_preview(
     if source is None:
         response["message"] = "完整原文快照已缺失，仅可查看已冻结的证据摘录。"
         return response
-    lines = _verified_lines(source, reference, cache=cache)
+    lines = _verified_lines(
+        source, reference, cache=cache, allow_unique_line_excerpt=allow_unique_line_excerpt,
+    )
     offset = max(0, reference["line_start"] - 1 - 12) if offset is None else offset
     response["source"].update(char_count=len(source.content), line_count=len(lines))
     response["lines"] = [
