@@ -23,6 +23,7 @@ PREFERENCE_CONTINUATION_POLICY_V1 = "preference-continuation-v1"
 CHARACTER_TARGET_FOCUS_POLICY_V1 = "character-target-focus-v1"
 CHARACTER_EXPLANATION_ASSERTIONS_POLICY_V1 = "explanation-assertions-v1"
 CHARACTER_GROWTH_DIRECTION_POLICY_V1 = "growth-direction-v1"
+HABIT_PRIOR_SCENE_POLICY_V1 = "habit-prior-scene-v1"
 NARRATIVE_TIME_KNOWLEDGE_POLICY_V1 = "narrative-time-knowledge-v1"
 KNOWLEDGE_ACQUISITION_PROOF_POLICY_V1 = "knowledge-acquisition-proof-v1"
 KNOWLEDGE_ACQUISITION_PROOF_POLICY_V2 = "knowledge-acquisition-proof-v2"
@@ -307,6 +308,7 @@ class Settings(BaseSettings):
     _character_preference_continuation_v1: bool = PrivateAttr(default=False)
     _character_explanation_assertions_policy: str | None = PrivateAttr(default=None)
     _character_growth_direction_policy: str | None = PrivateAttr(default=None)
+    _character_habit_prior_scene_policy: str | None = PrivateAttr(default=None)
     character_consistency_sensitivity: Literal[
         "conservative", "balanced", "exploratory"
     ] = "balanced"

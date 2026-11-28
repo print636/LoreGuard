@@ -35,6 +35,8 @@
 .observationBaselines, .observationReasons { padding-left: 20px; margin: 12px 0; }
 .observationBaselines > li { margin: 16px 0; }
 .observationBaselines p { margin: 8px 0; }
+.observationScene { min-width: 0; margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--color-border); }
+.observationScene h5 { margin: 0; font-size: 15px; color: var(--color-text); }
 .observationGrowth { min-width: 0; margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--color-border); }
 .observationGrowth h5 { margin: 0; font-size: 15px; color: var(--color-text); }
 .observationGrowthList { list-style: none; margin: 10px 0 0; padding: 0; }

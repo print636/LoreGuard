@@ -7,12 +7,13 @@ from typing import Any
 from urllib.parse import urlsplit, urlunsplit
 
 from .config import (
-    CHARACTER_EXPLANATION_ASSERTIONS_POLICY_V1, CHARACTER_GROWTH_DIRECTION_POLICY_V1, Settings,
+    CHARACTER_EXPLANATION_ASSERTIONS_POLICY_V1, CHARACTER_GROWTH_DIRECTION_POLICY_V1, HABIT_PRIOR_SCENE_POLICY_V1, Settings,
 )
 from .character_drift import (
     CHARACTER_HABIT_CONTEXT_PROMPT_VERSION,
     CHARACTER_HABIT_CONTEXT_REVIEW_SYSTEM_PROMPT,
     CHARACTER_HABIT_CONTEXT_SCHEMA_VERSION,
+    CHARACTER_HABIT_PRIOR_SCENE_TARGET_FOCUS_REVIEW_SYSTEM_PROMPT,
     CHARACTER_REVIEW_POLICY_VERSION,
     CHARACTER_REVIEW_PROMPT_VERSION,
     CHARACTER_REVIEW_SCHEMA_VERSION,
@@ -330,6 +331,12 @@ def safe_runtime_provenance(settings: Settings) -> dict[str, Any]:
             "drift_habit_context_schema_version": CHARACTER_HABIT_CONTEXT_SCHEMA_VERSION,
             "drift_habit_context_prompt_version": CHARACTER_HABIT_CONTEXT_PROMPT_VERSION,
             "drift_habit_context_prompt_sha256": _fingerprint(CHARACTER_HABIT_CONTEXT_REVIEW_SYSTEM_PROMPT),
+            **({
+                "drift_habit_prior_scene_policy": HABIT_PRIOR_SCENE_POLICY_V1,
+                "drift_habit_prior_scene_prompt_sha256": _fingerprint(
+                    CHARACTER_HABIT_PRIOR_SCENE_TARGET_FOCUS_REVIEW_SYSTEM_PROMPT
+                ),
+            } if settings._character_habit_prior_scene_policy == HABIT_PRIOR_SCENE_POLICY_V1 else {}),
             "ooc_protocol_version": CHARACTER_OOC_PROTOCOL_VERSION,
             "ooc_supported_dimensions": list(
                 CHARACTER_OOC_SUPPORTED_DIMENSIONS

@@ -105,6 +105,45 @@ test("optional invalid, unmatched or conflicting growth directions cannot turn i
   assert.equal(normalizeObservationPage(payload(), request).items[0].matches[0].growthDirections, undefined);
 });
 
+test("a cited scene keeps its exact separate frozen quote under the one matched setting", () => {
+  const value = payload();
+  const frozen = { ...evidence, line_start: 3, line_end: 5, text: "这是正式交涉。\n\n双方先放下兵器。", internal_trace: "do not render" };
+  value.items[0].matches[0].scene_context = { relation: "same", source: frozen, verdict: "no_issue" };
+  const other = { ...structuredClone(baseline), payload: { ...structuredClone(baseline.payload), value: "另一项已确认设定。" } };
+  value.items[0].matches.push({ status: "matched", reason_code: "matched", baseline: other });
+  const item = normalizeObservationPage(value, request).items[0];
+  assert.deepEqual(item.matches[0].sceneContext, { relation: "same", source: {
+    documentName: evidence.document_name, version: 3, lineStart: 3, lineEnd: 5, text: frozen.text,
+  } });
+  assert.equal(item.source.lineStart, 7);
+  assert.equal(item.source.text, evidence.text);
+  assert.equal(item.matches[0].baseline.evidence[0].version, 1);
+  assert.equal(item.matches[1].sceneContext, undefined);
+  assert.doesNotMatch(JSON.stringify(item), /internal_trace|do not render|no_issue/);
+
+  value.items[0].matches[0].scene_context.relation = "different";
+  assert.equal(normalizeObservationPage(value, request).items[0].matches[0].sceneContext.relation, "different");
+});
+
+test("unknown, stale, foreign or unbound scene context never substitutes for an unchanged observation", () => {
+  const valid = { relation: "same", source: { ...evidence, line_start: 4, line_end: 4, text: "其时是例行巡查。" } };
+  for (const scene_context of [undefined, { ...valid, relation: "unknown" },
+    { ...valid, source: { ...valid.source, document_version: 4 } },
+    { ...valid, source: { ...valid.source, document_name: "同名线索的新稿.md" } },
+    { ...valid, source: { ...valid.source, line_end: 2 } },
+    { ...valid, source: null },
+  ]) {
+    const input = payload();
+    input.items[0].matches[0].scene_context = scene_context;
+    const match = normalizeObservationPage(input, request).items[0].matches[0];
+    assert.equal(match.sceneContext, undefined);
+    assert.equal(match.baseline.statement, "保护无辜者。");
+  }
+  const unbound = payload();
+  unbound.items[0].matches[0] = { status: "unresolved", reason_code: "scope_unknown", baseline: null, scene_context: valid };
+  assert.equal(normalizeObservationPage(unbound, request).items[0].matches[0].sceneContext, undefined);
+});
+
 test("known machine prefixes are removed from statements without changing the frozen quotation", () => {
   for (const statement of ["protect_life：保护无辜者。", "trait_key=protect_life；保护无辜者。", "protect_life: 保护无辜者。"]) {
     const value = payload(); value.items[0].statement = statement;

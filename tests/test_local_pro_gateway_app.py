@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -138,11 +139,14 @@ def _exercise_author_review(client):
     import httpx
     from app import service
     from app.main import write_limiter
-    from app.config import CHARACTER_EXPLANATION_ASSERTIONS_POLICY_V1
+    from app.config import CHARACTER_EXPLANATION_ASSERTIONS_POLICY_V1, HABIT_PRIOR_SCENE_POLICY_V1
     from app.config import CHARACTER_TARGET_FOCUS_POLICY_V1, CLAIM_RESOLUTION_POLICY_V1, HABIT_ACTION_SELECTION_POLICY_V1, HABIT_OBJECT_CHAIN_POLICY_V1, HABIT_SCENE_POLICY_V1, HABIT_SCOPE_POLICY_V1, HABIT_SCOPE_POLICY_V2, SELECTED_CLAIM_RESOLUTION_POLICY_V1, SELECTED_CLAIM_RESOLUTION_POLICY_V2, SELECTED_CLAIM_RESOLUTION_POLICY_V3
     from app.db import AnalysisRunRow, AnalysisRunCharacterTraitInputRow, IssueRow, SessionLocal
     from sqlalchemy import select
-    from app.character_drift import CHARACTER_SINGLE_EVENT_REVIEW_SYSTEM_PROMPT, CHARACTER_TARGET_FOCUS_REVIEW_SYSTEM_PROMPT
+    from app.character_drift import (
+        CHARACTER_HABIT_PRIOR_SCENE_TARGET_FOCUS_REVIEW_SYSTEM_PROMPT,
+        CHARACTER_SINGLE_EVENT_REVIEW_SYSTEM_PROMPT, CHARACTER_TARGET_FOCUS_REVIEW_SYSTEM_PROMPT,
+    )
     from app.character_explanation_review import (
         EXPLANATION_REVIEW_SCHEMA_V4, EXPLANATION_REVIEW_SYSTEM_PROMPT, EXPLANATION_REVIEW_SYSTEM_PROMPT_V3,
         EXPLANATION_REVIEW_SYSTEM_PROMPT_V4,
@@ -341,6 +345,8 @@ def _exercise_author_review(client):
         assert frozen_scene_policy(reviewed, "selected_claim_resolution_policy") == SELECTED_CLAIM_RESOLUTION_POLICY_V3
         assert all(frozen_scene_policy(run, "selected_claim_resolution_policy") is None for run in (default, ordinary, created))
         assert frozen_scene_policy(reviewed, "target_focus_policy") == CHARACTER_TARGET_FOCUS_POLICY_V1
+        assert frozen_scene_policy(reviewed, "habit_prior_scene_policy") == HABIT_PRIOR_SCENE_POLICY_V1
+        assert all(frozen_scene_policy(run, "habit_prior_scene_policy") is None for run in (default, ordinary, created))
         assert frozen_scene_policy(reviewed, "explanation_assertions_policy") == CHARACTER_EXPLANATION_ASSERTIONS_POLICY_V1
         assert all(frozen_scene_policy(run, "explanation_assertions_policy") is None for run in (default, ordinary, created))
         assert all(frozen_scene_policy(run, "target_focus_policy") is None for run in (default, ordinary, created))
@@ -360,7 +366,11 @@ def _exercise_author_review(client):
         assert worker["capabilities"] == api["capabilities"]
         expected_limits = {**api["character_consistency_limits"],
                            "explanation_review_schema_version": "character-explanation-review-v4",
-                           "explanation_review_prompt_version": "character-explanation-review-prompt-v4"}
+                           "explanation_review_prompt_version": "character-explanation-review-prompt-v4",
+                           "drift_habit_prior_scene_policy": HABIT_PRIOR_SCENE_POLICY_V1,
+                           "drift_habit_prior_scene_prompt_sha256": hashlib.sha256(
+                               CHARACTER_HABIT_PRIOR_SCENE_TARGET_FOCUS_REVIEW_SYSTEM_PROMPT.encode("utf-8")
+                           ).hexdigest()}
         assert worker["character_consistency_limits"] == expected_limits
         assert api["character_consistency_limits"]["explanation_review_schema_version"] == "character-explanation-review-v2"
         assert worker["character_consistency_limits"]["drift_review_max_generations"] == 2

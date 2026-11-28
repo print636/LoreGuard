@@ -23,7 +23,7 @@ from .character_trait_extraction import (
     target_bound_signal_matches_frozen_baseline,
     trait_keys_compatible,
 )
-from .config import Settings, get_settings
+from .config import HABIT_PRIOR_SCENE_POLICY_V1, Settings, get_settings
 from .character_target_focus import (
     TARGET_FOCUS_POLICY_V1, TARGET_FOCUS_REVIEW_INSTRUCTIONS,
     TargetFocus, TargetFocusCheck, build_target_focus, validate_focus_check,
@@ -381,6 +381,19 @@ class CharacterDriftCase(BaseModel):
         return dict(self.approved_axis_observation_polarities).get(signal_id)
 
 
+_MAX_HABIT_PRIOR_SCENE_CHARS = 160
+_HABIT_SCENE_MARKUP = re.compile(r"^(?:#{1,6}(?:\s|$)|>|`{3,}|~{3,}|<!--|(?:-\s*){3,}$|(?:\*\s*){3,}$|(?:_\s*){3,}$|=+$)")
+
+
+class HabitPriorScene(BaseModel):
+    """One optional premise, not an action, from a matched C's frozen input."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    observation_id: str = Field(pattern=r"^cs_[a-f0-9]{32}$")
+    evidence: EvidenceSpan
+
+
 class PreparedCharacterDrift(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
@@ -395,6 +408,7 @@ class PreparedCharacterDrift(BaseModel):
     review_policy: Literal["single-clear-event-v3"] | None = Field(default=None, exclude=True)
     unreviewed_observation_count: int = Field(default=0, ge=0, exclude=True)
     target_focus: TargetFocus | None = Field(default=None, exclude=True)
+    habit_prior_scenes: tuple[HabitPriorScene, ...] = Field(default=(), exclude=True)
 
 
 class ScopedObservationApplicability(BaseModel):
@@ -427,6 +441,10 @@ class HabitContextCheck(BaseModel):
     relation: Literal["same", "different", "unclear"]
     quote: str = Field(max_length=96)
     continues_from: str | None = Field(default=None, pattern=r"^C[0-9]{2}$")
+    prior_scene_quote: str | None = Field(
+        default=None, min_length=1, max_length=_MAX_HABIT_PRIOR_SCENE_CHARS,
+        exclude=True,
+    )
 
 
 class ReviewedNarrativeEvent(BaseModel):
@@ -619,6 +637,86 @@ CHARACTER_TARGET_FOCUS_REVIEW_SYSTEM_PROMPT = (
 CHARACTER_HABIT_TARGET_FOCUS_REVIEW_SYSTEM_PROMPT = (
     CHARACTER_HABIT_CONTEXT_REVIEW_SYSTEM_PROMPT + TARGET_FOCUS_REVIEW_INSTRUCTIONS
 )
+
+_HABIT_PRIOR_SCENE_REVIEW_INSTRUCTIONS = """
+同稿前文场景（habit-prior-scene-v1）：有些 C 附有 prior_scene，这是同一冻结文稿、动作之前最近的一行原文，不是已经确认的情境，也不是一个 C/G/X/P 或顶层 citation。先看实际动作，再判断两处是否确属同一事件。如果确定承接、且确实需要前文来判定该 C 的情境，可以在相应 context_checks 条中额外填写 prior_scene_quote，逐字复制 prior_scene.text 的完整一行（不要剪掉否定、转折或换场部分）。原有 quote 仍必须逐字引用 C.text 中实际动作和承接的依据，不能把前文放进 quote。不要同时填写 continues_from。前文也可能表明是另一种场合；只有前文与当前动作确属同一场景且与设定清楚不同时才判 different。相邻、人物相同、主题相似或仅出现设定同义词都不证明承接；如有换场、引述、假设、主体或实际发生不明，不得借用前文，不确定就用 unclear。没有使用时省略 prior_scene_quote，不要填 null。不要把前文当作另一次表现、成长解释、动作或受事证据。
+"""
+CHARACTER_HABIT_PRIOR_SCENE_REVIEW_SYSTEM_PROMPT = (
+    CHARACTER_HABIT_CONTEXT_REVIEW_SYSTEM_PROMPT + _HABIT_PRIOR_SCENE_REVIEW_INSTRUCTIONS
+)
+CHARACTER_HABIT_PRIOR_SCENE_TARGET_FOCUS_REVIEW_SYSTEM_PROMPT = (
+    CHARACTER_HABIT_TARGET_FOCUS_REVIEW_SYSTEM_PROMPT + _HABIT_PRIOR_SCENE_REVIEW_INSTRUCTIONS
+)
+
+
+def _plain_scene_line(text: str) -> bool:
+    candidate = text.strip()
+    return bool(
+        candidate and len(text) <= _MAX_HABIT_PRIOR_SCENE_CHARS
+        and any(char.isalnum() for char in candidate)
+        and not _HABIT_SCENE_MARKUP.match(candidate)
+        and not any(char in candidate for char in ('"', '“', '”', '「', '」', '『', '』', '`'))
+    )
+
+
+def habit_prior_scene_for_observation(
+    observation: CharacterSignal, *, frozen_content: str,
+) -> HabitPriorScene | None:
+    """Read at most one preceding authored line; the caller supplies the verified same input."""
+    if observation.dimension != "contextual_behavior" or observation.source_kind != "draft":
+        return None
+    span = observation.evidence
+    lines = frozen_content.splitlines()
+    if not 1 < span.line_start <= span.line_end <= len(lines):
+        return None
+    action = "\n".join(lines[span.line_start - 1:span.line_end])
+    if action != span.text or _HABIT_SCENE_MARKUP.match(lines[span.line_start - 1].strip()):
+        return None
+    line = span.line_start - 1
+    if not lines[line - 1].strip():
+        line -= 1
+    if line < 1:
+        return None
+    text = lines[line - 1]
+    if not _plain_scene_line(text) or text in span.text:
+        return None
+    return HabitPriorScene(
+        observation_id=observation.id,
+        evidence=EvidenceSpan(
+            document_id=span.document_id, document_name=span.document_name,
+            line_start=line, line_end=line, text=text,
+        ),
+    )
+
+
+def with_habit_prior_scenes(
+    candidate: PreparedCharacterDrift, policy: str | None, scenes: tuple[HabitPriorScene, ...],
+) -> PreparedCharacterDrift:
+    if policy is None:
+        return candidate if not candidate.habit_prior_scenes else candidate.model_copy(update={"habit_prior_scenes": ()})
+    if policy != HABIT_PRIOR_SCENE_POLICY_V1 or candidate.review_policy != CHARACTER_REVIEW_POLICY_VERSION:
+        raise ValueError("unsupported habit prior scene policy")
+    if candidate.case.baseline.dimension != "contextual_behavior" or not candidate.reviewer_eligible:
+        return candidate
+    sources: dict[str, list[EvidenceSpan]] = {}
+    for scene in scenes:
+        sources.setdefault(scene.observation_id, []).append(scene.evidence)
+    verified = []
+    for observation in candidate.matching_observations:
+        options = sources.get(observation.id, [])
+        if len(options) != 1:
+            continue
+        prior, = options
+        current = observation.evidence
+        if (
+            observation.dimension == "contextual_behavior" and observation.source_kind == "draft"
+            and (prior.document_id, prior.document_name) == (current.document_id, current.document_name)
+            and prior.line_start == prior.line_end and current.line_start - prior.line_end in (1, 2)
+            and "\n" not in prior.text and "\r" not in prior.text and _plain_scene_line(prior.text)
+            and prior.text not in current.text
+        ):
+            verified.append(HabitPriorScene(observation_id=observation.id, evidence=prior))
+    return candidate.model_copy(update={"habit_prior_scenes": tuple(verified)})
 
 
 def with_target_focus(
@@ -1183,6 +1281,21 @@ class CharacterConsistencyReviewer:
         if focus_enabled != (candidate.target_focus is not None):
             return _review_result("skipped", "target_focus_policy_mismatch")
         habit_context_review = single_event_policy and candidate.case.baseline.dimension == "contextual_behavior"
+        use_prior_scene = bool(candidate.habit_prior_scenes)
+        if use_prior_scene and (
+            not habit_context_review or settings._character_habit_prior_scene_policy != HABIT_PRIOR_SCENE_POLICY_V1
+        ):
+            return _review_result("skipped", "habit_prior_scene_policy_mismatch")
+
+        def fit_original_budget(reason: str) -> CharacterReviewResult:
+            # Optional premises cannot starve the ordinary reviewer. Trim the
+            # last matched premise and rebuild before any provider invocation.
+            # There are at most as many iterations as bounded current C rows.
+            if candidate.habit_prior_scenes:
+                return self.review(candidate.model_copy(update={
+                    "habit_prior_scenes": candidate.habit_prior_scenes[:-1],
+                }))
+            return _review_result("skipped", reason)
         scoped_axis = _is_scoped_approved_axis(candidate.case.baseline)
         multi_event_review = (
             candidate.reason == "two_independent_behaviors" and not scoped_axis
@@ -1200,6 +1313,11 @@ class CharacterConsistencyReviewer:
                 CHARACTER_TARGET_FOCUS_REVIEW_SYSTEM_PROMPT if focus_enabled else
                 CHARACTER_HABIT_CONTEXT_REVIEW_SYSTEM_PROMPT
                 if habit_context_review else CHARACTER_SINGLE_EVENT_REVIEW_SYSTEM_PROMPT
+            )
+        if use_prior_scene:
+            system_prompt = (
+                CHARACTER_HABIT_PRIOR_SCENE_TARGET_FOCUS_REVIEW_SYSTEM_PROMPT
+                if focus_enabled else CHARACTER_HABIT_PRIOR_SCENE_REVIEW_SYSTEM_PROMPT
             )
         if not settings.enable_character_consistency:
             return _review_result("disabled", "feature_disabled")
@@ -1224,19 +1342,21 @@ class CharacterConsistencyReviewer:
                 # target relation accounted for before admission.
                 per_observation += 256
             completion_reserve = 384 + per_observation * len(candidate.matching_observations)
+            if use_prior_scene:
+                completion_reserve += sum(36 + 3 * len(scene.evidence.text) for scene in candidate.habit_prior_scenes)
             if completion_reserve > min(
                 settings.character_drift_max_completion_tokens,
                 settings.provider_max_completion_tokens or completion_reserve,
             ):
-                return _review_result("skipped", "response_contract_budget")
+                return fit_original_budget("response_contract_budget")
             call_provider = _bounded_provider(
                 self.provider,
                 settings.model_copy(update={"character_drift_max_completion_tokens": completion_reserve}),
                 stage="drift",
             )
-        evidence_chars = sum(len(row["text"]) for row in evidence_rows)
+        evidence_chars = sum(len(row["text"]) + len(row.get("prior_scene", {}).get("text", "")) for row in evidence_rows)
         if evidence_chars > settings.character_drift_max_evidence_chars:
-            return _review_result("skipped", "evidence_budget")
+            return fit_original_budget("evidence_budget")
         user_prompt = json.dumps(
             {
                 "candidate": {
@@ -1323,7 +1443,7 @@ class CharacterConsistencyReviewer:
             completion_reserve=completion_reserve,
         )
         if estimate > settings.character_drift_token_budget:
-            return _review_result("skipped", "token_budget")
+            return fit_original_budget("token_budget")
         verification_reserve = min(
             settings.character_drift_max_completion_tokens,
             _EVENT_IDENTITY_COMPLETION_RESERVE,
@@ -2813,6 +2933,7 @@ def _evidence_rows(
                 else None
             ),
         )
+    habit_scene_by_observation = {row.observation_id: row.evidence for row in candidate.habit_prior_scenes}
     for index, observation in enumerate(candidate.matching_observations, start=1):
         grounded_habit_object = (
             observation.dimension == "contextual_behavior"
@@ -2833,6 +2954,11 @@ def _evidence_rows(
         )
         if recovered_action:
             rows[-1]["observation_basis"] = "bound_situational_action_not_preference_declaration"
+        prior = habit_scene_by_observation.get(observation.id)
+        if prior is not None:
+            rows[-1]["prior_scene"] = {
+                "line_start": prior.line_start, "line_end": prior.line_end, "text": prior.text,
+            }
     current_citation_by_id = {
         observation.id: f"C{index:02d}"
         for index, observation in enumerate(
@@ -3036,6 +3162,7 @@ def _validate_habit_context_checks(
         handle: candidate.matching_observations[int(handle[1:]) - 1].evidence
         for handle in by_handle
     }
+    priors = {scene.observation_id: scene.evidence for scene in candidate.habit_prior_scenes}
     has_scope = any(text.strip() for text in candidate.case.baseline.contexts)
     for row in checks:
         span = evidence[row.citation]
@@ -3043,9 +3170,21 @@ def _validate_habit_context_checks(
             raise _InvalidEventDecision("comparison")
         if row.relation != "unclear" and (not has_scope or not row.quote.strip()):
             raise _InvalidEventDecision("comparison")
+        if "prior_scene_quote" in row.model_fields_set:
+            observation = candidate.matching_observations[int(row.citation[1:]) - 1]
+            prior = priors.get(observation.id)
+            first_action_quote = span.text.find(row.quote) if row.quote.strip() else -1
+            if (
+                prior is None or row.prior_scene_quote is None or row.prior_scene_quote != prior.text
+                or row.continues_from is not None or row.relation == "unclear"
+                or event.actuality != "actual" or event.actor_match != "same" or event.trait_match != "same"
+                or first_action_quote < 0 or span.text.find(row.quote, first_action_quote + 1) != -1
+            ):
+                raise _InvalidEventDecision("comparison")
         if row.continues_from is not None:
             anchor = by_handle.get(row.continues_from)
             if (anchor is None or anchor.continues_from is not None
+                    or anchor.prior_scene_quote is not None
                     or row.relation == "unclear" or anchor.relation != row.relation):
                 raise _InvalidEventDecision("comparison")
             prior = evidence[anchor.citation]
@@ -3153,6 +3292,22 @@ def validated_reviewed_events(
     except (TypeError, ValueError, ValidationError):
         return ()
     return review.decision.events or ()
+
+
+def validated_prior_scene_checks(
+    candidate: PreparedCharacterDrift, review: CharacterReviewResult | None,
+) -> tuple[tuple[str, Literal["same", "different"], EvidenceSpan], ...]:
+    """Return only quoted, validated same-C premises, not inferred events or formal decisions."""
+    if not candidate.habit_prior_scenes:
+        return ()
+    priors = {scene.observation_id: scene.evidence for scene in candidate.habit_prior_scenes}
+    result: list[tuple[str, Literal["same", "different"], EvidenceSpan]] = []
+    for event in validated_reviewed_events(candidate, review):
+        for row in event.context_checks or ():
+            if row.prior_scene_quote is not None and row.relation in ("same", "different"):
+                observation_id = candidate.matching_observations[int(row.citation[1:]) - 1].id
+                result.append((observation_id, row.relation, priors[observation_id]))
+    return tuple(result)
 
 
 def target_focus_review_receipt(

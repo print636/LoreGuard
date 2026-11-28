@@ -352,8 +352,10 @@ def project_character_observations(db: Session, run: AnalysisRunRow, *, offset: 
     for start in range(0, len(ordered_ids), 400):
         baselines.update({row.id: row for row in db.scalars(select(AnalysisRunCharacterTraitInputRow).where(AnalysisRunCharacterTraitInputRow.run_id == run.id, AnalysisRunCharacterTraitInputRow.project_id == run.project_id, AnalysisRunCharacterTraitInputRow.id.in_(ordered_ids[start:start + 400])))})
     from .character_growth_direction_storage import project_growth_directions
+    from .character_habit_prior_scene_storage import project_habit_prior_scenes
 
     growth = project_growth_directions(db, run, rows, baselines)
+    prior_scenes = project_habit_prior_scenes(db, run, rows, baselines)
     items = []
     for row in rows:
         decisions = []
@@ -374,8 +376,11 @@ def project_character_observations(db: Session, run: AnalysisRunRow, *, offset: 
                     "payload_sha256": _hash(public_baseline),
                 }}
                 directions = growth.get((row.observation_id, baseline.id))
-                if decision["status"] == "matched" and decision.get("identity_match") is True and directions:
-                    projected["growth_directions"] = directions
+                if decision["status"] == "matched" and decision.get("identity_match") is True:
+                    if directions:
+                        projected["growth_directions"] = directions
+                    if scene := prior_scenes.get((row.observation_id, baseline.id)):
+                        projected["scene_context"] = scene
                 decisions.append(projected)
             else:
                 decisions.append(decision)

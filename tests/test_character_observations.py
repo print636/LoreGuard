@@ -298,6 +298,65 @@ def test_growth_directions_are_bound_to_each_frozen_observation_and_match(db):
     assert projected() == [None, None]
 
 
+def test_prior_scene_projection_only_uses_same_frozen_action_and_matched_setting(db):
+    from app.character_habit_prior_scene_storage import (
+        HABIT_PRIOR_SCENE_REFS_KEY, habit_prior_scene_receipt_payload,
+    )
+    from app.config import HABIT_PRIOR_SCENE_POLICY_V1
+    from app.db import AnalysisDiagnosticRow
+    from app.main import _without_private_character_metadata
+
+    project, run, source = seed(db)
+    _, _, foreign_source = seed(db, prefix="foreign-")
+    frozen, _ = baseline(db, project, run)
+    frozen.payload = {**frozen.payload, "trait_type": "contextual_behavior"}
+    frozen.payload_sha256 = payload_sha256(frozen.payload)
+    run.batch_coverage = {"habit_prior_scene_policy": HABIT_PRIOR_SCENE_POLICY_V1}
+    scene = "此时开始没有对外开放的例行排练。"
+    act = "乐段未停，林舟抬手提醒众人改回原来的节拍。"
+    source.content = f"{scene}\n\n{act}"
+    source.content_sha256 = hashlib.sha256(source.content.encode()).hexdigest()
+    current = EvidenceSpan(document_id=source.document_id, document_name=source.document_name,
+                           line_start=3, line_end=3, text=act)
+    decision = ObservationMatchDecision(baseline_input_id=frozen.id, status="matched", reason_code="matched",
+                                        identity_match=True, match_method="trait_identity")
+    first = observation(source, dimension="contextual_behavior", evidence=current, matches=(decision,))
+    other = observation(source, number=2, dimension="contextual_behavior", evidence=current, matches=(decision,))
+    recorder = CharacterObservationRecorder()
+    recorder.record(db, run_id=run.id, project_id=project.id, observations=[first, other])
+    recorder.finish(db, run_id=run.id, project_id=project.id, status="complete")
+    run.status = "completed"
+    receipt = dict(observation_id=first.observation_id, baseline_input_id=frozen.id,
+                   baseline_sha256=frozen.payload_sha256, input_id=source.id,
+                   content_sha256=source.content_sha256, action_sha256=payload_sha256(current.model_dump(mode="json")),
+                   scene_line=1, scene_sha256=hashlib.sha256(scene.encode()).hexdigest(), relation="same")
+    diagnostic = AnalysisDiagnosticRow(run_id=run.id, payload={})
+    db.add(diagnostic)
+    db.add(DocumentRow(id=source.document_id, project_id=project.id, name=source.document_name,
+                       content="后来修订版，前文已删除。", version=4))
+    db.flush()
+
+    def project(*receipts):
+        diagnostic.payload = {"character_consistency": {
+            HABIT_PRIOR_SCENE_REFS_KEY: habit_prior_scene_receipt_payload(receipts),
+        }}
+        db.flush()
+        return [i["matches"][0].get("scene_context") for i in project_character_observations(db, run)["items"]]
+
+    assert project(receipt) == [
+        {"relation": "same", "source": {"document_name": "draft.md", "document_version": 3,
+                                         "line_start": 1, "line_end": 1, "text": scene}},
+        None,
+    ]
+    assert _without_private_character_metadata(diagnostic.payload) == {"character_consistency": {}}
+    assert project({**receipt, "input_id": foreign_source.id}) == [None, None]
+    assert project({**receipt, "action_sha256": "0" * 64}) == [None, None]
+    assert project({**receipt, "scene_line": 2}) == [None, None]
+    assert project(receipt, {**receipt, "relation": "different"}) == [None, None]
+    run.batch_coverage = {}
+    assert project(receipt) == [None, None]
+
+
 @pytest.mark.parametrize("parent", ["run", "project"])
 def test_deleting_parent_never_leaves_observation_or_header_orphans(db, parent):
     project, run, source = seed(db)

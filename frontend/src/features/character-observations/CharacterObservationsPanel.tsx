@@ -69,6 +69,12 @@ function ObservationContents({ projectId, runId, runStatus }: { projectId: strin
                     {matched.length > 0 && <ul className="observationBaselines">{matched.map((match, matchIndex) => <li key={matchIndex}>
                         <p><strong>{match.baseline!.character}</strong> · {match.baseline!.dimension}</p><p>{match.baseline!.statement}</p>
                         {match.baseline!.evidence.map((source, evidenceIndex) => <FrozenQuote key={evidenceIndex} source={source} />)}
+                        {match.sceneContext && <div className="observationScene">
+                          <h5>主审引用的场景原文</h5>
+                          <p><strong>{match.sceneContext.relation === "same" ? "与设定限定场景相符" : "与设定限定场景不同"}</strong></p>
+                          <FrozenQuote source={match.sceneContext.source} />
+                          <p className="observationNote">这里只说明场景关系，不代表对这次行为的审查结论。</p>
+                        </div>}
                         {match.growthDirections && <div className="observationGrowth">
                           <h5>成长与这次表现</h5>
                           <p className="observationNote">这里只说明原文中的成长与这次表现、这项设定的关系，不代表审查通过或人设已经改变。</p>

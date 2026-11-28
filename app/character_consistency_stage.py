@@ -30,6 +30,9 @@ from .character_drift import (
     SupportEvidence,
     _evidence_rows,
     _normalized_evidence_text,
+    habit_prior_scene_for_observation,
+    with_habit_prior_scenes,
+    validated_prior_scene_checks,
     _validate_decision,
     prepare_character_drift,
     promote_character_drift,
@@ -53,7 +56,10 @@ from .character_explanation_assertions import (
     GROWTH_DIRECTION_REFS_KEY, MAX_GROWTH_DIRECTION_RECEIPTS,
     assertion_receipt_payload, growth_direction_receipt_payload, valid_assertion_binding,
 )
-from .config import CHARACTER_EXPLANATION_ASSERTIONS_POLICY_V1, CHARACTER_GROWTH_DIRECTION_POLICY_V1
+from .character_habit_prior_scene_storage import (
+    HABIT_PRIOR_SCENE_REFS_KEY, MAX_HABIT_PRIOR_SCENE_REFS, habit_prior_scene_receipt_payload,
+)
+from .config import CHARACTER_EXPLANATION_ASSERTIONS_POLICY_V1, CHARACTER_GROWTH_DIRECTION_POLICY_V1, HABIT_PRIOR_SCENE_POLICY_V1
 from .character_scope_failure import ScopeProviderFailureSeriesV1
 from .character_verification_trace import MAX_VERIFICATION_TRACE_CHUNKS, verification_trace_chunk
 from .character_scope_review import (
@@ -2223,6 +2229,7 @@ class CharacterConsistencyStage:
         assertion_receipts: list[dict] = []
         assertion_receipts_omitted = 0
         growth_direction_receipts: dict[tuple, dict] = {}
+        prior_scene_references: list[dict[str, Any]] = []
         conflicted_growth_links: set[tuple] = set()
         growth_direction_omitted = 0
         assertion_policy = settings._character_explanation_assertions_policy == CHARACTER_EXPLANATION_ASSERTIONS_POLICY_V1
@@ -2948,6 +2955,25 @@ class CharacterConsistencyStage:
                     and prepared.case.explanation_coverage != "complete"):
                 explanation_partial_candidate_ids.add(baseline_row.candidate_id)
             review: CharacterReviewResult | None = None
+            if (
+                prepared.reviewer_eligible and prepared.case.baseline.dimension == "contextual_behavior"
+                and settings._character_habit_prior_scene_policy == HABIT_PRIOR_SCENE_POLICY_V1
+            ):
+                remaining_references = MAX_HABIT_PRIOR_SCENE_REFS - len(prior_scene_references)
+                prior_scenes = []
+                for observation in prepared.matching_observations:
+                    if len(prior_scenes) >= remaining_references:
+                        break
+                    source = frozen_by_document.get(observation.evidence.document_id)
+                    if source is None or source.source_kind != "draft" or source.scope is None:
+                        continue
+                    if _frozen_source_ref(observation.evidence, frozen_by_document) is None:
+                        continue
+                    scene = habit_prior_scene_for_observation(observation, frozen_content=source.document.content)
+                    if scene is not None and _frozen_source_ref(scene.evidence, frozen_by_document) is not None:
+                        prior_scenes.append(scene)
+                if prior_scenes:
+                    prepared = with_habit_prior_scenes(prepared, HABIT_PRIOR_SCENE_POLICY_V1, tuple(prior_scenes))
             if prepared.reviewer_eligible:
                 remaining = stage_budget - usage.charged_tokens
                 if remaining >= 256:
@@ -3014,6 +3040,9 @@ class CharacterConsistencyStage:
                     )
                 )
 
+            prior_scene_references.extend(_habit_prior_scene_references(
+                prepared, review_for_promotion, baseline_row, frozen_by_document,
+            ))
             promoted = promote_character_drift(
                 prepared,
                 review_for_promotion,
@@ -3386,6 +3415,8 @@ class CharacterConsistencyStage:
             diagnostics[GROWTH_DIRECTION_REFS_KEY] = growth_direction_receipt_payload(
                 list(growth_direction_receipts.values()), growth_direction_omitted,
             )
+        if prior_scene_references:
+            diagnostics[HABIT_PRIOR_SCENE_REFS_KEY] = habit_prior_scene_receipt_payload(prior_scene_references)
         if claim_payload := claim_resolution.payload():
             diagnostics[CLAIM_RESOLUTION_KEY] = claim_payload
         if settings.character_target_bound_draft_review_v3 and eligible_draft_count:
@@ -6634,6 +6665,26 @@ def _frozen_source_ref(
         "line_end": span.line_end,
         "text_sha256": hashlib.sha256(text.encode("utf-8")).hexdigest(),
     }
+
+
+def _habit_prior_scene_references(prepared, review, baseline_row, frozen_by_document):
+    current = {row.id: row for row in prepared.matching_observations}
+    for observation_id, relation, evidence in validated_prior_scene_checks(prepared, review):
+        observation = current.get(observation_id)
+        if observation is None or evidence.document_id != observation.evidence.document_id:
+            continue
+        source = frozen_by_document.get(evidence.document_id)
+        bound = _frozen_source_ref(evidence, frozen_by_document)
+        if source is None or source.source_kind != "draft" or bound is None:
+            continue
+        yield {
+            "observation_id": observation_id, "baseline_input_id": baseline_row.id,
+            "baseline_sha256": baseline_row.payload_sha256, "input_id": source.input_id,
+            "content_sha256": source.content_sha256,
+            "action_sha256": payload_sha256(observation.evidence.model_dump(mode="json")),
+            "scene_line": bound["line_start"], "scene_sha256": bound["text_sha256"],
+            "relation": relation,
+        }
 
 
 def _server_evidence_pair_binding(

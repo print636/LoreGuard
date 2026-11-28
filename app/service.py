@@ -25,7 +25,7 @@ from .semantic_state import SEMANTIC_STATE_REFS_KEY
 from .semantic_state_storage import semantic_state_storage_payload
 from .narrative_time_scope import TIME_SCOPE_REFS_KEY
 from .narrative_time_scope_storage import time_scope_storage_payload
-from .config import CHARACTER_EXPLANATION_ASSERTIONS_POLICY_V1, CHARACTER_GROWTH_DIRECTION_POLICY_V1
+from .config import CHARACTER_EXPLANATION_ASSERTIONS_POLICY_V1, CHARACTER_GROWTH_DIRECTION_POLICY_V1, HABIT_PRIOR_SCENE_POLICY_V1
 from .character_habit_scope_review import HABIT_SCOPE_SYSTEM_PROMPT
 from .character_habit_scope_review_v2 import HABIT_SCOPE_SYSTEM_PROMPT_V2, HABIT_SCOPE_MAX_COMPLETION_TOKENS_V2
 from .db import (
@@ -107,6 +107,7 @@ from .character_drift import (
     CHARACTER_SINGLE_EVENT_REVIEW_SYSTEM_PROMPT,
     CHARACTER_TARGET_FOCUS_REVIEW_SYSTEM_PROMPT,
     CHARACTER_HABIT_TARGET_FOCUS_REVIEW_SYSTEM_PROMPT,
+    CHARACTER_HABIT_PRIOR_SCENE_TARGET_FOCUS_REVIEW_SYSTEM_PROMPT,
 )
 from .character_trait_extraction import (
     CHARACTER_SIGNAL_CORE_SCOPE_PROMPT_V3,
@@ -1098,6 +1099,13 @@ class _CharacterConsistencyAccountingProvider:
             if (self.settings.character_drift_max_completion_tokens > HABIT_SCOPE_MAX_COMPLETION_TOKENS_V2
                     or self.settings.character_drift_max_attempts != 1):
                 raise RuntimeError("habit scope review requires a bounded provider")
+            provider = self.drift_provider
+            completion_reserve = self.settings.character_drift_max_completion_tokens
+        elif (
+            system == CHARACTER_HABIT_PRIOR_SCENE_TARGET_FOCUS_REVIEW_SYSTEM_PROMPT
+            and self.settings._character_habit_prior_scene_policy == HABIT_PRIOR_SCENE_POLICY_V1
+            and self.settings._character_target_focus_policy == CHARACTER_TARGET_FOCUS_POLICY_V1
+        ):
             provider = self.drift_provider
             completion_reserve = self.settings.character_drift_max_completion_tokens
         elif system in {
@@ -3436,6 +3444,12 @@ def _character_stage_settings_for_run(settings, run: AnalysisRunRow | None):
         CHARACTER_TARGET_FOCUS_POLICY_V1
         if stage._character_selected_claim_resolution_policy is not None
         and coverage.get("target_focus_policy") == CHARACTER_TARGET_FOCUS_POLICY_V1
+        else None
+    )
+    stage._character_habit_prior_scene_policy = (
+        HABIT_PRIOR_SCENE_POLICY_V1
+        if stage._character_target_focus_policy == CHARACTER_TARGET_FOCUS_POLICY_V1
+        and coverage.get("habit_prior_scene_policy") == HABIT_PRIOR_SCENE_POLICY_V1
         else None
     )
     stage._character_explanation_assertions_policy = (

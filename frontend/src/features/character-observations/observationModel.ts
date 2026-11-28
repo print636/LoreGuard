@@ -4,7 +4,8 @@ export type RecordingStatus = "in_progress" | "complete" | "partial" | "failed" 
 export type ObservationRequest = { projectId: string; runId: string; offset: number };
 export type FrozenExcerpt = { documentName: string; version: number; lineStart: number; lineEnd: number; text: string };
 export type GrowthDirection = { direction: "supports" | "opposes" | "unclear"; source: FrozenExcerpt };
-export type ObservationMatch = { status: "matched" | "not_matched" | "unresolved"; explanation: string; baseline: { character: string; statement: string; dimension: string; evidence: FrozenExcerpt[] } | null; growthDirections?: GrowthDirection[] };
+export type ObservationSceneContext = { relation: "same" | "different"; source: FrozenExcerpt };
+export type ObservationMatch = { status: "matched" | "not_matched" | "unresolved"; explanation: string; baseline: { character: string; statement: string; dimension: string; evidence: FrozenExcerpt[] } | null; growthDirections?: GrowthDirection[]; sceneContext?: ObservationSceneContext };
 export type Observation = { ordinal: number; character: string; statement: string; dimension: string; context: string; source: FrozenExcerpt; matches: ObservationMatch[] };
 export type ObservationCoverage = { omittedBaselineCount: number; notEvaluatedCount: number; reasons: Array<{ explanation: string; count: number }> };
 export type ObservationPage = { status: RecordingStatus; total: number; offset: number; hasMore: boolean; items: Observation[]; coverage: ObservationCoverage | null };
@@ -139,6 +140,21 @@ function growthDirections(value: unknown): GrowthDirection[] {
   return Array.from(bySource.values()).filter((direction): direction is GrowthDirection => direction !== null);
 }
 
+function sceneContext(value: unknown, action: FrozenExcerpt): ObservationSceneContext | undefined {
+  if (value === undefined || value === null) return;
+  try {
+    const entry = record(value), frozen = record(entry.source);
+    if (entry.relation !== "same" && entry.relation !== "different") return;
+    const source = excerpt(frozen, frozen.document_version);
+    if (source.documentName !== action.documentName || source.version !== action.version ||
+        source.lineEnd > 10_000_000 || source.text.length > 40_000) return;
+    return { relation: entry.relation, source };
+  } catch {
+    // A bad optional scene should not hide the matched setting or original behavior.
+    return;
+  }
+}
+
 /** Bind every response to its private run and page; return only an author-facing allowlist. */
 export function normalizeObservationPage(value: unknown, request: ObservationRequest): ObservationPage {
   const payload = record(value), recording = record(payload.recording), page = record(payload.page);
@@ -153,6 +169,7 @@ export function normalizeObservationPage(value: unknown, request: ObservationReq
     if (!integer(item.ordinal) || ordinals.has(item.ordinal) || source.document_id !== evidence.document_id || source.document_name !== evidence.document_name ||
       typeof item.context !== "string" || !Array.isArray(item.matches) || item.matches.length < 1 || item.matches.length > 512) throw new TypeError("invalid observation item");
     ordinals.add(item.ordinal);
+    const action = excerpt(evidence, source.document_version);
     const matches = item.matches.map((rawMatch): ObservationMatch => {
       const match = record(rawMatch);
       if (!["matched", "not_matched", "unresolved"].includes(String(match.status)) || (match.status === "matched" && (match.reason_code !== "matched" || !match.baseline))) throw new TypeError("invalid observation match");
@@ -164,11 +181,12 @@ export function normalizeObservationPage(value: unknown, request: ObservationReq
           evidence: frozen.evidence.map((rawEvidence) => { const entry = record(rawEvidence); return excerpt(entry, entry.document_version); }) };
       }
       const directions = match.status === "matched" && baseline ? growthDirections(match.growth_directions) : [];
+      const scene = match.status === "matched" && baseline ? sceneContext(match.scene_context, action) : undefined;
       return { status: match.status as ObservationMatch["status"], explanation: reasonNames[String(match.reason_code)] || "本次未能确定这条记录与该设定的关联，请结合原文核对。", baseline,
-        ...(directions.length ? { growthDirections: directions } : {}) };
+        ...(directions.length ? { growthDirections: directions } : {}), ...(scene ? { sceneContext: scene } : {}) };
     });
     return { ordinal: item.ordinal, character: requiredText(item.character), statement: statementText(item.statement, item.trait_key), dimension: observationDimension(item.dimension), context: item.context,
-      source: excerpt(evidence, source.document_version), matches };
+      source: action, matches };
   });
   return { status: recording.status as RecordingStatus, total: page.total_items, offset: request.offset, hasMore: page.has_more, items, coverage: observationCoverage(recording.coverage) };
 }
