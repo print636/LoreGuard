@@ -102,6 +102,7 @@ Open [http://localhost:8080](http://localhost:8080).
 | I want to… | Start here |
 | --- | --- |
 | Understand the product and review workflow | [Documentation hub](docs/README.md) · [In-app guide topics](docs/product-help-v1.md) |
+| Draft a revision with your local Codex CLI | [Codex file handoff (简体中文)](docs/codex-revision-handoff-v1.md) |
 | Configure models and optional capabilities | [Detailed reference](docs/developer-guide.en.md) · [Personal model credentials](docs/account-model-provider.md) |
 | Understand the implementation | [Architecture](docs/architecture.md) · [Evidence retrieval](docs/evidence-retrieval-v1.md) |
 | Deploy and operate an instance | [Production deployment](docs/production-deployment.md) · [Backup and restore](docs/backup-restore-rehearsal.md) |
