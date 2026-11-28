@@ -118,13 +118,13 @@ def test_time_scope_storage_retains_unique_shared_time_prefix_and_actual_event_m
 
 def test_normal_account_scope_reaches_storage_report_reader_and_legacy_retry():
     from app.model_extractor import BATCH_SYSTEM_PROMPT_NARRATIVE_V1,BATCH_SYSTEM_PROMPT_NARRATIVE_TIME_SCOPE_V1,SYSTEM_PROMPT_NARRATIVE_V1
-    from app.knowledge_acquisition import KNOWLEDGE_ACQUISITION_PROOF_INSTRUCTIONS
+    from app.knowledge_acquisition import KNOWLEDGE_ACQUISITION_PROOF_INSTRUCTIONS_V2
     sent=[]
     def respond(request):
         body=json.loads(request.content)
         system,user=(m['content'] for m in body['messages'])
         sent.append(system)
-        system=system.removesuffix(KNOWLEDGE_ACQUISITION_PROOF_INSTRUCTIONS)
+        system=system.removesuffix(KNOWLEDGE_ACQUISITION_PROOF_INSTRUCTIONS_V2)
         current=system.endswith(NARRATIVE_TIME_SCOPE_INSTRUCTIONS)
         base=system[:-len(NARRATIVE_TIME_SCOPE_INSTRUCTIONS)] if current else system
         batch=BATCH_SYSTEM_PROMPT_NARRATIVE_TIME_SCOPE_V1 if current else BATCH_SYSTEM_PROMPT_NARRATIVE_V1
@@ -186,7 +186,7 @@ def test_normal_account_scope_reaches_storage_report_reader_and_legacy_retry():
             retry=client.post(f'/api/v1/analysis-runs/{old_id}/retry').json()['id']
             with SessionLocal() as session: assert 'narrative_time_scope_policy' not in session.get(AnalysisRunRow,retry).batch_coverage
             with patch.object(OpenAICompatibleProvider,'__init__',provider_init): execute_analysis(retry,raise_on_failure=True)
-            assert not sent[-1].removesuffix(KNOWLEDGE_ACQUISITION_PROOF_INSTRUCTIONS).endswith(NARRATIVE_TIME_SCOPE_INSTRUCTIONS)
+            assert not sent[-1].removesuffix(KNOWLEDGE_ACQUISITION_PROOF_INSTRUCTIONS_V2).endswith(NARRATIVE_TIME_SCOPE_INSTRUCTIONS)
             assert client.post(documents,json={'name':'draft.md','content':BODY.replace('南门','北门'),'replace_document_id':doc['id']}).status_code==201
             revised=client.post(f'/api/v1/analysis-runs/{run_id}/rechecks').json()['id']
             with SessionLocal() as session: assert session.get(AnalysisRunRow,revised).batch_coverage['narrative_time_scope_policy']==NARRATIVE_TIME_SCOPE_POLICY_V1

@@ -11,6 +11,8 @@ from app.db import AnalysisRunRow
 from app.domain import EvidenceSpan, ParsedDirective
 from app.knowledge_acquisition import (
     KNOWLEDGE_ACQUISITION_PROOF_INSTRUCTIONS,
+    KNOWLEDGE_ACQUISITION_PROOF_INSTRUCTIONS_V2,
+    knowledge_acquisition_instructions,
     bind_knowledge_acquisition,
     valid_knowledge_acquisition,
 )
@@ -53,9 +55,10 @@ def _directive(text, **attributes):
 
 
 def _pipeline(documents, records, *, policy=True):
+    frozen_policy = KNOWLEDGE_ACQUISITION_PROOF_POLICY_V1 if policy is True else policy
     run = AnalysisRunRow(batch_coverage={
         "narrative_time_knowledge_policy": NARRATIVE_TIME_KNOWLEDGE_POLICY_V1,
-        **({"knowledge_acquisition_proof_policy": KNOWLEDGE_ACQUISITION_PROOF_POLICY_V1} if policy else {}),
+        **({"knowledge_acquisition_proof_policy": frozen_policy} if frozen_policy else {}),
     })
     config = _narrative_settings_for_run(settings(provider_max_attempts=1, enable_review_agent=False), run)
     calls = []
@@ -75,7 +78,12 @@ def _pipeline(documents, records, *, policy=True):
     )
     result = AnalysisPipeline(extractor=ModelEnhancedExtractor(provider), settings=config).run(documents)
     assert len(calls) == 1
-    assert calls[0].endswith(KNOWLEDGE_ACQUISITION_PROOF_INSTRUCTIONS) is policy
+    if frozen_policy:
+        assert calls[0].endswith(knowledge_acquisition_instructions(frozen_policy))
+    else:
+        assert not calls[0].endswith((
+            KNOWLEDGE_ACQUISITION_PROOF_INSTRUCTIONS, KNOWLEDGE_ACQUISITION_PROOF_INSTRUCTIONS_V2,
+        ))
     return result
 
 

@@ -38,9 +38,8 @@ from .semantic_quality import (
     open_question_directives,
 )
 from .config import NARRATIVE_TIME_KNOWLEDGE_POLICY_V1, SEMANTIC_STATE_POLICY_V1, NARRATIVE_TIME_SCOPE_POLICY_V1
-from .config import KNOWLEDGE_ACQUISITION_PROOF_POLICY_V1
 from .knowledge_acquisition import (
-    KNOWLEDGE_ACQUISITION_PROOF_INSTRUCTIONS, bind_knowledge_acquisition,
+    bind_knowledge_acquisition, knowledge_acquisition_instructions,
 )
 from .narrative_time_scope import (NarrativeTimeScopeExtraction, NARRATIVE_TIME_SCOPE_INSTRUCTIONS,
                                    TimeScopeBindingError, bind_time_scope)
@@ -1005,10 +1004,11 @@ class ModelEnhancedExtractor:
     ) -> tuple[ParsedDirective | None, _RepairCandidate | None, str | None]:
         """Validate a record and isolate only the two Agent-safe failure classes."""
         acquisition_proof = None
+        acquisition_policy = self.provider.settings._knowledge_acquisition_proof_policy
         if (
             isinstance(raw_record, dict) and raw_record.get("kind") == "knows"
             and "acquisition_proof" in raw_record
-            and self.provider.settings._knowledge_acquisition_proof_policy == KNOWLEDGE_ACQUISITION_PROOF_POLICY_V1
+            and knowledge_acquisition_instructions(acquisition_policy)
         ):
             # Treat this as an optional independent certificate, not a change
             # to the legacy record shape. Bad proof cannot discard a good
@@ -1111,7 +1111,7 @@ class ModelEnhancedExtractor:
             except (ValueError, KeyError, TypeError) as exc:
                 raise ValueError("模型记录未通过语义质量门") from exc
         if acquisition_proof is not None:
-            candidate = bind_knowledge_acquisition(candidate, acquisition_proof)
+            candidate = bind_knowledge_acquisition(candidate, acquisition_proof, policy=acquisition_policy)
         assessed, semantic_reason = assess_directive(candidate)
         if assessed is None:
             raise ValueError("模型记录未通过语义质量门")
@@ -1667,8 +1667,7 @@ class ModelEnhancedExtractor:
             system_prompt += SEMANTIC_STATE_INSTRUCTIONS
         if settings._narrative_time_scope_policy == NARRATIVE_TIME_SCOPE_POLICY_V1:
             system_prompt += NARRATIVE_TIME_SCOPE_INSTRUCTIONS
-        if settings._knowledge_acquisition_proof_policy == KNOWLEDGE_ACQUISITION_PROOF_POLICY_V1:
-            system_prompt += KNOWLEDGE_ACQUISITION_PROOF_INSTRUCTIONS
+        system_prompt += knowledge_acquisition_instructions(settings._knowledge_acquisition_proof_policy)
         request_documents = [
             {
                 "doc_ref": ref,
@@ -2110,8 +2109,7 @@ class ModelEnhancedExtractor:
                 system_prompt += SEMANTIC_STATE_INSTRUCTIONS
             if settings._narrative_time_scope_policy == NARRATIVE_TIME_SCOPE_POLICY_V1:
                 system_prompt += NARRATIVE_TIME_SCOPE_INSTRUCTIONS
-            if settings._knowledge_acquisition_proof_policy == KNOWLEDGE_ACQUISITION_PROOF_POLICY_V1:
-                system_prompt += KNOWLEDGE_ACQUISITION_PROOF_INSTRUCTIONS
+            system_prompt += knowledge_acquisition_instructions(settings._knowledge_acquisition_proof_policy)
             context = ""
             if document.role is not None or document.scope is not None:
                 context = (

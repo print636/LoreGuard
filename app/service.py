@@ -20,7 +20,7 @@ from .account_provider import runtime_for_analysis_run
 from .config import PREFERENCE_CONTINUATION_POLICY_V1
 from .character_preference_continuation import PREFERENCE_CONTINUATION_SYSTEM
 from .config import NARRATIVE_TIME_KNOWLEDGE_POLICY_V1, SEMANTIC_STATE_POLICY_V1, NARRATIVE_TIME_SCOPE_POLICY_V1
-from .config import KNOWLEDGE_ACQUISITION_PROOF_POLICY_V1
+from .config import KNOWLEDGE_ACQUISITION_PROOF_POLICY_V1, KNOWLEDGE_ACQUISITION_PROOF_POLICY_V2
 from .semantic_state import SEMANTIC_STATE_REFS_KEY
 from .semantic_state_storage import semantic_state_storage_payload
 from .narrative_time_scope import TIME_SCOPE_REFS_KEY
@@ -3448,10 +3448,11 @@ def _narrative_settings_for_run(settings, run: AnalysisRunRow):
         if coverage.get("narrative_time_knowledge_policy") == NARRATIVE_TIME_KNOWLEDGE_POLICY_V1
         else None
     )
+    acquisition_policy = coverage.get("knowledge_acquisition_proof_policy")
     local._knowledge_acquisition_proof_policy = (
-        KNOWLEDGE_ACQUISITION_PROOF_POLICY_V1
+        acquisition_policy
         if local._narrative_time_knowledge_policy == NARRATIVE_TIME_KNOWLEDGE_POLICY_V1
-        and coverage.get("knowledge_acquisition_proof_policy") == KNOWLEDGE_ACQUISITION_PROOF_POLICY_V1
+        and acquisition_policy in (KNOWLEDGE_ACQUISITION_PROOF_POLICY_V1, KNOWLEDGE_ACQUISITION_PROOF_POLICY_V2)
         else None
     )
     local._semantic_state_policy = (
