@@ -1919,7 +1919,9 @@ def assess_directive(directive: ParsedDirective) -> tuple[ParsedDirective | None
     if directive.kind in {"knows", "claims_knows"} and attrs.get(
         "input_form"
     ) != "directive":
-        if not find_bound_knowledge_relation_matches(
+        from .knowledge_acquisition import valid_knowledge_acquisition
+
+        if not valid_knowledge_acquisition(directive) and not find_bound_knowledge_relation_matches(
             directive.evidence.text,
             kind=directive.kind,
             character=attrs.get("character", ""),
@@ -2078,6 +2080,10 @@ def eligible_for_deterministic_rules(directive: ParsedDirective) -> bool:
     attrs = directive.attrs
     if attrs.get("repair_status") == "failed":
         return False
+    if directive.kind == "knows" and directive.knowledge_acquisition is not None:
+        from .knowledge_acquisition import valid_knowledge_acquisition
+        if not valid_knowledge_acquisition(directive):
+            return False
     if directive.kind == "claims_knows":
         return (
             attrs.get("modality") == SemanticModality.reported.value

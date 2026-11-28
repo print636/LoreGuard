@@ -97,11 +97,13 @@ def test_private_binding_uses_this_runs_frozen_source_and_exact_saved_record(db,
 def test_normal_account_persists_binding_and_keeps_old_retry_and_full_reader():
     from app.model_extractor import BATCH_SYSTEM_PROMPT_NARRATIVE_V1, BATCH_SYSTEM_PROMPT_NARRATIVE_TIME_SCOPE_V1, SYSTEM_PROMPT_NARRATIVE_V1
     from app.narrative_time_scope import NARRATIVE_TIME_SCOPE_INSTRUCTIONS
+    from app.knowledge_acquisition import KNOWLEDGE_ACQUISITION_PROOF_INSTRUCTIONS
     sent = []
     def respond(request):
         body = json.loads(request.content)
         system,user = (message['content'] for message in body['messages'])
         sent.append(system)
+        system = system.removesuffix(KNOWLEDGE_ACQUISITION_PROOF_INSTRUCTIONS)
         time_scope = system.endswith(NARRATIVE_TIME_SCOPE_INSTRUCTIONS)
         if time_scope:
             system = system[:-len(NARRATIVE_TIME_SCOPE_INSTRUCTIONS)]
@@ -164,7 +166,7 @@ def test_normal_account_persists_binding_and_keeps_old_retry_and_full_reader():
             retry = client.post(f'/api/v1/analysis-runs/{old_id}/retry').json()['id']
             with SessionLocal() as session: assert 'semantic_state_policy' not in session.get(AnalysisRunRow,retry).batch_coverage
             with patch.object(OpenAICompatibleProvider,'__init__',provider_init): execute_analysis(retry,raise_on_failure=True)
-            assert not sent[-1].endswith(SEMANTIC_STATE_INSTRUCTIONS)
+            assert not sent[-1].removesuffix(KNOWLEDGE_ACQUISITION_PROOF_INSTRUCTIONS).endswith(SEMANTIC_STATE_INSTRUCTIONS)
             assert client.post(documents,json={'name':'draft.md','content':'北门紧闭。','replace_document_id':doc['id']}).status_code == 201
             revised = client.post(f'/api/v1/analysis-runs/{run_id}/rechecks').json()['id']
             with SessionLocal() as session: assert session.get(AnalysisRunRow,revised).batch_coverage['semantic_state_policy'] == SEMANTIC_STATE_POLICY_V1

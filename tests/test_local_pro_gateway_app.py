@@ -156,6 +156,7 @@ def _exercise_author_review(client):
     )
     from app.semantic_state import SEMANTIC_STATE_INSTRUCTIONS
     from app.narrative_time_scope import NARRATIVE_TIME_SCOPE_INSTRUCTIONS
+    from app.knowledge_acquisition import KNOWLEDGE_ACQUISITION_PROOF_INSTRUCTIONS
     from app.provider import OpenAICompatibleProvider
     from tests.test_account_provider import register, save_provider
     from tests.test_character_baseline_recovery import _record as formal_record
@@ -198,6 +199,7 @@ def _exercise_author_review(client):
         assert body["model"] == "mock-author"
         system, user = (message["content"] for message in body["messages"])
         calls.append(system)
+        system = system.removesuffix(KNOWLEDGE_ACQUISITION_PROOF_INSTRUCTIONS)
         time_scope = system.endswith(NARRATIVE_TIME_SCOPE_INSTRUCTIONS)
         if time_scope:
             system = system[:-len(NARRATIVE_TIME_SCOPE_INSTRUCTIONS)]
@@ -261,7 +263,7 @@ def _exercise_author_review(client):
             "logical_seconds": 360, "run_seconds": 2400,
         }
         assert default["review_batch"]["character_review_enabled"] is False
-        assert calls and set(calls) <= {SYSTEM_PROMPT_NARRATIVE_V1 + SEMANTIC_STATE_INSTRUCTIONS + NARRATIVE_TIME_SCOPE_INSTRUCTIONS, BATCH_SYSTEM_PROMPT_NARRATIVE_TIME_SCOPE_V1 + SEMANTIC_STATE_INSTRUCTIONS + NARRATIVE_TIME_SCOPE_INSTRUCTIONS}
+        assert calls and set(calls) <= {SYSTEM_PROMPT_NARRATIVE_V1 + SEMANTIC_STATE_INSTRUCTIONS + NARRATIVE_TIME_SCOPE_INSTRUCTIONS + KNOWLEDGE_ACQUISITION_PROOF_INSTRUCTIONS, BATCH_SYSTEM_PROMPT_NARRATIVE_TIME_SCOPE_V1 + SEMANTIC_STATE_INSTRUCTIONS + NARRATIVE_TIME_SCOPE_INSTRUCTIONS + KNOWLEDGE_ACQUISITION_PROOF_INSTRUCTIONS}
         assert client.post(runs_url, json={"character_review_enabled": True}).status_code == 422
         assert client.post(runs_url, json={**baseline, "character_review_enabled": "true"}).status_code == 422
 
@@ -320,7 +322,7 @@ def _exercise_author_review(client):
         assert not calls
         ordinary = start(chosen)
         assert ordinary["review_batch"]["character_review_enabled"] is False
-        assert calls and set(calls) <= {SYSTEM_PROMPT_NARRATIVE_V1 + SEMANTIC_STATE_INSTRUCTIONS + NARRATIVE_TIME_SCOPE_INSTRUCTIONS, BATCH_SYSTEM_PROMPT_NARRATIVE_TIME_SCOPE_V1 + SEMANTIC_STATE_INSTRUCTIONS + NARRATIVE_TIME_SCOPE_INSTRUCTIONS}
+        assert calls and set(calls) <= {SYSTEM_PROMPT_NARRATIVE_V1 + SEMANTIC_STATE_INSTRUCTIONS + NARRATIVE_TIME_SCOPE_INSTRUCTIONS + KNOWLEDGE_ACQUISITION_PROOF_INSTRUCTIONS, BATCH_SYSTEM_PROMPT_NARRATIVE_TIME_SCOPE_V1 + SEMANTIC_STATE_INSTRUCTIONS + NARRATIVE_TIME_SCOPE_INSTRUCTIONS + KNOWLEDGE_ACQUISITION_PROOF_INSTRUCTIONS}
         reviewed = start(opted_in)
         assert frozen_scene_policy(reviewed) == HABIT_SCENE_POLICY_V1
         assert frozen_scene_policy(reviewed, "habit_scope_policy") == HABIT_SCOPE_POLICY_V2

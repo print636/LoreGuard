@@ -23,6 +23,7 @@ PREFERENCE_CONTINUATION_POLICY_V1 = "preference-continuation-v1"
 CHARACTER_TARGET_FOCUS_POLICY_V1 = "character-target-focus-v1"
 CHARACTER_EXPLANATION_ASSERTIONS_POLICY_V1 = "explanation-assertions-v1"
 NARRATIVE_TIME_KNOWLEDGE_POLICY_V1 = "narrative-time-knowledge-v1"
+KNOWLEDGE_ACQUISITION_PROOF_POLICY_V1 = "knowledge-acquisition-proof-v1"
 SEMANTIC_STATE_POLICY_V1 = "semantic-state-v1"
 NARRATIVE_TIME_SCOPE_POLICY_V1 = "narrative-time-scope-v1"
 HABIT_SCENE_CALL_TIMEOUT_SECONDS = 60.0
@@ -214,6 +215,7 @@ class Settings(BaseSettings):
     analysis_run_timeout_seconds: float | None = Field(default=None, gt=0, le=2400)
     _execution_deadline: ExecutionDeadline | None = PrivateAttr(default=None)
     _narrative_time_knowledge_policy: str | None = PrivateAttr(default=None)
+    _knowledge_acquisition_proof_policy: str | None = PrivateAttr(default=None)
     _semantic_state_policy: str | None = PrivateAttr(default=None)
     _narrative_time_scope_policy: str | None = PrivateAttr(default=None)
     provider_max_completion_tokens: int | None = Field(default=None, gt=0)

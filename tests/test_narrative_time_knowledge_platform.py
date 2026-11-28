@@ -8,7 +8,7 @@ import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import select
 
-from app.config import NARRATIVE_TIME_KNOWLEDGE_POLICY_V1, SEMANTIC_STATE_POLICY_V1, Settings
+from app.config import KNOWLEDGE_ACQUISITION_PROOF_POLICY_V1, NARRATIVE_TIME_KNOWLEDGE_POLICY_V1, SEMANTIC_STATE_POLICY_V1, Settings
 from app.db import AnalysisRunRow, AnalysisRunInputRow, IssueRow, SessionLocal
 from app.main import app
 from app.projections import project_graph, project_timeline
@@ -33,12 +33,14 @@ def test_normal_account_freezes_policy_retries_keep_history_and_extra_evidence_i
     from app.model_extractor import SYSTEM_PROMPT, BATCH_SYSTEM_PROMPT, SYSTEM_PROMPT_NARRATIVE_V1, BATCH_SYSTEM_PROMPT_NARRATIVE_V1, BATCH_SYSTEM_PROMPT_TIME_SCOPE_V1, BATCH_SYSTEM_PROMPT_NARRATIVE_TIME_SCOPE_V1
     from app.semantic_state import SEMANTIC_STATE_INSTRUCTIONS
     from app.narrative_time_scope import NARRATIVE_TIME_SCOPE_INSTRUCTIONS
+    from app.knowledge_acquisition import KNOWLEDGE_ACQUISITION_PROOF_INSTRUCTIONS
 
     sent = []
     def respond(request):
         body = json.loads(request.content)
         system, user = (message["content"] for message in body["messages"])
         sent.append(system)
+        system = system.removesuffix(KNOWLEDGE_ACQUISITION_PROOF_INSTRUCTIONS)
         time_scope = system.endswith(NARRATIVE_TIME_SCOPE_INSTRUCTIONS)
         if time_scope:
             system = system[:-len(NARRATIVE_TIME_SCOPE_INSTRUCTIONS)]
@@ -84,10 +86,11 @@ def test_normal_account_freezes_policy_retries_keep_history_and_extra_evidence_i
         with SessionLocal() as db:
             frozen = db.get(AnalysisRunRow, run_id)
             assert frozen.batch_coverage["narrative_time_knowledge_policy"] == NARRATIVE_TIME_KNOWLEDGE_POLICY_V1
+            assert frozen.batch_coverage["knowledge_acquisition_proof_policy"] == KNOWLEDGE_ACQUISITION_PROOF_POLICY_V1
             assert not frozen.batch_coverage.get("character_review_enabled")
         with patch.object(OpenAICompatibleProvider, "__init__", provider_init):
             execute_analysis(run_id, raise_on_failure=True)
-        assert sent
+        assert sent and sent[0].endswith(KNOWLEDGE_ACQUISITION_PROOF_INSTRUCTIONS)
         assert client.get(f"/api/v1/analysis-runs/{run_id}").json()["status"] == "completed"
         records = client.get(f"/api/v1/analysis-runs/{run_id}/records").json()["records"]
         constraint, = [row for row in records if row["kind"] == "knowledge_constraint"]
@@ -118,7 +121,7 @@ def test_normal_account_freezes_policy_retries_keep_history_and_extra_evidence_i
             old_id = client.post(runs_url, json={}).json()["id"]
             with SessionLocal() as db:
                 old = db.get(AnalysisRunRow, old_id)
-                old.batch_coverage = {key: value for key, value in old.batch_coverage.items() if key not in {"narrative_time_knowledge_policy", "semantic_state_policy", "narrative_time_scope_policy"}}
+                old.batch_coverage = {key: value for key, value in old.batch_coverage.items() if key not in {"narrative_time_knowledge_policy", "semantic_state_policy", "narrative_time_scope_policy", "knowledge_acquisition_proof_policy"}}
                 old.status = "failed"
                 db.commit()
             retry = client.post(f"/api/v1/analysis-runs/{old_id}/retry")
@@ -126,6 +129,7 @@ def test_normal_account_freezes_policy_retries_keep_history_and_extra_evidence_i
             with SessionLocal() as db:
                 copied = db.get(AnalysisRunRow, retry.json()["id"])
                 assert "narrative_time_knowledge_policy" not in copied.batch_coverage
+                assert "knowledge_acquisition_proof_policy" not in copied.batch_coverage
                 assert db.scalar(select(AnalysisRunInputRow).where(AnalysisRunInputRow.run_id == copied.id)).content_sha256 == frozen_hash
             before = len(sent)
             with patch.object(OpenAICompatibleProvider, "__init__", provider_init):
@@ -137,6 +141,7 @@ def test_normal_account_freezes_policy_retries_keep_history_and_extra_evidence_i
             assert recheck.status_code == 202, recheck.text
             with SessionLocal() as db:
                 assert db.get(AnalysisRunRow, recheck.json()["id"]).batch_coverage["narrative_time_knowledge_policy"] == NARRATIVE_TIME_KNOWLEDGE_POLICY_V1
+                assert db.get(AnalysisRunRow, recheck.json()["id"]).batch_coverage["knowledge_acquisition_proof_policy"] == KNOWLEDGE_ACQUISITION_PROOF_POLICY_V1
         original = client.get(f"/api/v1/analysis-runs/{run_id}/evidence-preview", params={"kind": "issue", "item_id": issue_id, "evidence_index": 2})
         assert original.status_code == 200
         assert [row["text"] for row in original.json()["lines"] if row["is_evidence"]] == [spans[2]["text"]]
