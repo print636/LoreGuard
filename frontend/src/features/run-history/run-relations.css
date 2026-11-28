@@ -1,0 +1,29 @@
+.runRelationsPanel {
+  min-width: 0;
+  margin: var(--space-3, 12px) 0;
+  padding: 0 var(--space-4, 16px);
+  border: 1px solid var(--color-border);
+  border-radius: 10px;
+  background: var(--color-field);
+  overflow-wrap: anywhere;
+}
+.runRelationsPanel h3, .runRelationsPanel p { margin: 0; }
+.runRelationsPanel h3 { font-size: 15px; }
+.runRelationsPanel .runRelationsDisclosure > summary { color: var(--color-text); font-size: 16px; font-weight: 650; }
+.runRelationsBody { padding-bottom: var(--space-4, 16px); border-top: 1px solid var(--color-border); }
+.runRelationsPanel p { margin-top: 5px; color: var(--color-text-secondary); font-size: 14px; line-height: 1.6; }
+.runRelationsPanel .runRelationsNotice { color: var(--color-warning); }
+.runRelationsGroups { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(270px, 100%), 1fr)); gap: 14px; margin-top: 12px; }
+.runRelationGroup { min-width: 0; padding-top: 10px; border-top: 1px solid var(--color-border); }
+.runRelationGroup > ul, .runRelationGroup details > ul { list-style: none; margin: 0; padding: 0; }
+.runRelationEdge { min-width: 0; padding: 10px 0; }
+.runRelationEdge + .runRelationEdge { border-top: 1px solid var(--color-border); }
+.runRelationEdgeTitle { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 12px; }
+.runRelationEdgeTitle > span { color: var(--color-cyan); font-size: 13px; }
+.runRelationsPanel .runRelationTargetsTitle { color: var(--color-text); margin-top: 8px; }
+.runRelationTargets { margin: 2px 0 0; padding-inline-start: 16px; color: var(--color-text-secondary); font-size: 13px; line-height: 1.6; }
+.runRelationTargets b { white-space: nowrap; }
+.runRelationsPanel button, .runRelationsPanel summary { min-height: 44px; }
+.runRelationsPanel button { margin-top: 8px; }
+.runRelationsPanel summary { padding-block: 10px; color: var(--color-cyan); cursor: pointer; }
+.runRelationsPanel :is(button, summary):focus-visible { outline: 2px solid var(--color-focus); outline-offset: 2px; }

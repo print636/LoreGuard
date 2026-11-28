@@ -125,9 +125,10 @@ import {
   type DraftScope, type DraftWriteStatus, type FeedbackDraft,
 } from "./features/drafts/sessionDraftStorage";
 import RunHistoryPanel from "./features/run-history/RunHistoryPanel";
+import RunRelationsPanel from "./features/run-history/RunRelationsPanel";
 import CharacterObservationsPanel from "./features/character-observations/CharacterObservationsPanel";
 import { OBSERVATION_SECTION_ID, observationScope } from "./features/character-observations/observationModel";
-import type { RunCatalogItem } from "./features/run-history/runHistoryModel";
+import { runMatchesReference, type RunCatalogItem } from "./features/run-history/runHistoryModel";
 import TechnicalDetails from "./components/TechnicalDetails";
 import StoryNavigation from "./features/workbench/StoryNavigation";
 import ReportContents from "./features/workbench/ReportContents";
@@ -622,6 +623,7 @@ export default function App({ identity, onLoggedOut }: AppProps) {
   const characterStageStatus = modelStatus.character;
   const reportSelectionCurrent = !projectLoading && !routeProblem && runInfo?.id === run &&
     runInfo?.project_id === project && routedProjectId === project && routedRunId === run;
+  const runRelationScope = JSON.stringify([identity.user.id, identity.workspace.id, project, run]);
   const chapterScope = JSON.stringify([identity.user.id, identity.workspace.id, routedProjectId, routedRunId]);
   const reportChapters = useMemo(() => activeView === "report" && reportSelectionCurrent && runInfo ? frozenReportChapters(runInfo) : [],
     [activeView, reportSelectionCurrent, runInfo]);
@@ -1250,11 +1252,11 @@ export default function App({ identity, onLoggedOut }: AppProps) {
       });
     }
   }
-  async function openCatalogRun(row: RunCatalogItem, signal?: AbortSignal) {
+  async function openCatalogRun(row: Pick<RunCatalogItem, "id" | "project_id">, signal?: AbortSignal) {
     const epoch = viewEpochRef.current;
     const info = await apiJson<RunInfo>(`/api/v1/analysis-runs/${encodeURIComponent(row.id)}`, { signal });
-    if (signal?.aborted || epoch !== viewEpochRef.current || info.project_id !== project || row.project_id !== project) return;
-    if (info.id !== row.id) throw new Error("运行身份不一致，页面没有切换。请重试读取详情。");
+    if (signal?.aborted || epoch !== viewEpochRef.current || row.project_id !== project) return;
+    if (!runMatchesReference(info, row)) throw new Error("运行身份不一致，页面没有切换。请重试读取详情。");
     restoreSelectedRun(info);
   }
   async function runProject(id: string, request?: AnalysisRunRequest) {
@@ -2477,6 +2479,8 @@ export default function App({ identity, onLoggedOut }: AppProps) {
                 </div>
               </section>
               {(project || run) && <TechnicalDetails><p>项目编号：<code>{project || "未选择"}</code></p><p>审查编号：<code>{run || "未开始"}</code></p></TechnicalDetails>}
+              {reportSelectionCurrent && <RunRelationsPanel key={runRelationScope} scope={runRelationScope}
+                projectId={project} runId={run} onOpen={openCatalogRun} />}
               {runInfo && (
                 <section
                   className={`runSnapshot ${runSnapshotDocuments(runInfo).length ? "available" : "unknown"}`}
@@ -2849,6 +2853,8 @@ export default function App({ identity, onLoggedOut }: AppProps) {
                 <span><small>模型用量</small><b>{selectedRunUsage.tokens}</b><small>{selectedRunUsage.cost}</small></span>
                 <button type="button" onClick={() => navigateWorkspace("audit")}>查看任务与记录</button>
               </div>
+              {reportSelectionCurrent && <RunRelationsPanel key={runRelationScope} scope={runRelationScope}
+                projectId={project} runId={run} onOpen={openCatalogRun} />}
               {reportChapters.length >= 2 ? <section className="reportChapterFilter" aria-label="按章节核对报告">
                 <label>
                   <span>涉及章节</span>

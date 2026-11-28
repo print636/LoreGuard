@@ -69,3 +69,9 @@ export function catalogMatchesRequest(value: RunCatalog, projectId: string, page
 export function runCatalogAction(status: RunCatalogItem["status"]): string {
   return status === "completed" ? "查看报告" : status === "queued" || status === "running" ? "查看进度" : "查看详情";
 }
+
+export function runMatchesReference(response: unknown, expected: Pick<RunCatalogItem, "id" | "project_id">): boolean {
+  if (!response || typeof response !== "object") return false;
+  const run = response as Record<string, unknown>;
+  return run.id === expected.id && run.project_id === expected.project_id;
+}
