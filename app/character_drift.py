@@ -1255,7 +1255,11 @@ class CharacterConsistencyReviewer:
                         {
                             "unreviewed_observation_count": candidate.unreviewed_observation_count,
                             "baseline_contexts": candidate.case.baseline.contexts,
-                            "object_match_required": scoped_axis or _has_comparison_object(candidate.case.baseline),
+                            "object_match_required": (
+                                scoped_axis or _has_comparison_object(candidate.case.baseline)
+                                or any(_is_recovered_preference_action(row)
+                                       for row in candidate.matching_observations)
+                            ),
                             "situation_match_required": (
                                 habit_context_review or scoped_axis or bool(candidate.case.baseline.contexts)
                             ),
@@ -2755,6 +2759,17 @@ def _explanation_only_labels(
     return frozenset()
 
 
+def _is_recovered_preference_action(observation: CharacterSignal) -> bool:
+    # This origin is populated only by server-side frozen-source verification.
+    # An action tied to an object is still not a declaration of durable taste.
+    return (
+        observation.dimension == "preference"
+        and observation.stability == "temporary"
+        and observation.observation_kind in {"action", "decision"}
+        and observation.preference_continuation_origin is not None
+    )
+
+
 def _evidence_rows(
     candidate: PreparedCharacterDrift,
 ) -> tuple[list[dict[str, Any]], frozenset[str]]:
@@ -2806,14 +2821,18 @@ def _evidence_rows(
             and observation.key_object
             and observation.key_object in observation.evidence.text
         )
+        recovered_action = _is_recovered_preference_action(observation)
         append(
             "C", index, "current", observation.evidence, observation.statement,
             key_object=(
                 observation.key_object
-                if observation.dimension in _AXIS_AND_OBJECT_DIMENSIONS or grounded_habit_object
+                if observation.dimension in _AXIS_AND_OBJECT_DIMENSIONS
+                or grounded_habit_object or recovered_action
                 else None
             ),
         )
+        if recovered_action:
+            rows[-1]["observation_basis"] = "bound_situational_action_not_preference_declaration"
     current_citation_by_id = {
         observation.id: f"C{index:02d}"
         for index, observation in enumerate(
@@ -2991,6 +3010,11 @@ def _validate_event_comparison_binding(
     ):
         raise _InvalidEventDecision("comparison")
     if _has_comparison_object(candidate.case.baseline) and event.object_match != "same":
+        raise _InvalidEventDecision("comparison")
+    if event.object_match != "same" and any(
+        f"C{index:02d}" in event.current_citations and _is_recovered_preference_action(observation)
+        for index, observation in enumerate(candidate.matching_observations, 1)
+    ):
         raise _InvalidEventDecision("comparison")
     if candidate.case.baseline.contexts and event.situation_match != "same":
         raise _InvalidEventDecision("comparison")
@@ -3228,6 +3252,19 @@ def _promote_single_event(
         return result("no_issue", "model_explained", decision.explanation,
                       confidence="high", visible=False)
     selected = frozenset(label for label in decision.citations if label.startswith("C"))
+    action_only = {
+        f"C{index:02d}" for index, observation in enumerate(candidate.matching_observations, 1)
+        if _is_recovered_preference_action(observation)
+    }
+    if action_only & selected and any(
+        selected.intersection(event.current_citations)
+        and set(event.current_citations) <= action_only
+        for event in events
+    ):
+        # A separate clear declaration elsewhere cannot lend its proof to a
+        # different event. An independent old event can still be cited alone.
+        return result("needs_confirmation", "situational_preference_action_only",
+                      "已核实这次行为，但一次情境行为不能单独证明与长期偏好冲突，请结合原文复核。")
     definitive_bindings = _support_observation_bindings(candidate)
     bridge_index = exception_index = 0
     for support in candidate.case.support_evidence:

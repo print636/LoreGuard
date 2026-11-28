@@ -331,6 +331,84 @@ def test_medical_exception_with_clear_binding_and_real_support_can_explain():
     assert promote_character_drift(candidate, result).outcome == "no_issue"
 
 
+def _recovered_preference(*, include_exception=False, include_declaration=False):
+    from tests.test_character_drift_medical_exception import _case
+
+    case = _case()
+    original = case.observations[0]
+    # Model-copy an already verified signal for the promotion boundary only.
+    # Admission of internal origin data is handled by the source-binding tests.
+    recovered = original.model_copy(update={
+        "stability": "temporary", "preference_continuation_origin": {"test": "already_verified"},
+    })
+    observations = (recovered,)
+    if include_declaration:
+        text = "三个月后，荀木明确说她从来不喜欢热姜梅露。"
+        observations += (original.model_copy(update={
+            "id": "cs_" + "b" * 32,
+            "statement": text,
+            "stability": "stable",
+            "observation_kind": "explicit_declaration",
+            "evidence": span(text, line=19, document="next-chapter"),
+        }),)
+    return prepare_character_drift(case.model_copy(update={
+        "observations": observations,
+        "support_evidence": case.support_evidence if include_exception else (),
+    }), review_policy=CHARACTER_REVIEW_POLICY_VERSION)
+
+
+def test_a_recovered_situational_action_does_not_alone_prove_preference_conflict():
+    candidate = _recovered_preference()
+    result, provider = review(candidate, payload(event("C01")))
+    assert result.diagnostics.outcome == "completed"
+    request = provider.calls[0][1]
+    assert request["candidate"]["object_match_required"] is True
+    current = next(row for row in request["evidence"] if row["id"] == "C01")
+    assert current["key_object"] == candidate.matching_observations[0].key_object
+    assert current["observation_basis"] == "bound_situational_action_not_preference_declaration"
+    promoted = promote_character_drift(candidate, result)
+    assert promoted.outcome == "needs_confirmation"
+    assert promoted.reason == "situational_preference_action_only"
+
+
+def test_a_bound_exception_can_explain_the_recovered_action():
+    candidate = _recovered_preference(include_exception=True)
+    result, _ = review(candidate, payload(event("C01", verdict="explained"),
+                                          verdict="explained", citations=("B01", "C01", "X01")))
+    assert result.diagnostics.outcome == "completed"
+    promoted = promote_character_drift(candidate, result)
+    assert promoted.outcome == "no_issue"
+    assert promoted.reason == "model_explained"
+
+
+def test_a_recovered_object_cannot_be_skipped_when_explaining_the_action():
+    candidate = _recovered_preference(include_exception=True)
+    result, _ = review(candidate, payload(
+        event("C01", verdict="explained", object_match="not_applicable"),
+        verdict="explained", citations=("B01", "C01", "X01"),
+    ))
+    assert result.diagnostics.outcome == "degraded"
+    assert promote_character_drift(candidate, result).outcome == "unverifiable"
+
+
+def test_unselected_recovered_action_does_not_veto_a_clear_independent_declaration():
+    candidate = _recovered_preference(include_declaration=True)
+    result, _ = review(candidate, payload(
+        event("C01", verdict="needs_confirmation"), event("C02"),
+        citations=("B01", "C02"),
+    ))
+    assert result.diagnostics.outcome == "completed"
+    assert promote_character_drift(candidate, result).outcome == "conflict"
+
+
+def test_a_separate_declaration_cannot_lend_its_proof_to_a_recovered_action():
+    candidate = _recovered_preference(include_declaration=True)
+    result, _ = review(candidate, payload(event("C01"), event("C02"),
+                                          citations=("B01", "C01", "C02")))
+    assert result.diagnostics.outcome == "completed"
+    assert promote_character_drift(candidate, result).reason == "situational_preference_action_only"
+
+
 def test_in_scope_explanation_still_requires_finished_explanation_review():
     candidate = prepared(support=(support_for(1),), explanation="not_run")
     result, _ = review(candidate, payload(event("C01", verdict="explained"), verdict="explained",
