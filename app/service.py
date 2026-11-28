@@ -1551,12 +1551,14 @@ def _historical_trait_snapshot_payload(candidate, review, db=None) -> dict[str, 
     return payload
 
 
-def _capture_confirmed_traits(
+def _prepare_confirmed_trait_snapshots(
     db,
-    run: AnalysisRunRow,
+    project_id: str,
     narrative_contexts: list[dict[str, Any]],
-) -> None:
-    """Freeze active traits and historical traits applicable to a target release.
+    *,
+    include_target_support: bool,
+):
+    """Read active traits and historical traits applicable to a target release.
 
     Superseded rows are human-confirmed history, but an unbounded superseded row
     must never become a current baseline. They are included only when they have
@@ -1590,7 +1592,7 @@ def _capture_confirmed_traits(
         db.scalars(
             select(CharacterTraitCandidateRow)
             .where(
-                CharacterTraitCandidateRow.project_id == run.project_id,
+                CharacterTraitCandidateRow.project_id == project_id,
                 eligible_state,
             )
             .order_by(
@@ -1609,17 +1611,31 @@ def _capture_confirmed_traits(
     reviews = latest_confirm_reviews(db, [row.id for row in candidates])
     if len(reviews) != len(candidates):
         raise ValueError("confirmed character profile is missing review provenance")
-    for ordinal, candidate in enumerate(candidates):
+    for candidate in candidates:
         review = reviews[candidate.id]
-        if review.project_id != run.project_id:
+        if review.project_id != project_id:
             raise ValueError("confirmed character profile crosses projects")
         payload = (
             _confirmed_trait_snapshot_payload(db, candidate, review)
             if candidate.review_state == "confirmed"
             else _historical_trait_snapshot_payload(candidate, review, db=db)
         )
-        if isinstance(run.batch_coverage, dict) and run.batch_coverage.get("target_focus_policy") == CHARACTER_TARGET_FOCUS_POLICY_V1:
+        if include_target_support:
             payload.update(_target_support_snapshot_fields(db, candidate))
+        yield candidate, review, payload
+
+
+def _capture_confirmed_traits(
+    db,
+    run: AnalysisRunRow,
+    narrative_contexts: list[dict[str, Any]],
+) -> None:
+    coverage = run.batch_coverage if isinstance(run.batch_coverage, dict) else {}
+    prepared = _prepare_confirmed_trait_snapshots(
+        db, run.project_id, narrative_contexts,
+        include_target_support=coverage.get("target_focus_policy") == CHARACTER_TARGET_FOCUS_POLICY_V1,
+    )
+    for ordinal, (candidate, review, payload) in enumerate(prepared):
         db.add(
             AnalysisRunCharacterTraitInputRow(
                 run_id=run.id,

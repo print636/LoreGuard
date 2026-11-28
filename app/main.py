@@ -105,6 +105,7 @@ from .character_consistency_stage import (
 from .document_diff import build_document_diff
 from .document_preview import build_document_preview
 from .story_source_search import StorySourceSearchChanged, StorySourceSearchIn, search_story_sources
+from .review_input_plan import build_review_input_plan
 from .report_evidence_preview import (
     HABIT_SCOPE_REFS_KEY,
     EvidencePreviewKind,
@@ -418,7 +419,7 @@ class CharacterTraitSupersessionLinkIn(BaseModel):
     expected_revision: int = Field(ge=0)
 
 
-class AnalysisRunIn(BaseModel):
+class AnalysisRunIntentIn(BaseModel):
     """Optional review-batch selector; an omitted body keeps legacy behavior."""
 
     model_config = ConfigDict(extra="forbid")
@@ -435,6 +436,10 @@ class AnalysisRunIn(BaseModel):
     sensitivity: Literal[
         "conservative", "balanced", "exploratory"
     ] = "balanced"
+
+
+class AnalysisRunIn(AnalysisRunIntentIn):
+    expected_review_plan_signature: str | None = Field(default=None, pattern=r"^[a-f0-9]{64}$")
 
 
 class RecheckIn(BaseModel):
@@ -555,7 +560,7 @@ def _run_in_workspace(db, run_id: str, workspace_id: str) -> AnalysisRunRow | No
     )
 
 
-def _review_batch_intent(payload: AnalysisRunIn) -> dict:
+def _review_batch_intent(payload: AnalysisRunIntentIn) -> dict:
     requested = payload.target_document_ids
     if requested is not None:
         normalized = [value.strip() for value in requested]
@@ -610,7 +615,8 @@ def _review_batch_selection(
     db,
     *,
     project_id: str,
-    payload: AnalysisRunIn,
+    payload: AnalysisRunIntentIn,
+    selected_contexts_out: dict[str, dict] | None = None,
 ) -> tuple[list[DocumentRow], dict[str, str], dict]:
     """Select a closed target/background set from server-owned metadata."""
 
@@ -889,13 +895,15 @@ def _review_batch_selection(
             and settings.character_review_requires_opt_in and settings.character_target_bound_draft_review_v3
             and not payload.no_formal_context_expected):
         coverage["preference_continuation_policy"] = PREFERENCE_CONTINUATION_POLICY_V1
+    if selected_contexts_out is not None:
+        selected_contexts_out.update({document.id: metadata[document.id][1] for document in selected})
     return selected, roles, coverage
 
 
 def _require_character_review_sources(
     db,
     project_id: str,
-    payload: AnalysisRunIn,
+    payload: AnalysisRunIntentIn,
     documents: list[DocumentRow],
     metadata: dict[str, tuple[str, dict]],
     backgrounds: list[DocumentRow],
@@ -1885,6 +1893,7 @@ def _require_idempotency_operation(
     retried_from_run_id: str | None,
     recheck_baseline_run_id: str | None = None,
     review_batch_intent: dict | None = None,
+    expected_review_plan_signature: str | None = None,
     recheck_character_review: bool | None = None,
     recheck_expected_input_signature: str | None = None,
 ) -> None:
@@ -1924,7 +1933,8 @@ def _require_idempotency_operation(
         )
         and (
             review_batch_intent is None
-            or actual_intent == review_batch_intent
+            or (actual_intent == review_batch_intent
+                and coverage.get("expected_review_plan_signature") == expected_review_plan_signature)
         )
     ):
         return
@@ -6116,6 +6126,84 @@ def list_character_drift_issues(
         }
 
 
+def _require_explicit_draft_plan(intent: dict) -> None:
+    if intent["mode"] != "draft_review" or not intent["requested_target_document_ids"]:
+        raise HTTPException(422, "只有显式选择审查目标的新稿审查可以预览或确认选材")
+
+
+def _review_input_plan_changed() -> HTTPException:
+    return HTTPException(409, detail={
+        "code": "review_input_plan_changed",
+        "message": "本次审查的资料已发生变化，请重新核对选材后再提交。",
+    })
+
+
+def _resolve_review_input_plan(
+    db, project_id: str, request: AnalysisRunIntentIn, *, expected_signature: str | None = None,
+) -> tuple[list[DocumentRow], dict[str, str], dict, dict]:
+    selected_contexts: dict[str, dict] = {}
+    try:
+        documents, roles, coverage = _review_batch_selection(
+            db, project_id=project_id, payload=request, selected_contexts_out=selected_contexts,
+        )
+        plan = build_review_input_plan(
+            db, project_id=project_id, documents=documents, batch_roles=roles,
+            coverage=coverage, narrative_contexts=selected_contexts,
+        )
+    except HTTPException as exc:
+        if expected_signature is not None and exc.status_code in (400, 404, 409):
+            raise _review_input_plan_changed() from None
+        raise
+    except CharacterTraitSnapshotLimitExceeded:
+        if expected_signature is not None:
+            raise _review_input_plan_changed() from None
+        raise HTTPException(409, detail={
+            "code": "character_profile_snapshot_limit_exceeded",
+            "message": "已确认角色档案数量超过单次分析上限",
+        }) from None
+    except ValueError:
+        if expected_signature is not None:
+            raise _review_input_plan_changed() from None
+        raise HTTPException(409, detail={
+            "code": "review_input_plan_unavailable",
+            "message": "部分选材身份或角色档案暂不能核对，无法准备审查。",
+        }) from None
+    if expected_signature is not None and plan["plan_signature"] != expected_signature:
+        raise _review_input_plan_changed()
+    return documents, roles, coverage, plan
+
+
+@app.post("/api/v1/projects/{project_id}/analysis-runs/input-plan")
+def preview_review_input_plan(
+    project_id: str,
+    payload: AnalysisRunIntentIn,
+    response: Response,
+    context: AuthContext = Depends(require_csrf),
+) -> dict:
+    """Preview the author-selected inputs without resolving a provider or creating a run."""
+    headers = {"Cache-Control": "private, no-store"}
+    response.headers.update(headers)
+    try:
+        _require_explicit_draft_plan(_review_batch_intent(payload))
+        with SessionLocal() as db:
+            if db.get_bind().dialect.name == "sqlite":
+                # sqlite3 legacy transaction mode does not BEGIN on SELECT.
+                # A deferred read keeps one snapshot without taking the write lock.
+                db.connection().exec_driver_sql("BEGIN")
+            project = db.scalar(select(ProjectRow).where(
+                ProjectRow.id == project_id,
+                ProjectRow.workspace_id == context.workspace_id,
+            ).with_for_update(read=True))
+            if project is None:
+                raise HTTPException(404, "项目不存在")
+            _, _, _, plan = _resolve_review_input_plan(db, project_id, payload)
+            return plan
+    except HTTPException as exc:
+        raise HTTPException(
+            exc.status_code, detail=exc.detail, headers={**(exc.headers or {}), **headers},
+        ) from None
+
+
 @app.post("/api/v1/projects/{project_id}/analysis-runs", status_code=202)
 def start_analysis(
     project_id: str,
@@ -6127,6 +6215,9 @@ def start_analysis(
 ) -> dict:
     request = payload or AnalysisRunIn()
     intent = _review_batch_intent(request)
+    expected_signature = request.expected_review_plan_signature
+    if expected_signature is not None:
+        _require_explicit_draft_plan(intent)
     idempotency_key = _normalize_idempotency_key(idempotency_key_header)
     with SessionLocal() as db:
         _begin_project_write_transaction(db)
@@ -6147,13 +6238,18 @@ def start_analysis(
                 existing,
                 retried_from_run_id=None,
                 review_batch_intent=intent,
+                expected_review_plan_signature=expected_signature,
             )
             return _accepted_run_payload(db, existing, created=False)
-        documents, batch_roles, coverage = _review_batch_selection(
-            db,
-            project_id=project_id,
-            payload=request,
-        )
+        if expected_signature is None:
+            documents, batch_roles, coverage = _review_batch_selection(
+                db, project_id=project_id, payload=request,
+            )
+        else:
+            documents, batch_roles, coverage, _ = _resolve_review_input_plan(
+                db, project_id, request, expected_signature=expected_signature,
+            )
+            coverage["expected_review_plan_signature"] = expected_signature
         timing = execution_limits_payload(settings)
         coverage["narrative_time_knowledge_policy"] = NARRATIVE_TIME_KNOWLEDGE_POLICY_V1
         coverage["semantic_state_policy"] = SEMANTIC_STATE_POLICY_V1
@@ -6206,6 +6302,7 @@ def start_analysis(
             run,
             retried_from_run_id=None,
             review_batch_intent=intent,
+            expected_review_plan_signature=expected_signature,
         )
         payload = _accepted_run_payload(db, run, created=created)
         run_id = run.id
