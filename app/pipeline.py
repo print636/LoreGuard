@@ -64,13 +64,16 @@ class BaselineExtractor:
 
 
 class RuleChecker:
-    def __init__(self, *, require_explicit_knowledge_bound: bool = False, semantic_state_policy: bool = False):
+    def __init__(self, *, require_explicit_knowledge_bound: bool = False, semantic_state_policy: bool = False,
+                 target_document_ids: frozenset[str] | None = None):
         self.require_explicit_knowledge_bound = require_explicit_knowledge_bound
         self.semantic_state_policy = semantic_state_policy
+        self.target_document_ids = target_document_ids
 
     def check(self, directives: list[ParsedDirective]) -> list[ConsistencyIssue]:
         return detect_issues(directives, require_explicit_knowledge_bound=self.require_explicit_knowledge_bound,
-                             semantic_state_policy=self.semantic_state_policy)
+                             semantic_state_policy=self.semantic_state_policy,
+                             target_document_ids=self.target_document_ids)
 
     def check_with_candidates(self, directives, candidate_pairs):
         compatible = {
@@ -101,6 +104,7 @@ class AnalysisPipeline:
     # stub.  Production must pass run-local settings so account credentials do
     # not fall back to process-global configuration.
     accepts_run_local_settings = True
+    accepts_frozen_rule_targets = True
 
     def __init__(
         self,
@@ -109,6 +113,8 @@ class AnalysisPipeline:
         normalizer=None,
         retriever=None,
         settings=None,
+        *,
+        target_document_ids: frozenset[str] | None = None,
     ):
         from .config import get_settings, NARRATIVE_TIME_KNOWLEDGE_POLICY_V1, SEMANTIC_STATE_POLICY_V1
         from .provider import OpenAICompatibleProvider
@@ -123,7 +129,8 @@ class AnalysisPipeline:
         self.extractor = extractor
         self.checker = checker or RuleChecker(require_explicit_knowledge_bound=(
             self.settings._narrative_time_knowledge_policy == NARRATIVE_TIME_KNOWLEDGE_POLICY_V1
-        ), semantic_state_policy=self.settings._semantic_state_policy == SEMANTIC_STATE_POLICY_V1)
+        ), semantic_state_policy=self.settings._semantic_state_policy == SEMANTIC_STATE_POLICY_V1,
+           target_document_ids=target_document_ids)
         if normalizer is None:
             from .candidate_normalizer import DeterministicCandidateNormalizer
 

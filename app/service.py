@@ -2971,6 +2971,12 @@ def _load_verified_snapshot(db, run_id: str) -> tuple[list[DocumentInput], list[
     return documents, metadata
 
 
+def _batch_target_document_ids(input_metadata: list[dict]) -> frozenset[str]:
+    return frozenset(
+        str(row["document_id"]) for row in input_metadata if row.get("batch_role") == "target"
+    )
+
+
 def _enforce_draft_issue_boundary(
     result,
     *,
@@ -2986,11 +2992,7 @@ def _enforce_draft_issue_boundary(
     aggregate diagnostic so the boundary cannot silently hide its operation.
     """
 
-    target_ids = {
-        str(row.get("document_id"))
-        for row in input_metadata
-        if row.get("batch_role") == "target"
-    }
+    target_ids = _batch_target_document_ids(input_metadata)
     batch_diagnostic = {
         "mode": batch_mode,
         "target_document_ids": sorted(target_ids),
@@ -3492,7 +3494,14 @@ def execute_analysis(
                     terminal_status="running",
                 )
             if getattr(AnalysisPipeline, "accepts_run_local_settings", False):
-                pipeline = AnalysisPipeline(settings=settings)
+                # Scope only the built-in pair selection; injected pipelines
+                # keep their existing constructor and run contracts.
+                if run.batch_mode == "draft_review" and getattr(AnalysisPipeline, "accepts_frozen_rule_targets", False) is True:
+                    pipeline = AnalysisPipeline(
+                        settings=settings, target_document_ids=_batch_target_document_ids(input_metadata),
+                    )
+                else:
+                    pipeline = AnalysisPipeline(settings=settings)
             else:
                 # Preserve the documented injectable orchestration boundary
                 # for zero-argument test/adaptor pipelines. The real pipeline

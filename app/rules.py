@@ -1,7 +1,10 @@
 from __future__ import annotations
 
+from bisect import bisect_right
 from collections import defaultdict
+from collections.abc import Iterator
 from datetime import datetime
+from itertools import combinations
 import re
 
 from .domain import ConsistencyIssue, IssueCategory, ParsedDirective, Severity
@@ -314,9 +317,34 @@ def _world_rule_title(key: str) -> str:
     return f"世界规则“{key}”被违反"
 
 
+def _draft_preferred_pairs(
+    rows: list[ParsedDirective], target_document_ids: frozenset[str] | None,
+) -> Iterator[tuple[ParsedDirective, ParsedDirective]]:
+    """Keep original pair order within the target and background tiers."""
+    if not target_document_ids:
+        yield from combinations(rows, 2)
+        return
+    is_target = [row.evidence.document_id in target_document_ids for row in rows]
+    target_positions = [index for index, selected in enumerate(is_target) if selected]
+    if not target_positions:
+        yield from combinations(rows, 2)
+        return
+    for index, first in enumerate(rows):
+        if is_target[index]:
+            for other in range(index + 1, len(rows)):
+                yield first, rows[other]
+        else:
+            # Do not inspect background/background candidates in this tier.
+            for position in range(bisect_right(target_positions, index), len(target_positions)):
+                yield first, rows[target_positions[position]]
+    # Fallback preserves the existing late suppression and its diagnostic when
+    # none of the target pairs satisfies the original rule.
+    yield from combinations((row for row, selected in zip(rows, is_target) if not selected), 2)
+
+
 def detect_issues(
     directives: list[ParsedDirective], *, require_explicit_knowledge_bound: bool = False,
-    semantic_state_policy: bool = False,
+    semantic_state_policy: bool = False, target_document_ids: frozenset[str] | None = None,
 ) -> list[ConsistencyIssue]:
     issues: list[ConsistencyIssue] = []
 
@@ -391,33 +419,30 @@ def detect_issues(
         if predicate in {"mobility_permission", "mobility_limit", "rule_exception"}:
             continue
         conflict_pair: tuple[ParsedDirective, ParsedDirective] | None = None
-        for index, first in enumerate(rows):
-            for second in rows[index + 1:]:
-                if _same_evidence(first, second):
+        for first, second in _draft_preferred_pairs(rows, target_document_ids):
+            if _same_evidence(first, second):
+                continue
+            if not _scopes_compatible(first, second):
+                continue
+            first_value = first.attrs.get("value", "")
+            second_value = second.attrs.get("value", "")
+            if not first_value or not second_value:
+                continue
+            first_negative = first.attrs.get("polarity") == "negative"
+            second_negative = second.attrs.get("polarity") == "negative"
+            if first_negative == second_negative:
+                # Two affirmative values conflict when they differ. Two
+                # negative exclusions never prove which value is true.
+                if first_negative or first_value == second_value:
                     continue
-                if not _scopes_compatible(first, second):
-                    continue
-                first_value = first.attrs.get("value", "")
-                second_value = second.attrs.get("value", "")
-                if not first_value or not second_value:
-                    continue
-                first_negative = first.attrs.get("polarity") == "negative"
-                second_negative = second.attrs.get("polarity") == "negative"
-                if first_negative == second_negative:
-                    # Two affirmative values conflict when they differ. Two
-                    # negative exclusions never prove which value is true.
-                    if first_negative or first_value == second_value:
-                        continue
-                elif first_value != second_value:
-                    # “不是银色” does not contradict “黑色”.
-                    continue
-                first_time, second_time = first.attrs.get("time", ""), second.attrs.get("time", "")
-                if first_time and second_time and _time_key(first_time) != _time_key(second_time):
-                    continue
-                conflict_pair = (first, second)
-                break
-            if conflict_pair:
-                break
+            elif first_value != second_value:
+                # “不是银色” does not contradict “黑色”.
+                continue
+            first_time, second_time = first.attrs.get("time", ""), second.attrs.get("time", "")
+            if first_time and second_time and _time_key(first_time) != _time_key(second_time):
+                continue
+            conflict_pair = (first, second)
+            break
         if conflict_pair:
             first, second = conflict_pair
             issues.append(_issue(
@@ -437,45 +462,42 @@ def detect_issues(
             continue
         permission_timestamp = _event_permission_timestamp(timestamp, parsed_time)
         conflict_pair: tuple[ParsedDirective, ParsedDirective] | None = None
-        for index, first in enumerate(rows):
-            for second in rows[index + 1:]:
-                first_location = first.attrs.get("location", "")
-                second_location = second.attrs.get("location", "")
-                if not first_location or not second_location or first_location == second_location:
-                    continue
-                first_span = (
-                    first.evidence.document_id,
-                    first.evidence.line_start,
-                    first.evidence.line_end,
+        for first, second in _draft_preferred_pairs(rows, target_document_ids):
+            first_location = first.attrs.get("location", "")
+            second_location = second.attrs.get("location", "")
+            if not first_location or not second_location or first_location == second_location:
+                continue
+            first_span = (
+                first.evidence.document_id,
+                first.evidence.line_start,
+                first.evidence.line_end,
+            )
+            second_span = (
+                second.evidence.document_id,
+                second.evidence.line_start,
+                second.evidence.line_end,
+            )
+            if first_span == second_span:
+                continue
+            if not _scopes_compatible(first, second):
+                continue
+            if _evidence_shares_place(first, second):
+                continue
+            if any(
+                _scopes_compatible(permission, first)
+                and _scopes_compatible(permission, second)
+                and _mobility_permission_applies(
+                    permission,
+                    participant,
+                    permission_timestamp,
+                    first_location,
+                    second_location,
                 )
-                second_span = (
-                    second.evidence.document_id,
-                    second.evidence.line_start,
-                    second.evidence.line_end,
-                )
-                if first_span == second_span:
-                    continue
-                if not _scopes_compatible(first, second):
-                    continue
-                if _evidence_shares_place(first, second):
-                    continue
-                if any(
-                    _scopes_compatible(permission, first)
-                    and _scopes_compatible(permission, second)
-                    and _mobility_permission_applies(
-                        permission,
-                        participant,
-                        permission_timestamp,
-                        first_location,
-                        second_location,
-                    )
-                    for permission in mobility_permissions
-                ):
-                    continue
-                conflict_pair = (first, second)
-                break
-            if conflict_pair:
-                break
+                for permission in mobility_permissions
+            ):
+                continue
+            conflict_pair = (first, second)
+            break
         if conflict_pair:
             first, second = conflict_pair
             supporting_limits = [
