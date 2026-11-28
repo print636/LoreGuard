@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
-import { fetchReviewClues, normalizeReviewClueResult } from "../src/reviewClues.ts";
+import { fetchReviewClues, normalizeReviewClueResult, reviewClueOutcomeLabel } from "../src/reviewClues.ts";
 
 const clue = {
   id: "71475dcc-1d0c-4dd2-a014-06941adf1bf3",
@@ -110,4 +110,34 @@ test("material review binds comparisons to clue evidence and keeps unknown gaps 
     assert.equal(projected.items[0].material_review, undefined);
     assert.equal(projected.items[0].id, clue.id);
   }
+});
+
+test("only a separate evidence index on one explained event adds an explanation source without dropping gaps", () => {
+  const evidence = [...clue.evidence,
+    { document_id: "published", document_name: "已发布第一章.md", line_start: 5, line_end: 5, text: "医嘱要求暂时停饮。" },
+  ];
+  const comparison = { evidence_indices: [1], opinion: "explained", explanation_evidence_index: 2 };
+  const gaps = [{ index: 0, count: 1, reason: "response_unavailable", location: "unknown", relation: "unknown" }];
+  const normalize = comparisons => normalizeReviewClueResult({
+    items: [{ ...clue, evidence, material_review: { comparisons, gaps, omitted_count: 0, total_count: 1 } }], truncated: false,
+  }).items[0].material_review;
+  assert.deepEqual(normalize([comparison]).comparisons, [comparison]);
+  for (const comparisons of [
+    ...[undefined, "2", 0, 1, 2.5, 3].map(index => [{ ...comparison, explanation_evidence_index: index }]),
+    [{ ...comparison, opinion: "insufficient_evidence" }],
+    [comparison, { evidence_indices: [2], opinion: "needs_confirmation" }],
+  ]) {
+    const result = normalize(comparisons);
+    assert.equal(result.comparisons.length, comparisons.length);
+    assert.ok(result.comparisons.every(item => !("explanation_evidence_index" in item)));
+    assert.deepEqual(result.gaps, gaps);
+  }
+});
+
+test("only saved known reasons separate unavailable judgment from a narrative insufficiency judgment", () => {
+  const label = (reason, outcome = "unverifiable") => reviewClueOutcomeLabel({ review_reason: reason, final_outcome: outcome });
+  assert.equal(label("single_event_review_unavailable"), "独立判断未取得可用结果");
+  assert.equal(label("model_insufficient_evidence"), "主审认为剧情依据不足");
+  assert.equal(label("model_insufficient_evidence", "needs_confirmation"), "待作者确认");
+  assert.equal(label("response_unavailable"), "本次尚无结论");
 });

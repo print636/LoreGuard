@@ -20,6 +20,7 @@ export type MaterialReview = {
   comparisons: Array<{
     evidence_indices: number[];
     opinion: "contradicts" | "explained" | "needs_confirmation" | "insufficient_evidence";
+    explanation_evidence_index?: number;
   }>;
   gaps: Array<{
     index: number;
@@ -52,6 +53,15 @@ type HabitScopeNote = {
 
 const maximumClues = 64;
 const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+export function reviewClueOutcomeLabel({ final_outcome, review_reason }: ReviewClue["metadata"]): string {
+  if (final_outcome === "needs_confirmation") return "待作者确认";
+  if (final_outcome === "unverifiable") {
+    if (review_reason === "single_event_review_unavailable") return "独立判断未取得可用结果";
+    if (review_reason === "model_insufficient_evidence") return "主审认为剧情依据不足";
+  }
+  return "本次尚无结论";
+}
 
 function record(value: unknown): Record<string, unknown> | null {
   return value !== null && typeof value === "object" && !Array.isArray(value)
@@ -128,6 +138,7 @@ function materialReview(value: unknown, evidence: Evidence[]): MaterialReview | 
       !Array.isArray(raw.gaps) || raw.gaps.length > 12 ||
       !Number.isSafeInteger(raw.omitted_count) || Number(raw.omitted_count) < 0 ||
       !Number.isSafeInteger(raw.total_count) || Number(raw.total_count) < 1) return;
+  const singleComparison = raw.comparisons.length === 1;
   try {
     const comparisons = raw.comparisons.map(value => {
       const comparison = record(value);
@@ -138,7 +149,15 @@ function materialReview(value: unknown, evidence: Evidence[]): MaterialReview | 
           !["contradicts", "explained", "needs_confirmation", "insufficient_evidence"].includes(String(comparison.opinion))) {
         throw new TypeError("比较范围无法核对");
       }
-      return { evidence_indices: comparison.evidence_indices as number[], opinion: comparison.opinion as MaterialReview["comparisons"][number]["opinion"] };
+      const evidenceIndices = comparison.evidence_indices as number[];
+      const explanationIndex = comparison.explanation_evidence_index;
+      // The optional source attributes one explanation to a single reviewed event only.
+      // An invalid addition must not hide the existing comparison or its gaps.
+      const explanation = singleComparison && comparison.opinion === "explained" &&
+        typeof explanationIndex === "number" && Number.isSafeInteger(explanationIndex) &&
+        explanationIndex > 0 && explanationIndex < evidence.length && !evidenceIndices.includes(explanationIndex)
+        ? { explanation_evidence_index: explanationIndex } : {};
+      return { evidence_indices: evidenceIndices, opinion: comparison.opinion as MaterialReview["comparisons"][number]["opinion"], ...explanation };
     });
     const seen = new Set<number>();
     const gaps = raw.gaps.map(value => {

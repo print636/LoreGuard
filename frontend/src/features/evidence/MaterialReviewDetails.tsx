@@ -32,17 +32,22 @@ export default function MaterialReviewDetails({ review, evidence, onOpen }: Prop
     <div className="materialReviewDetails">
       <h5>本次比较</h5>
       <ul className="materialComparisonList">
-        {review.comparisons.map((comparison, index) => (
-          <li key={index}>
-            <p>{opinions[comparison.opinion]}</p>
+        {review.comparisons.map((comparison, index) => {
+          const explanationIndex = comparison.explanation_evidence_index;
+          return <li key={index}>
+            <p>{explanationIndex !== undefined ? "这次行为有解释依据，整项仍待复核。" : opinions[comparison.opinion]}</p>
             {comparison.evidence_indices.map(i => (
               <button key={i} type="button" className="evidenceReaderTrigger"
                 onClick={event => onOpen("review_clue", i, evidence[i], event.currentTarget)}>
                 {evidence[i].document_name} · {referenceRange(evidence[i])} · 查看分析时原文
               </button>
             ))}
-          </li>
-        ))}
+            {explanationIndex !== undefined && <button type="button" className="evidenceReaderTrigger"
+              onClick={event => onOpen("review_clue", explanationIndex, evidence[explanationIndex], event.currentTarget)}>
+              查看解释依据原文
+            </button>}
+          </li>;
+        })}
       </ul>
       <h5>仍待复核的原因</h5>
       <p>仍有 {review.total_count} 项材料核验未完成，尚不能排除对本次比较的影响，整体结论保留为待复核。</p>

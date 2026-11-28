@@ -81,7 +81,7 @@ import {
   provisionalClueDimensionLabel,
   type ProvisionalClue,
 } from "./provisionalClues";
-import { fetchReviewClues, type ReviewClueResult } from "./reviewClues";
+import { fetchReviewClues, reviewClueOutcomeLabel, type ReviewClueResult } from "./reviewClues";
 import {
   ApiError,
   apiFetch,
@@ -3105,7 +3105,7 @@ export default function App({ identity, onLoggedOut }: AppProps) {
                           {reviewClues.items.map((clue) => (
                             <li key={clue.id}>
                               <div className="provisionalClueMeta">
-                                <span>{clue.metadata.final_outcome === "needs_confirmation" ? "待作者确认" : "判断依据不足"}</span>
+                                <span>{reviewClueOutcomeLabel(clue.metadata)}</span>
                                 <span>{clue.isSituationalPattern ? "情境行为待核对" : "角色设定 / 表现"}</span>
                               </div>
                               <h4>{clue.title}</h4>
