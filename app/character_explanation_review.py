@@ -345,6 +345,7 @@ class ExplanationReviewDiagnostics(BaseModel):
     contract_regeneration_recovered_batches: int = Field(default=0, ge=0)
     citation_order_normalized_batches: int = Field(default=0, ge=0)
     unresolved_assertion_candidates: int = Field(default=0, ge=0, exclude=True)
+    unresolved_growth_direction_count: int = Field(default=0, ge=0, exclude=True)
 
     @property
     def usage(self) -> dict[str, int]:
@@ -362,6 +363,8 @@ class ExplanationReviewDiagnostics(BaseModel):
         result = self.model_dump(mode="json")
         if self.unresolved_assertion_candidates:
             result["unresolved_assertion_candidates"] = self.unresolved_assertion_candidates
+        if self.unresolved_growth_direction_count:
+            result["unresolved_growth_direction_count"] = self.unresolved_growth_direction_count
         return result
 
 
@@ -1379,13 +1382,20 @@ def run_character_explanation_review(
                  ("actor_relation", "axis_relation", "actuality", "temporal_relation"))
              or any(link.independence in {"unclear", "unverified_claim"} for link in item.assertion_links))
     )
-    if not failures and not unresolved_assertion_candidates:
+    # A located, independently bound E/C can still be undecided as an
+    # explanation. It is not G/P, but omitting it from the verdict prompt
+    # must not mean the related explanation search was fully resolved.
+    unresolved_growth_direction_count = len({
+        row.observation_id for row in growth_directions if row.direction == "unclear"
+    })
+    incomplete = bool(failures or unresolved_assertion_candidates or unresolved_growth_direction_count)
+    if not incomplete:
         outcome: Literal["complete", "partial", "degraded"] = "complete"
     elif completed_batches:
         outcome = "partial"
     else:
         outcome = "degraded"
-    coverage: Literal["complete", "partial"] = "partial" if failures or unresolved_assertion_candidates else "complete"
+    coverage: Literal["complete", "partial"] = "partial" if incomplete else "complete"
     diagnostics = ExplanationReviewDiagnostics(
         outcome=outcome,
         batch_count=len(batches),
@@ -1408,6 +1418,7 @@ def run_character_explanation_review(
         ),
         citation_order_normalized_batches=citation_order_normalized_batches,
         unresolved_assertion_candidates=unresolved_assertion_candidates,
+        unresolved_growth_direction_count=unresolved_growth_direction_count,
     )
     return ExplanationReviewResult(
         support_evidence=support,

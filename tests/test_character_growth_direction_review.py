@@ -22,10 +22,16 @@ from app.character_explanation_review import (
     run_character_explanation_review,
 )
 from app.config import CHARACTER_EXPLANATION_ASSERTIONS_POLICY_V1, CHARACTER_GROWTH_DIRECTION_POLICY_V1
+from app.character_drift import (
+    CHARACTER_REVIEW_POLICY_VERSION, CharacterDriftCase, ConfirmedTraitSnapshot,
+    prepare_character_drift, promote_character_drift,
+)
+from app.character_trait_extraction import CharacterSignal
 from app.domain import EvidenceSpan
 from app.narrative_context import NarrativeScopeV1
 from tests.test_character_explanation_assertions import selection_for
 from tests.test_character_explanation_review import _settings
+from tests.test_character_single_event_policy import event, payload, review
 
 GROWTH = "结训后林浣变得会在收到暗号时先向围观者说明风险；没有暗号时她仍坚持不先开口。"
 A = "次日校舍口，同伴打出暗号后，林浣先向围观者说明了砖墙松动的危险。"
@@ -53,7 +59,7 @@ def _fixtures(history_kind="published_history"):
     )
     observations = tuple(
         ExplanationObservationSummary(
-            citation=f"C0{index}", observation_id=f"cs_current_{index}", document_id="draft",
+            citation=f"C0{index}", observation_id=f"cs_{index:032x}", document_id="draft",
             statement="林浣主动向围观者开口说明风险", source_ordinal=3,
             evidence=_span("draft", index * 2 + 1, text),
         )
@@ -118,10 +124,10 @@ def test_v4_same_growth_supports_one_conduct_and_opposes_the_other():
     assert system == EXPLANATION_REVIEW_SYSTEM_PROMPT_V4 and request["schema_version"] == EXPLANATION_REVIEW_SCHEMA_V4
     assert result.coverage == "complete"
     assert [(row.direction, row.observation_id) for row in result.growth_directions] == [
-        ("supports", "cs_current_1"), ("opposes", "cs_current_2"),
+        ("supports", "cs_00000000000000000000000000000001"), ("opposes", "cs_00000000000000000000000000000002"),
     ]
     (support,) = result.support_evidence
-    assert support.kind == "causal_bridge" and support.applicable_observation_ids == ("cs_current_1",)
+    assert support.kind == "causal_bridge" and support.applicable_observation_ids == ("cs_00000000000000000000000000000001",)
     candidate, _, observations = _fixtures()
     for direction in result.growth_directions:
         assert len(direction.binding["links"]) == 1
@@ -143,10 +149,57 @@ def test_v4_prompt_distinguishes_positive_causality_from_negative_source_links()
 
 def test_opposition_with_no_causal_explanation_does_not_become_G_or_P():
     result = _run(Provider(("unclear", "opposes"), item_updates={"causal_relation": "none"}))
-    assert not result.support_evidence
+    assert not result.support_evidence and result.coverage == "partial"
+    assert result.diagnostics.safe_dict()["unresolved_growth_direction_count"] == 1
     assert [(row.direction, row.observation_id) for row in result.growth_directions] == [
-        ("unclear", "cs_current_1"), ("opposes", "cs_current_2"),
+        ("unclear", "cs_00000000000000000000000000000001"), ("opposes", "cs_00000000000000000000000000000002"),
     ]
+
+
+def test_verified_unresolved_growth_blocks_formal_verdict_without_inventing_support():
+    explanation = _run(Provider(("unclear", "opposes"), item_updates={"causal_relation": "none"}))
+    _, summary, sources = _fixtures()
+    baseline = ConfirmedTraitSnapshot(
+        id="ct_compound_growth", character=summary.character, dimension=summary.dimension,
+        trait_key=summary.trait_key, statement=summary.statement, polarity="positive",
+        stability="stable", origin="explicit_setting",
+        evidence=(_span("profile", 1, summary.statement),),
+    )
+    observations = tuple(
+        CharacterSignal(id=source.observation_id, character=baseline.character,
+                        dimension=baseline.dimension, trait_key=baseline.trait_key,
+                        statement=source.statement, polarity="negative", stability="temporary",
+                        observation_kind="action", source_kind="draft", evidence=source.evidence)
+        for source in sources
+    )
+    case = CharacterDriftCase(
+        id="cdc_compound_growth", baseline=baseline, observations=observations,
+        support_evidence=explanation.support_evidence, scope_compatibility="compatible",
+        material_coverage="complete", explanation_coverage=explanation.coverage,
+    )
+    # C01 remains actual and truly opposed to B. C02 is separately reviewed;
+    # neither outcome can stand in for the still-unclear E/C01 explanation.
+    decision = payload(event("C01"), event("C02"), citations=("B01", "C01"))
+    candidate = prepare_character_drift(case, review_policy=CHARACTER_REVIEW_POLICY_VERSION)
+    main_review, _ = review(candidate, decision)
+    rejected = promote_character_drift(candidate, main_review)
+    assert rejected.outcome == "needs_confirmation"
+    assert rejected.reason == "explanation_search_incomplete"
+
+    # Reproduce the prior false-closure condition with exactly the same B/C.
+    unchecked = prepare_character_drift(
+        case.model_copy(update={"explanation_coverage": "complete"}),
+        review_policy=CHARACTER_REVIEW_POLICY_VERSION,
+    )
+    unchecked_review, _ = review(unchecked, decision)
+    assert promote_character_drift(unchecked, unchecked_review).outcome == "conflict"
+
+
+def test_not_linked_and_explicit_opposition_do_not_mark_explanation_partial():
+    result = _run(Provider(("not-linked", "opposes"), item_updates={"causal_relation": "none"}))
+    assert result.coverage == "complete" and not result.support_evidence
+    assert [row.direction for row in result.growth_directions] == ["opposes"]
+    assert "unresolved_growth_direction_count" not in result.diagnostics.safe_dict()
 
 
 @pytest.mark.parametrize("updates", [
@@ -163,7 +216,7 @@ def test_wrong_actor_axis_future_and_hypothetical_cannot_produce_advisory_direct
 def test_unknown_source_quote_or_draft_is_not_published_growth_contrast():
     forged = _run(Provider(tamper=True))
     assert [row.direction for row in forged.growth_directions] == ["supports"]
-    assert forged.support_evidence[0].applicable_observation_ids == ("cs_current_1",)
+    assert forged.support_evidence[0].applicable_observation_ids == ("cs_00000000000000000000000000000001",)
     current_draft = _run(Provider(), history_kind="draft")
     assert not current_draft.growth_directions
     assert all(row.kind != "causal_bridge" for row in current_draft.support_evidence)
@@ -174,7 +227,7 @@ def test_old_v3_is_unchanged_and_v4_does_not_silently_use_missing_directions():
     result = _run(provider, old=True)
     assert provider.calls[0][0] == EXPLANATION_REVIEW_SYSTEM_PROMPT_V3
     assert provider.calls[0][1]["schema_version"] == EXPLANATION_REVIEW_SCHEMA_V3
-    assert not result.growth_directions and result.support_evidence[0].applicable_observation_ids == ("cs_current_1",)
+    assert not result.growth_directions and result.support_evidence[0].applicable_observation_ids == ("cs_00000000000000000000000000000001",)
 
     incomplete = Provider((None, "opposes"))
     result = _run(incomplete)

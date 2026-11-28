@@ -2814,6 +2814,9 @@ class CharacterConsistencyStage:
                                     explanation_result.diagnostics.completed_batches
                                 )
                                 if growth_direction_policy:
+                                    unresolved_growth = explanation_result.diagnostics.unresolved_growth_direction_count
+                                    if unresolved_growth:
+                                        reason_counts["explanation_growth_direction_unresolved"] += unresolved_growth
                                     for identity, receipt in _published_growth_direction_receipts(
                                         explanation_result.growth_directions,
                                         observations=explanation_observations,

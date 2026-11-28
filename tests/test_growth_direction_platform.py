@@ -9,6 +9,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 from uuid import uuid4
 
+import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import func, select
 
@@ -39,11 +40,15 @@ from tests.test_habit_scene_policy import AuthorSettings
 from tests.test_selected_claim_resolution_policy import POLICIES
 
 
-def test_native_worker_exposes_committed_growth_direction_on_its_matched_observation():
+@pytest.mark.parametrize("direction", ["supports", "opposes"])
+def test_native_worker_exposes_committed_growth_direction_on_its_matched_observation(direction):
+    supports = direction == "supports"
     profile = "祁雾说话始终简短，这是她稳定的说话方式。"
-    growth = "祁雾反复练习完整宣读值班名单，后来已经能把值班名单从头到尾当众读完。"
-    growth_assertion = "祁雾反复练习完整宣读值班名单"
-    act = "祁雾一口气把值班名单从头到尾读完了"
+    practice = "祁雾反复练习完整宣读值班名单"
+    refused = "祁雾明确拒绝借点名斥责来练习公开发言"
+    growth = f"{practice}，后来已经能把值班名单从头到尾当众读完。{refused}。"
+    growth_assertion = practice if supports else refused
+    act = "祁雾一口气把值班名单从头到尾读完了" if supports else "祁雾当众逐人点名斥责了足足半刻钟"
     draft = act + "。"
     sends = []
 
@@ -57,14 +62,14 @@ def test_native_worker_exposes_committed_growth_direction_on_its_matched_observa
                 items = []
                 for candidate in request["candidates"]:
                     history = any(growth_assertion in span["text"] for span in candidate["assertion_index"]["assertions"])
-                    link = {"observation_citation": current["citation"], "direction": "supports",
+                    link = {"observation_citation": current["citation"], "direction": direction,
                             "independence": "independent_fact",
                             "explanation": selection_for(candidate, growth_assertion),
                             "observation": selection_for(current, act)} if history else None
                     items.append({
                         "citation": candidate["citation"], "explanation_type": "growth_or_recovery" if history else "irrelevant",
                         "actuality": "actual", "actor_relation": "same", "axis_relation": "same",
-                        "temporal_relation": "prior_or_active", "causal_relation": "explicit_causal" if history else "none",
+                        "temporal_relation": "prior_or_active", "causal_relation": "explicit_causal" if history and supports else "none",
                         "applicable_observation_citations": [current["citation"]] if history else [],
                         "assertion_links": [link] if history else [],
                     })
@@ -73,8 +78,14 @@ def test_native_worker_exposes_committed_growth_direction_on_its_matched_observa
             elif system == CHARACTER_TARGET_FOCUS_REVIEW_SYSTEM_PROMPT:
                 sends.append("main")
                 request = json.loads(user)
-                value = focused_response(request, verdict="explained", relation="compatible", basis="none")
-                value["citations"].append("G01")
+                growth_evidence = [row["id"] for row in request["evidence"] if row["id"].startswith("G")]
+                if supports:
+                    assert growth_evidence == ["G01"]
+                    value = focused_response(request, verdict="explained", relation="compatible", basis="none")
+                    value["citations"].append("G01")
+                else:
+                    assert growth_evidence == []
+                    value = focused_response(request, verdict="needs_confirmation", relation="not_established", basis="none")
             else:
                 sends.append("signal")
                 records = []
@@ -144,16 +155,17 @@ def test_native_worker_exposes_committed_growth_direction_on_its_matched_observa
             pending = db.get(AnalysisDiagnosticRow, run_id).payload["character_consistency"]
         assert sends.count("v4") == sends.count("main") == 1, (sends, pending.get("failure_diagnostic_v1"), pending.get("reason_counts"), pending.get("case_trace"))
         receipt, = pending[GROWTH_DIRECTION_REFS_KEY]["receipts"]
-        assert receipt["direction"] == "supports"
+        assert receipt["direction"] == direction
         assert receipt["binding"]["links"][0]["explanation"]["document_id"] == history["id"]
-        assert pending["case_trace"][0]["final_outcome"] == "no_issue"
+        assert pending["case_trace"][0]["final_outcome"] == ("no_issue" if supports else "needs_confirmation")
+        assert client.get(f"/api/v1/analysis-runs/{run_id}/issues").json() == []
 
         result = client.get(f"/api/v1/analysis-runs/{run_id}/character-observations")
         assert result.status_code == 200
         observed, = [item for item in result.json()["items"] if item["evidence"]["text"] == draft]
         current_match, = [m for m in observed["matches"] if m["status"] == "matched"]
         public, = current_match["growth_directions"]
-        assert public == {"direction": "supports", "source": {"document_name": history["name"], "document_version": 1,
+        assert public == {"direction": direction, "source": {"document_name": history["name"], "document_version": 1,
             "line_start": 1, "line_end": 1, "text": growth}}
         assert GROWTH_DIRECTION_REFS_KEY not in client.get(f"/api/v1/analysis-runs/{run_id}/diagnostics").json()["character_consistency"]
         assert "binding" not in public and result.json()["run_id"] == run_id
