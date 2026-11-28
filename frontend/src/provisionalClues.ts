@@ -1,6 +1,7 @@
 import { apiJson } from "./api/client.ts";
+import { readReportChapterIds, type ReportChapterMembership } from "./batchReportChapters.ts";
 
-export type ProvisionalClue = {
+export type ProvisionalClue = ReportChapterMembership & {
   id: string;
   document_id: string;
   document_version: number;
@@ -101,8 +102,10 @@ export function normalizeProvisionalClueResult(payload: unknown): ProvisionalClu
     if (proposed_statement.length < 2) {
       throw new TypeError("待复核线索的 proposed_statement 字段无效");
     }
+    const chapters = readReportChapterIds(clue.chapter_target_document_ids);
     return {
       id,
+      ...(chapters ? { chapter_target_document_ids: chapters } : {}),
       document_id: requiredText(clue.document_id, "document_id", 200),
       document_version: positiveInteger(clue.document_version, "document_version"),
       document_name: requiredText(clue.document_name, "document_name", 255),

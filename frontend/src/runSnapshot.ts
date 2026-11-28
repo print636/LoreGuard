@@ -6,6 +6,7 @@ export type RunInputSnapshot = {
   story_scope: string;
   content_sha256: string;
   batch_role?: "target" | "background" | string;
+  context_explicit?: boolean;
   narrative_context?: {
     context_revision?: number;
     resolution_state?: string;

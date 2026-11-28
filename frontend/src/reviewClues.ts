@@ -1,8 +1,9 @@
 import { apiJson } from "./api/client.ts";
+import { readReportChapterIds, type ReportChapterMembership } from "./batchReportChapters.ts";
 import { isSituationalPattern } from "./productLanguage.ts";
 import type { Evidence } from "./types/visualization";
 
-export type ReviewClue = {
+export type ReviewClue = ReportChapterMembership & {
   isSituationalPattern?: boolean;
   id: string;
   report_class: "review_clue";
@@ -231,6 +232,7 @@ export function normalizeReviewClueResult(payload: unknown): ReviewClueResult {
       throw new TypeError("角色审查线索的双侧证据不可指向同一位置");
     }
     const review = materialReview(clue.material_review, evidence);
+    const chapters = readReportChapterIds(clue.chapter_target_document_ids);
     return {
       id,
       report_class: "review_clue",
@@ -238,6 +240,7 @@ export function normalizeReviewClueResult(payload: unknown): ReviewClueResult {
       title: requiredText(clue.title, "title", 300),
       explanation: requiredText(clue.explanation, "explanation", 4_000),
       evidence,
+      ...(chapters ? { chapter_target_document_ids: chapters } : {}),
       ...(review ? { material_review: review } : {}),
       metadata: {
         final_outcome: metadata.final_outcome,

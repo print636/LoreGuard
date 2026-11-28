@@ -136,6 +136,7 @@ import RevisionPacketExport from "./features/source-materials/RevisionPacketExpo
 import { journeyRoute, journeySearch } from "./features/item-journey/itemJourneyModel";
 import { revealWorkbenchTarget } from "./features/workbench/revealTarget";
 import { isSituationalPattern, issueSeverityLabel, reviewStatusLabel, reviewTimeLabel } from "./productLanguage";
+import { frozenReportChapters, matchesReportChapter, reportChapterFilter, type ReportChapterFilter, type ReportChapterMembership } from "./batchReportChapters";
 
 const RelationGraph = lazy(() => import("./components/RelationGraph"));
 const ItemJourney = lazy(() => import("./features/item-journey/ItemJourney"));
@@ -151,7 +152,7 @@ type FeedbackState = {
   comment: string;
   created_at: string;
 };
-type Issue = {
+type Issue = ReportChapterMembership & {
   id: string;
   category: string;
   severity: string;
@@ -484,6 +485,7 @@ export default function App({ identity, onLoggedOut }: AppProps) {
   const [records, setRecords] = useState<RecordRow[]>([]);
   const [warnings, setWarnings] = useState<string[]>([]);
   const [filter, setFilter] = useState("all");
+  const [chapterSelection, setChapterSelection] = useState<{ scope: string; filter: ReportChapterFilter } | null>(null);
   const [issueStatusFilter, setIssueStatusFilter] =
     useState<IssueStatusFilter>("all");
   const [busy, setBusy] = useState(false);
@@ -555,15 +557,6 @@ export default function App({ identity, onLoggedOut }: AppProps) {
   const evidenceReaderScope = JSON.stringify([project, run, activeView, routedProjectId, routedRunId, routeSearch]);
   const diffAbortRef = useRef<AbortController | null>(null);
   const diffRequestRef = useRef(0);
-  const visibleIssues = useMemo(
-    () =>
-      issues.filter((issue) => {
-        if (filter !== "all" && issue.category !== filter) return false;
-        const feedback = feedbacks[issue.id]?.label || "unreviewed";
-        return issueStatusFilter === "all" || feedback === issueStatusFilter;
-      }),
-    [issues, filter, issueStatusFilter, feedbacks],
-  );
   const modelStatus = useMemo(
     () => describeCombinedReviewStatus(
       diagnostics.model,
@@ -620,6 +613,26 @@ export default function App({ identity, onLoggedOut }: AppProps) {
   const characterStageStatus = modelStatus.character;
   const reportSelectionCurrent = !projectLoading && !routeProblem && runInfo?.id === run &&
     runInfo?.project_id === project && routedProjectId === project && routedRunId === run;
+  const chapterScope = JSON.stringify([identity.user.id, identity.workspace.id, routedProjectId, routedRunId]);
+  const reportChapters = useMemo(() => activeView === "report" && reportSelectionCurrent && runInfo ? frozenReportChapters(runInfo) : [],
+    [activeView, reportSelectionCurrent, runInfo]);
+  const chapterTargetIds = useMemo(() => new Set(reportChapters.map(chapter => chapter.id)), [reportChapters]);
+  const chapterFilter = reportChapterFilter(chapterSelection?.scope === chapterScope ? chapterSelection.filter : "all", chapterTargetIds);
+  const chapterFilterActive = chapterFilter !== "all";
+  const chapterFilterUnavailable = reportSelectionCurrent && runInfo?.status === "completed" &&
+    runInfo.review_batch?.mode !== "baseline_build" && reportChapters.length < 2 &&
+    (!Array.isArray(runInfo.review_batch?.target_document_ids) || runInfo.review_batch.target_document_ids.length >= 2 ||
+      runSnapshotDocuments(runInfo).length === 0 || runSnapshotDocuments(runInfo).filter(input => input.batch_role === "target").length >= 2);
+  const visibleIssues = useMemo(() => issues.filter((issue) => {
+    if (filter !== "all" && issue.category !== filter) return false;
+    const feedback = feedbacks[issue.id]?.label || "unreviewed";
+    return (issueStatusFilter === "all" || feedback === issueStatusFilter) && matchesReportChapter(issue, chapterFilter, chapterTargetIds);
+  }), [issues, filter, issueStatusFilter, feedbacks, chapterFilter, chapterTargetIds]);
+  const visibleReviewClues = useMemo(() => reviewClues.items.filter(clue => matchesReportChapter(clue, chapterFilter, chapterTargetIds)),
+    [reviewClues.items, chapterFilter, chapterTargetIds]);
+  const visibleProvisionalClues = useMemo(() => provisionalClues.items.filter(clue => matchesReportChapter(clue, chapterFilter, chapterTargetIds)),
+    [provisionalClues.items, chapterFilter, chapterTargetIds]);
+  const visiblePendingClueCount = currentPendingClueCount === null ? null : visibleReviewClues.length + visibleProvisionalClues.length;
   const canOpenObservationSection = runInfo?.status === "completed" &&
     observationScope(identity, project, run, reportSelectionCurrent) !== null;
   const reportInputById = useMemo(() => new Map(
@@ -1707,7 +1720,7 @@ export default function App({ identity, onLoggedOut }: AppProps) {
           : view === "revision"
             ? revisionSearch({
                 step: "review",
-                issueId: focusedIssue,
+                issueId: reportRevisionIssueId,
                 documentId: null,
                 recheckRunId: null,
                 outcome: "all",
@@ -1815,6 +1828,10 @@ export default function App({ identity, onLoggedOut }: AppProps) {
   }, [run]);
 
   useEffect(() => {
+    setChapterSelection(current => current && current.scope !== chapterScope ? null : current);
+  }, [chapterScope]);
+
+  useEffect(() => {
     if (activeView !== "report" || !focusedIssue) return;
     const location = `${run}:${focusedIssue}`;
     if (focusedReportLocation.current === location) return;
@@ -1831,6 +1848,7 @@ export default function App({ identity, onLoggedOut }: AppProps) {
   }, [activeView, run, focusedIssue, issues]);
 
   const currentReportIssueId = visibleIssues.find(issue => issue.id === focusedIssue)?.id || visibleIssues[0]?.id;
+  const reportRevisionIssueId = chapterFilterActive ? currentReportIssueId || null : focusedIssue;
   useEffect(() => {
     if (activeView !== "report" || !currentReportIssueId || !run) return;
     const key = `${run}:${currentReportIssueId}`;
@@ -1933,7 +1951,7 @@ export default function App({ identity, onLoggedOut }: AppProps) {
             <b>{selectedProject?.name || "故事工作台"}</b>
           </div>
           <StoryNavigation view={activeView} onNavigate={navigateWorkspace} busy={busy} />
-          {activeView === "report" && <ReportContents issues={visibleIssues} focusedIssue={focusedIssue || visibleIssues[0]?.id || null}
+          {activeView === "report" && <ReportContents issues={visibleIssues} focusedIssue={currentReportIssueId || null}
             onIssue={(id) => updateReportRoute({ issueId: id })} />}
 
           <div className="sideNavBottom">
@@ -2774,6 +2792,30 @@ export default function App({ identity, onLoggedOut }: AppProps) {
                 <span><small>模型用量</small><b>{selectedRunUsage.tokens}</b><small>{selectedRunUsage.cost}</small></span>
                 <button type="button" onClick={() => navigateWorkspace("audit")}>查看任务与记录</button>
               </div>
+              {reportChapters.length >= 2 ? <section className="reportChapterFilter" aria-label="按章节核对报告">
+                <label>
+                  <span>涉及章节</span>
+                  <select value={chapterFilter} aria-label="涉及章节" onChange={event => {
+                    const next = reportChapterFilter(event.target.value, chapterTargetIds);
+                    setChapterSelection({ scope: chapterScope, filter: next });
+                    setReadingClue(null);
+                    setEvidenceReaderSelection(null);
+                  }}>
+                    <option value="all">全部章节</option>
+                    {reportChapters.map((chapter, index) => <option key={chapter.id} value={`chapter:${chapter.id}`}>
+                      {chapter.name} · v{chapter.version}{reportChapters.some(other => other.id !== chapter.id &&
+                        other.name === chapter.name && other.version === chapter.version) ? `（第 ${index + 1} 份）` : ""}
+                    </option>)}
+                    <option value="unlocated">未能定位到章节</option>
+                  </select>
+                </label>
+                <p>按本次冻结的章节及核实过的出处筛选。跨章结果可在各涉及章查看；“全部章节”也包含未能定位的条目。摘要、下载和辅助记录仍属于整份报告。</p>
+                {chapterFilterActive && <p className="reportChapterStatus" role="status" aria-atomic="true">
+                  当前显示 {visibleIssues.length} 项正式问题；{visiblePendingClueCount === null ? "待复核线索数量尚未确定。" : `已加载的待复核线索中有 ${visiblePendingClueCount} 条符合章节筛选。`}
+                </p>}
+              </section> : chapterFilterUnavailable && <p className="reportChapterUnavailable">
+                这份报告没有可核对的多章冻结清单，仍可查看整份报告。不会改用当前文稿来推断章节。
+              </p>}
               {!projectLoading && runInfo?.project_id === project && runInfo.id === run && <MaterialImpactPanel key={`${project}:${run}`} projectId={project} runId={run} refreshKey={docs} />}
               {runInfo && (runInfo.status === "completed" || runInfo.review_batch?.mode === "draft_review") && (
                 <section
@@ -2847,7 +2889,7 @@ export default function App({ identity, onLoggedOut }: AppProps) {
                         className="revisionEntry"
                         href={`${workspacePath("revision", project, run)}${revisionSearch({
                           step: "review",
-                          issueId: focusedIssue,
+                          issueId: reportRevisionIssueId,
                           documentId: null,
                           recheckRunId: null,
                           outcome: "all",
@@ -2917,18 +2959,20 @@ export default function App({ identity, onLoggedOut }: AppProps) {
                 <p className="formalIssueIntro">
                   查看角色问题时，请对照既有设定和新稿原文。即使只发生一次，证据完整且明确违背设定的行为也可以列为正式问题。仍有歧义的线索单列在待复核区。
                 </p>
-                {issues.length === 0 && !busy && (
+                {chapterFilterActive && visibleIssues.length === 0 && !busy ? (
+                  <div className="empty">当前章节筛选没有可展示的正式问题，不代表审查通过。可调整筛选；要单独核对章节正文，可在“导出本次资料”中勾选对应冻结版本。</div>
+                ) : issues.length === 0 && !busy && (
                   <div className="empty">
                     {formalIssueEmptyText || "选择项目运行，或从历史任务恢复报告。"}
                   </div>
                 )}
-                {issues.length > 0 && visibleIssues.length === 0 && (
+                {!chapterFilterActive && issues.length > 0 && visibleIssues.length === 0 && (
                   <div className="empty">
                     当前类别与反馈状态下没有问题，请调整筛选条件。
                   </div>
                 )}
                 {visibleIssues.length > 1 && <label className="storyIssuePicker">当前问题
-                  <select value={visibleIssues.some(issue => issue.id === focusedIssue) ? focusedIssue! : visibleIssues[0].id}
+                  <select value={currentReportIssueId}
                     onChange={event => updateReportRoute({ issueId: event.target.value })}>
                     {visibleIssues.map((issue, index) => <option key={issue.id} value={issue.id}>{index + 1}. {issue.title}</option>)}
                   </select>
@@ -2943,7 +2987,7 @@ export default function App({ identity, onLoggedOut }: AppProps) {
                       id={`issue-${issue.id}`}
                       key={issue.id}
                       tabIndex={-1}
-                      hidden={issue.id !== (visibleIssues.find(row => row.id === focusedIssue)?.id || visibleIssues[0]?.id)}
+                      hidden={issue.id !== currentReportIssueId}
                       className={`storyCurrentIssue ${focusedIssue === issue.id ? "focusedIssue" : ""}`}
                     >
                       <div className="rank">
@@ -3057,14 +3101,14 @@ export default function App({ identity, onLoggedOut }: AppProps) {
                   <div>
                     <p className="eyebrow">尚不能定为冲突</p>
                     <h2 id="provisional-clues-title">
-                      待复核线索 <em>{pendingClueCountLabel}</em>
+                      待复核线索 <em>{chapterFilterActive ? visiblePendingClueCount ?? "—" : pendingClueCountLabel}</em>
                     </h2>
                   </div>
                 </div>
                 <p className="provisionalClueIntro">
                   这里收录尚不能定为冲突的角色审查线索，以及未通过完整校验的模型提案。请对照原文复核；两类都不计入正式问题数、反馈或导出。
                 </p>
-                <p className="srOnly" role="status" aria-atomic="true">
+                {!chapterFilterActive && <p className="srOnly" role="status" aria-atomic="true">
                   {currentPendingClueCount !== null
                     ? currentPendingCluesTruncated
                       ? `待复核线索已展示 ${currentPendingClueCount} 条，实际更多：角色审查线索${reviewClues.truncated ? "至少" : ""}${currentReviewClueCount} 条，模型提案${provisionalClues.truncated ? "至少" : ""}${currentProvisionalClueCount} 条。`
@@ -3075,9 +3119,9 @@ export default function App({ identity, onLoggedOut }: AppProps) {
                       : runInfo?.status === "completed"
                         ? "正在读取待复核线索。"
                         : "分析完成后可读取待复核线索。"}
-                </p>
+                </p>}
                 <section className="pendingClueGroup" aria-labelledby="review-clue-group-title">
-                  <h3 id="review-clue-group-title">角色审查线索 <em>{reviewClueCountLabel}</em></h3>
+                  <h3 id="review-clue-group-title">角色审查线索 <em>{chapterFilterActive ? currentReviewClueCount === null ? "—" : visibleReviewClues.length : reviewClueCountLabel}</em></h3>
                   <p>已定位既有设定与当前新稿，但单次反向行为或判断依据不足，仍需结合上下文确认。</p>
                   {reviewClues.status === "loading" && reviewClues.runId === run ? (
                     <p className="provisionalClueNotice">正在读取角色审查线索…</p>
@@ -3098,11 +3142,11 @@ export default function App({ identity, onLoggedOut }: AppProps) {
                           历史线索超过单页安全扫描上限，后续条目尚未核对；当前数量只是已核对部分，建议重新分析。
                         </p>
                       )}
-                      {reviewClues.items.length === 0 ? (
-                        <p className="provisionalClueNotice">本次没有可展示的角色审查线索；这不代表角色审查已完整通过。</p>
+                      {visibleReviewClues.length === 0 ? (
+                        <p className="provisionalClueNotice">{chapterFilterActive ? "已加载的角色审查线索没有符合当前筛选的条目；这不代表审查通过。" : "本次没有可展示的角色审查线索；这不代表角色审查已完整通过。"}</p>
                       ) : (
                         <ol className="provisionalClueList reviewClueList">
-                          {reviewClues.items.map((clue) => (
+                          {visibleReviewClues.map((clue) => (
                             <li key={clue.id}>
                               <div className="provisionalClueMeta">
                                 <span>{reviewClueOutcomeLabel(clue.metadata)}</span>
@@ -3135,7 +3179,7 @@ export default function App({ identity, onLoggedOut }: AppProps) {
                         </ol>
                       )}
                       {reviewClues.truncated && (
-                        <p className="provisionalClueNotice">角色审查线索超过展示上限，本页仅显示前 64 条。</p>
+                        <p className="provisionalClueNotice">{chapterFilterActive ? "报告仅加载了前 64 条角色审查线索；章节筛选不包含其余线索。" : "角色审查线索超过展示上限，本页仅显示前 64 条。"}</p>
                       )}
                     </>
                   ) : (
@@ -3143,7 +3187,7 @@ export default function App({ identity, onLoggedOut }: AppProps) {
                   )}
                 </section>
                 <section className="pendingClueGroup" aria-labelledby="model-proposal-group-title">
-                  <h3 id="model-proposal-group-title">模型提案（未验证） <em>{provisionalClueCountLabel}</em></h3>
+                  <h3 id="model-proposal-group-title">模型提案（未验证） <em>{chapterFilterActive ? currentProvisionalClueCount === null ? "—" : visibleProvisionalClues.length : provisionalClueCountLabel}</em></h3>
                   <p>模型输出未通过完整校验；这里仅提供一侧原文定位，尚未确认角色事实或冲突。</p>
                   {provisionalClues.status === "loading" && provisionalClues.runId === run ? (
                     <p className="provisionalClueNotice">正在读取模型提案…</p>
@@ -3154,11 +3198,11 @@ export default function App({ identity, onLoggedOut }: AppProps) {
                     </div>
                   ) : provisionalClues.status === "ready" && provisionalClues.runId === run ? (
                     <>
-                      {provisionalClues.items.length === 0 ? (
-                        <p className="provisionalClueNotice">本次没有可安全定位的模型提案；这不代表角色审查已完整通过。</p>
+                      {visibleProvisionalClues.length === 0 ? (
+                        <p className="provisionalClueNotice">{chapterFilterActive ? "已加载的模型提案没有符合当前筛选的条目；这不代表审查通过。" : "本次没有可安全定位的模型提案；这不代表角色审查已完整通过。"}</p>
                       ) : (
                         <ol className="provisionalClueList">
-                          {provisionalClues.items.map((clue) => (
+                          {visibleProvisionalClues.map((clue) => (
                             <li key={clue.id}>
                               <div className="provisionalClueMeta">
                                 <span>待人工核对</span>
@@ -3182,7 +3226,7 @@ export default function App({ identity, onLoggedOut }: AppProps) {
                         </ol>
                       )}
                       {provisionalClues.truncated && (
-                        <p className="provisionalClueNotice">模型提案超过展示上限，本页仅显示前 64 条。</p>
+                        <p className="provisionalClueNotice">{chapterFilterActive ? "报告仅加载了前 64 条模型提案；章节筛选不包含其余提案。" : "模型提案超过展示上限，本页仅显示前 64 条。"}</p>
                       )}
                     </>
                   ) : (

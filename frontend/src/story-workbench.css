@@ -76,6 +76,11 @@
 .storyReportSummary small { font-size: 12px; color: var(--color-text-muted); }
 .storyReportSummary b { font-size: 16px; font-weight: 600; }
 .storyReportSummary > button { margin-left: auto; min-height: 44px; }
+.reportChapterFilter { display: grid; gap: 8px; min-width: 0; margin: 0 0 18px; padding: 12px 0 14px; border-bottom: 1px solid var(--color-border); }
+.reportChapterFilter label { display: grid; gap: 6px; width: min(100%, 28rem); min-width: 0; color: var(--color-text); font-weight: 650; }
+.reportChapterFilter select { width: 100%; min-width: 0; margin: 0; min-height: 44px; }
+.reportChapterFilter p, .reportChapterUnavailable { margin: 0; color: var(--color-text-secondary); font-size: 14px; line-height: 1.7; overflow-wrap: anywhere; }
+.reportChapterFilter .reportChapterStatus { color: var(--color-text); }
 .storyIssuePicker { display: grid; gap: 8px; margin: 20px 0; max-width: 100%; font-size: 14px; color: var(--color-text-secondary); }
 .storyIssuePicker select { width: 100%; min-height: 44px; }
 .storyReportIssues .storyCurrentIssue:not([hidden]) { display: grid; grid-template-columns: minmax(280px, .85fr) minmax(0, 1.35fr); gap: 24px; padding: 24px 0; border: 0; border-top: 1px solid var(--color-border); border-radius: 0; background: transparent; }
