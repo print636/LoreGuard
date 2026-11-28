@@ -1,4 +1,5 @@
 export const OBSERVATION_PAGE_SIZE = 50;
+export const OBSERVATION_SECTION_ID = "report-character-observations";
 export type RecordingStatus = "in_progress" | "complete" | "partial" | "failed" | "not_applicable" | "legacy_unavailable";
 export type ObservationRequest = { projectId: string; runId: string; offset: number };
 export type FrozenExcerpt = { documentName: string; version: number; lineStart: number; lineEnd: number; text: string };

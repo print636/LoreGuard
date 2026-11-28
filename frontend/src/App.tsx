@@ -123,6 +123,7 @@ import {
 } from "./features/drafts/sessionDraftStorage";
 import RunHistoryPanel from "./features/run-history/RunHistoryPanel";
 import CharacterObservationsPanel from "./features/character-observations/CharacterObservationsPanel";
+import { OBSERVATION_SECTION_ID, observationScope } from "./features/character-observations/observationModel";
 import type { RunCatalogItem } from "./features/run-history/runHistoryModel";
 import TechnicalDetails from "./components/TechnicalDetails";
 import StoryNavigation from "./features/workbench/StoryNavigation";
@@ -617,6 +618,10 @@ export default function App({ identity, onLoggedOut }: AppProps) {
     ? `本次未生成正式一致性问题。${provisionalClueCaveat}${modelStatus.emptyCaveat ? ` ${modelStatus.emptyCaveat}` : ""}`
     : null;
   const characterStageStatus = modelStatus.character;
+  const observationReportSelected = !projectLoading && !routeProblem && runInfo?.id === run &&
+    runInfo?.project_id === project && routedProjectId === project && routedRunId === run;
+  const canOpenObservationSection = runInfo?.status === "completed" &&
+    observationScope(identity, project, run, observationReportSelected) !== null;
   const repairStatus = useMemo(
     () => describeRepairStatus(diagnostics.model),
     [diagnostics.model],
@@ -2774,11 +2779,23 @@ export default function App({ identity, onLoggedOut }: AppProps) {
                   )}
                   <span>{modelStatus.choice}</span>
                   {runInfo.status === "completed" && <>
-                    <span>
-                      {characterStageStatus.label}。
-                      {characterStageStatus.coverage === "partial" && runInfo.review_batch?.character_review_enabled !== false && characterStageStatus.detail}
-                    </span>
-                    <span>{modelStatus.assessment.detail}</span>
+                    <div className="reviewCoverageCharacterGroup">
+                      <b>角色设定判断</b>
+                      <span>{modelStatus.assessment.detail}</span>
+                      <span>
+                        {characterStageStatus.label}。
+                        {characterStageStatus.coverage === "partial" && runInfo.review_batch?.character_review_enabled !== false && characterStageStatus.detail}
+                      </span>
+                    </div>
+                    {canOpenObservationSection && <div className="reviewCoverageCharacterGroup">
+                      <b>角色行为记录</b>
+                      <span>记录到行为或关联到设定，都不代表已判断一致或冲突。</span>
+                      <button className="reviewCoverageObservationLink" type="button" aria-controls={OBSERVATION_SECTION_ID} onClick={() => {
+                        const section = document.getElementById(OBSERVATION_SECTION_ID);
+                        revealWorkbenchTarget(section);
+                        section?.focus({ preventScroll: true });
+                      }}>查看角色行为与原文</button>
+                    </div>}
                   </>}
                 </section>
               )}
@@ -3246,7 +3263,7 @@ export default function App({ identity, onLoggedOut }: AppProps) {
                 projectId={project}
                 runId={run}
                 runStatus={runInfo?.status || ""}
-                enabled={!projectLoading && !routeProblem && runInfo?.id === run && runInfo?.project_id === project && routedProjectId === project && routedRunId === run}
+                enabled={observationReportSelected}
               />
             </>
           )}

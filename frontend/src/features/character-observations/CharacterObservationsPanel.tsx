@@ -2,7 +2,7 @@ import { useEffect, useId, useState } from "react";
 import { apiJson } from "../../api/client";
 import type { SessionIdentity } from "../../app/session";
 import {
-  OBSERVATION_PAGE_SIZE, observationRecordingCopy, observationScope, startObservationRequest,
+  OBSERVATION_PAGE_SIZE, OBSERVATION_SECTION_ID, observationRecordingCopy, observationScope, startObservationRequest,
   type FrozenExcerpt, type ObservationLoadState,
 } from "./observationModel";
 import "./character-observations.css";
@@ -53,17 +53,17 @@ function ObservationContents({ projectId, runId, runStatus }: { projectId: strin
                 <div className="observationItemHeading"><h3>{item.character}</h3><span>{item.dimension}</span><span className="observationAssociation">{matched.length ? "已关联冻结设定" : "尚未关联设定"}</span></div>
                 <p className="observationStatement">{item.statement}</p>
                 <p className="observationLocation">{item.source.documentName} · 冻结版本 {item.source.version} · 第 {item.source.lineStart}{item.source.lineEnd === item.source.lineStart ? "" : `–${item.source.lineEnd}`} 行</p>
+                {matched.length > 0 && <p className="observationNote observationAssociationBoundary">关联到设定仅表示找到了可对照的设定，不代表行为与设定一致或存在冲突。</p>}
                 <details>
                   <summary aria-controls={detailId}>查看原文与设定关联<span className="observationSrOnly">：{item.character}，本页第 {index + 1} 条</span></summary>
                   <div id={detailId} className="observationDetail">
                     <h4>对应原文</h4><FrozenQuote source={item.source} />
                     {item.context && <p>当时情境：{item.context}</p>}
                     <h4>本次冻结的设定关联</h4>
-                    {matched.length > 0 && <><p className="observationNote">关联仅表示该设定被选入比较，不代表行为与设定一致，也不代表存在角色偏离。</p>
-                      <ul className="observationBaselines">{matched.map((match, matchIndex) => <li key={matchIndex}>
+                    {matched.length > 0 && <ul className="observationBaselines">{matched.map((match, matchIndex) => <li key={matchIndex}>
                         <p><strong>{match.baseline!.character}</strong> · {match.baseline!.dimension}</p><p>{match.baseline!.statement}</p>
                         {match.baseline!.evidence.map((source, evidenceIndex) => <FrozenQuote key={evidenceIndex} source={source} />)}
-                      </li>)}</ul></>}
+                    </li>)}</ul>}
                     {reasons.length > 0 && <><p className="observationNote">{matched.length ? "其他设定未关联的原因：" : "本次尚未关联到可比较的冻结设定："}</p><ul className="observationReasons">{reasons.map((reason) => <li key={reason}>{reason}</li>)}</ul></>}
                     {!matched.length && <p className="observationNote">未关联的普通行为仍是观察记录，不会因此成为待复核线索或正式问题。</p>}
                   </div>
@@ -83,7 +83,7 @@ export default function CharacterObservationsPanel({ identity, projectId, runId,
   identity: SessionIdentity; projectId: string; runId: string; runStatus: string; enabled: boolean;
 }) {
   const scope = observationScope(identity, projectId, runId, enabled);
-  return <section className="characterObservations workspaceView" aria-label="角色行为记录">
+  return <section id={OBSERVATION_SECTION_ID} tabIndex={-1} className="characterObservations workspaceView" aria-label="角色行为记录">
     <div className="sectionHead"><h2>角色行为记录</h2><span className="observationReadOnly">本次审查记录</span></div>
     <p className="observationBoundary">查看系统从本次文稿中识别出的角色行为、原文及设定关联。行为记录单独展示，不计入正式问题或待复核线索。</p>
     {scope ? <ObservationContents key={scope} projectId={projectId} runId={runId} runStatus={runStatus} /> : <p className="observationEmpty">{identity.mode !== "required" ? "登录后可查看本次运行保存的角色行为记录。" : "打开一份可访问的运行报告后，可查看当时保存的角色行为记录。"}</p>}
