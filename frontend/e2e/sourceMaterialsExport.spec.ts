@@ -10,6 +10,7 @@ const run = (id = first) => ({ id, project_id: project, status: "completed", cre
   prompt_tokens: 0, completion_tokens: 0, estimated_cost_usd: 0,
   review_batch: { mode: "draft_review", sensitivity: "balanced", character_review_enabled: false } });
 const routePath = (id = first) => `/app/projects/${project}/runs/${id}/report`;
+const sourceMaterialsPanel = (page: Page) => page.locator('details[aria-label="本次审查资料导出"]');
 
 async function fixture(page: Page) {
   const state = { status: 409, authenticated: true, delayed: false, release: undefined as (() => void) | undefined,
@@ -66,7 +67,7 @@ async function fixture(page: Page) {
 
 async function open(page: Page) {
   await page.goto(routePath());
-  const panel = page.locator("details.sourceMaterialsExport");
+  const panel = sourceMaterialsPanel(page);
   await panel.locator("summary").click();
   return panel;
 }
@@ -100,7 +101,7 @@ test("切换报告清空选择并取消迟到下载，不将旧包用于新报�
   await panel.getByRole("button", { name: "下载所选资料（1份）", exact: true }).click();
   await expect.poll(() => !!state.release).toBe(true);
   await page.evaluate(url => { history.pushState({}, "", url); window.dispatchEvent(new PopStateEvent("popstate")); }, routePath(second));
-  const next = page.locator("details.sourceMaterialsExport");
+  const next = sourceMaterialsPanel(page);
   await next.locator("summary").click();
   await expect(next.getByRole("checkbox", { name: "另一稿.md · v1", exact: true })).not.toBeChecked();
   await expect(next.getByRole("button", { name: "下载所选资料（0份）", exact: true })).toBeDisabled();
