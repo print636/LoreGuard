@@ -56,10 +56,10 @@ export function sourceMaterialsFailure(status: number, payload: unknown): string
 }
 
 /** A successful HTTP response must still be an actual, non-empty ZIP download. */
-export async function sourceMaterialsBlob(response: Response): Promise<Blob> {
+export async function sourceMaterialsBlob(response: Response, failureMessage = sourceMaterialsFailure): Promise<Blob> {
   if (!response.ok) {
     const detail = await response.json().catch(() => null);
-    throw new SourceMaterialsError(sourceMaterialsFailure(response.status, detail));
+    throw new SourceMaterialsError(failureMessage(response.status, detail));
   }
   if (response.headers.get("content-type")?.split(";", 1)[0].trim().toLowerCase() !== "application/zip") {
     throw new SourceMaterialsError("返回内容不是资料压缩包，未保存文件。请稍后重试。");
