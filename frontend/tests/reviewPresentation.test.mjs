@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   clarificationKindName, completedResultPaths, recordDeveloperFields,
-  summarizeRecord, visualizationPath, recordKindName,
+  summarizeRecord, visualizationPath, recordKindName, knowledgeRecordSnapshotVersion,
 } from '../src/reviewPresentation.ts';
 
 const evidence = {document_id:'d1', document_name:'chapter.md', line_start:7,
@@ -70,4 +70,20 @@ test('bounded narrative time scope shows its source without inventing calendar d
   assert.equal(recordKindName(row.kind), '时间范围');
   assert.equal(summarizeRecord(row), row.evidence.text);
   assert.doesNotMatch(summarizeRecord(row), /same_day|member_count|sha256|\d{4}-\d{2}-\d{2}/);
+});
+
+test('knowledge acquisition and a character claim stay different and can point only to the frozen input', () => {
+  const record = {id:'knowledge', kind:'knows', evidence, attrs:{character:'乔予', fact:'北港坐标', time:'14:00'}};
+  const input = {document_id:'d1', document_name:'chapter.md', document_version:2};
+  assert.equal(recordKindName(record.kind), '知识获得');
+  assert.equal(summarizeRecord(record), '14:00，乔予得知“北港坐标”');
+  assert.equal(summarizeRecord({...record, kind:'claims_knows'}), '14:00，乔予声称知道“北港坐标”');
+  for (const kind of ['knows', 'claims_knows', 'knowledge_constraint']) {
+    assert.equal(knowledgeRecordSnapshotVersion({...record, kind}, input), 2);
+  }
+  assert.equal(knowledgeRecordSnapshotVersion(record), null);
+  assert.equal(knowledgeRecordSnapshotVersion(record, {...input, document_id:'current-v3'}), null);
+  assert.equal(knowledgeRecordSnapshotVersion(record, {...input, document_name:'different.md'}), null);
+  assert.equal(knowledgeRecordSnapshotVersion(record, {...input, document_version:0}), null);
+  assert.equal(knowledgeRecordSnapshotVersion({...record, kind: 'item'}, input), null);
 });

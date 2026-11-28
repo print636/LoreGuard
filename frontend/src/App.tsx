@@ -20,6 +20,7 @@ import {
   certaintyNames,
   clarificationKindName,
   completedResultPaths,
+  knowledgeRecordSnapshotVersion,
   modalityNames,
   recordDeveloperFields,
   recordKindName,
@@ -1780,14 +1781,22 @@ export default function App({ identity, onLoggedOut }: AppProps) {
     });
   }
 
+  function recordSourceTrigger(item: Pick<RecordView, "id" | "evidence">, expectedVersion?: number) {
+    return <button type="button" className="evidenceReaderTrigger" onClick={event =>
+      openEvidenceReader("record", item.id, 0, item.evidence, event.currentTarget, expectedVersion)
+    }>查看当次原文</button>;
+  }
+
   function clarificationSourceTrigger(item: ClarificationView) {
     const input = reportInputById.get(item.evidence.document_id);
     if (!input) return null;
     const version = input.document_version;
-    const expectedVersion = Number.isSafeInteger(version) && version > 0 ? version : undefined;
-    return <button type="button" className="evidenceReaderTrigger" onClick={event =>
-      openEvidenceReader("record", item.id, 0, item.evidence, event.currentTarget, expectedVersion)
-    }>查看当次原文</button>;
+    return recordSourceTrigger(item, Number.isSafeInteger(version) && version > 0 ? version : undefined);
+  }
+
+  function knowledgeRecordSourceTrigger(row: RecordView) {
+    const version = knowledgeRecordSnapshotVersion(row, reportInputById.get(row.evidence.document_id));
+    return version === null ? null : recordSourceTrigger(row, version);
   }
 
   function openMaterialTools(fieldId?: string) {
@@ -2577,6 +2586,7 @@ export default function App({ identity, onLoggedOut }: AppProps) {
                             : ""}
                         </small>
                         <blockquote>{row.evidence.text}</blockquote>
+                        {knowledgeRecordSourceTrigger(row)}
                         <details className="developerFields">
                           <summary>查看开发者字段</summary>
                           {recordDeveloperFields(row).map(([key, value]) => (

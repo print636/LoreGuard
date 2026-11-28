@@ -13,7 +13,7 @@ const reviewClueId = "71475dcc-1d0c-4dd2-a014-06941adf1bf3";
 const provisionalClueId = `pc_${"a".repeat(32)}`;
 const now = "2026-10-02T00:00:00Z";
 const screenshotFolder = `${process.env.LOREGUARD_E2E_SCREENSHOT_DIR ?? "../artifacts/playwright/screenshots"}/report-evidence-v1`;
-type EvidenceKind = "issue" | "review_clue" | "provisional_clue" | "habit_scope" | "material_gap";
+type EvidenceKind = "issue" | "review_clue" | "provisional_clue" | "habit_scope" | "material_gap" | "record";
 type Evidence = { document_id: string; document_name: string; line_start: number; line_end: number; text: string };
 
 function draftEvidence(activeRunId = runId): Evidence {
@@ -24,6 +24,11 @@ function draftEvidence(activeRunId = runId): Evidence {
       : activeRunId === nextRunId ? "第二次运行V2证据：林澈收回北港密钥。" : "另一项目冻结证据：青岚独自守门。",
   };
 }
+
+const acquired = { id: "received-coordinates", kind: "knows", attrs: { time: "14:00", character: "林澈", fact: "北港坐标" },
+  evidence: { ...draftEvidence(nextRunId), line_start: 131, line_end: 131, text: "14:00，领航员告诉林澈北港坐标，林澈复述了具体位置。" } };
+const claimed = { id: "claimed-coordinates", kind: "claims_knows", attrs: { time: "13:00", character: "林澈", fact: "北港坐标" },
+  evidence: { ...draftEvidence(nextRunId), line_start: 122, line_end: 122, text: "13:00，林澈随口说自己知道北港坐标。" } };
 
 const traitEvidence: Evidence = {
   document_id: "profile-shared-id", document_name: "林澈档案.md", line_start: 8, line_end: 8,
@@ -111,6 +116,7 @@ function initialState() {
   return {
     previews: [] as URL[], requests: [] as string[], writes: [] as string[], unexpected: [] as string[],
     failures: 0, excerptOnly: false, materialReview: false,
+    knowledgeRecords: false,
     delayedRunId: "", releaseDelayed: undefined as (() => void) | undefined, delayedSettled: false,
   };
 }
@@ -124,6 +130,7 @@ function previewPayload(url: URL, activeRunId: string, state: MockState) {
     || ((kind === "review_clue" || kind === "habit_scope") && evidenceIndex === 0);
   const evidence = kind === "material_gap" ? materialGapEvidence
     : kind === "habit_scope" ? habitScopeNote.evidence[evidenceIndex]
+    : kind === "record" ? (itemId === acquired.id ? acquired.evidence : claimed.evidence)
     : traitSource ? traitEvidence : draftEvidence(activeRunId);
   const sourceRunId = traitSource ? baselineRunId : activeRunId;
   const lineCount = traitSource ? 24 : 300;
@@ -177,7 +184,11 @@ async function mockApi(page: Page, state: MockState) {
       const filtered = all.filter((item) => !url.searchParams.get("project_id") || item.id === url.searchParams.get("project_id"));
       body = { page: 1, page_size: 40, total: filtered.length, items: filtered };
     }
-    else if (/^\/api\/v1\/projects\/[^/]+\/documents$/.test(path)) body = documents(path.split("/")[4]);
+    else if (/^\/api\/v1\/projects\/[^/]+\/documents$/.test(path)) {
+      const current = documents(path.split("/")[4]);
+      body = state.knowledgeRecords ? [{ ...current[0], id: "draft-current-v3", version: 3 },
+        { ...current[0], active: false }, ...current.slice(1)] : current;
+    }
     else if (/^\/api\/v1\/projects\/[^/]+\/analysis-runs$/.test(path)) {
       body = path.includes(otherProjectId) ? [run(otherRunId)] : [run(), run(nextRunId)];
     }
@@ -211,7 +222,7 @@ async function mockApi(page: Page, state: MockState) {
       const endpoint = parts[5];
       if (!endpoint) body = run(activeRunId);
       else if (endpoint === "issues") body = activeRunId === runId ? [primaryIssue(), traitIssue] : [primaryIssue(activeRunId)];
-      else if (endpoint === "records") body = { records: [], warnings: [] };
+      else if (endpoint === "records") body = { records: state.knowledgeRecords && activeRunId === nextRunId ? [claimed, acquired] : [], warnings: [] };
       else if (endpoint === "diagnostics") body = {};
       else if (endpoint === "clarifications") body = [];
       else if (endpoint === "review-clues") body = { items: activeRunId === runId ? [{ ...reviewClue, ...(state.materialReview ? { material_review: materialReview } : {}) }] : [], truncated: false, unavailable_count: 0,
@@ -266,6 +277,36 @@ function assertReadingOnly(state: MockState) {
     expect(Array.from(url.searchParams.keys()).every((key) => ["kind", "item_id", "evidence_index", "offset", "limit"].includes(key))).toBe(true);
   }
 }
+
+test("知识获得与声称分开显示，两张记录卡可分别阅读生成报告时的冻结 V2", async ({ page }) => {
+  const state = initialState();
+  state.knowledgeRecords = true;
+  await page.setViewportSize({ width: 375, height: 820 });
+  await openReport(page, state, nextRunId);
+  await page.locator(".storyReportSummary").getByRole("button", { name: "查看任务与记录" }).click();
+  await page.getByText("查看系统实际抽取记录（2 条）", { exact: true }).click();
+  const recordReads = () => state.previews.filter(url => url.searchParams.get("kind") === "record");
+  expect(recordReads()).toHaveLength(0);
+  const dialog = page.getByRole("dialog", { name: "分析时原文" });
+  for (const [summary, record] of [["14:00，林澈得知“北港坐标”", acquired], ["13:00，林澈声称知道“北港坐标”", claimed]] as const) {
+    const card = page.locator(".recordCard").filter({ has: page.getByText(summary, { exact: true }) });
+    const trigger = card.getByRole("button", { name: "查看当次原文" });
+    await expect(card).not.toContainText("首次");
+    await trigger.focus();
+    await trigger.press("Enter");
+    await expect(dialog.locator(".evidenceReaderMetadata")).toContainText("冻结版本 v2");
+    await expect(dialog.locator(".evidenceReaderLines .referenced")).toContainText(record.evidence.text);
+    await expect(dialog.locator(".evidenceReaderLines")).toContainText(`第二次运行V2第 ${record.evidence.line_start - 1} 行`);
+    expect(state.previews.at(-1)?.pathname).toBe(`/api/v1/analysis-runs/${nextRunId}/evidence-preview`);
+    expect(state.previews.at(-1)?.searchParams.get("kind")).toBe("record");
+    expect(state.previews.at(-1)?.searchParams.get("item_id")).toBe(record.id);
+    await dialog.press("Escape");
+    await expect(dialog).not.toBeVisible();
+    await expect(trigger).toBeFocused();
+  }
+  expect(recordReads()).toHaveLength(2);
+  assertReadingOnly(state);
+});
 
 test("作者查看旧报告冻结V1，关闭后保留筛选、选中问题、反馈草稿和触发焦点", async ({ page }) => {
   const state = initialState();

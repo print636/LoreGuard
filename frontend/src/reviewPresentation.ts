@@ -57,6 +57,17 @@ export function recordKindName(kind: string): string {
   return kindNames[kind] ?? '结构化记录';
 }
 
+/** The audit opens only knowledge-family records whose exact input was frozen. */
+export function knowledgeRecordSnapshotVersion(
+  row: Pick<RecordView, 'kind' | 'evidence'>,
+  input?: { document_id: string; document_name: string; document_version: number },
+): number | null {
+  if (!['knows', 'claims_knows', 'knowledge_constraint'].includes(row.kind) ||
+    !input || input.document_id !== row.evidence.document_id || input.document_name !== row.evidence.document_name ||
+    !Number.isSafeInteger(input.document_version) || input.document_version < 1) return null;
+  return input.document_version;
+}
+
 export function summarizeRecord(row: RecordView): string {
   const attrs = row.attrs ?? {};
   const time = text(attrs.time);
