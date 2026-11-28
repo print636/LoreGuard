@@ -558,6 +558,7 @@ class _ObservationJournal:
                 stability=signal.stability, observation_kind=signal.observation_kind,
                 context=signal.context, evidence=signal.evidence,
                 **({"selected_action_origin": signal.selected_action_origin} if signal.selected_action_origin is not None else {}),
+                preference_continuation_origin=signal.preference_continuation_origin,
                 target_bound_target_digest=signal.target_bound_target_digest,
                 target_bound_target=(
                     signal.target_bound_target
@@ -3902,6 +3903,8 @@ def _target_bound_preference_certificate_covers_line(
     )
     return bool(
         target.dimension == "preference"
+        # A continuation certifies one action, not the other claims on its line.
+        and observation.preference_continuation_origin is None
         and observation.evidence.document_id == document_id
         and observation.evidence.line_start <= line_number
         <= observation.evidence.line_end

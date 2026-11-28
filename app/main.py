@@ -26,7 +26,7 @@ from starlette.types import Scope
 from .config import CHARACTER_TARGET_FOCUS_POLICY_V1, CLAIM_RESOLUTION_POLICY_V1, HABIT_ACTION_SELECTION_POLICY_V1, HABIT_OBJECT_CHAIN_POLICY_V1, HABIT_SCENE_POLICY_V1, HABIT_SCOPE_POLICY_V2, SELECTED_CLAIM_RESOLUTION_POLICY_V3, get_settings
 from .character_claim_resolution import CLAIM_RESOLUTION_KEY
 from .config import NARRATIVE_TIME_KNOWLEDGE_POLICY_V1, SEMANTIC_STATE_POLICY_V1, NARRATIVE_TIME_SCOPE_POLICY_V1
-from .config import CHARACTER_EXPLANATION_ASSERTIONS_POLICY_V1
+from .config import CHARACTER_EXPLANATION_ASSERTIONS_POLICY_V1, PREFERENCE_CONTINUATION_POLICY_V1
 from .auth import (
     AuthContext,
     ExactOriginMiddleware,
@@ -883,6 +883,10 @@ def _review_batch_selection(
         coverage["target_focus_policy"] = CHARACTER_TARGET_FOCUS_POLICY_V1
         if settings.character_explanation_review_v1:
             coverage["explanation_assertions_policy"] = CHARACTER_EXPLANATION_ASSERTIONS_POLICY_V1
+    if (payload.mode == "draft_review" and payload.character_review_enabled
+            and settings.character_review_requires_opt_in and settings.character_target_bound_draft_review_v3
+            and not payload.no_formal_context_expected):
+        coverage["preference_continuation_policy"] = PREFERENCE_CONTINUATION_POLICY_V1
     return selected, roles, coverage
 
 

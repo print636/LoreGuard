@@ -687,6 +687,7 @@ _FORMAL_SEMANTIC_SCOPE_RECORD_ADAPTER = TypeAdapter(_RawFormalSignalWithSemantic
 
 class CharacterSignal(BaseModel):
     selected_action_origin: dict | None = Field(default=None, exclude=True)
+    preference_continuation_origin: dict | None = Field(default=None, exclude=True)
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     id: str = Field(pattern=r"^cs_[a-f0-9]{32}$")
@@ -2996,7 +2997,27 @@ class CharacterSignalExtractor:
                         "target_bound_discovery_truncated"
                     ] += discovery_truncated
                     target_bound_unresolved += discovery_truncated
-                if discoveries:
+                continuation = None
+                if (settings._character_preference_continuation_v1
+                        and verification_dispatch is not None and package_attempt == 0
+                        and validation.complete and validation.raw_records == 0
+                        and allowed_targeted_evidence_ranges and targets[0].dimension == "preference"
+                        and not any(_target_bound_frozen_key_object(targets[0]) in item.proposal.evidence
+                                    for item in discoveries)):
+                    from .character_preference_continuation import review_preference_continuation
+                    continuation = review_preference_continuation(
+                        chunk=chunk, target=targets[0], target_ordinal=target_ordinal,
+                        source_identity=source_identity, frozen_content=frozen_content,
+                        ranges=allowed_targeted_evidence_ranges, provider=self._base_provider, settings=settings,
+                        token_budget=max(0, settings.character_signal_token_budget - total_charged_tokens),
+                        remaining_deadline_seconds=total_deadline - (self._monotonic() - started),
+                        monotonic=self._monotonic,
+                    )
+                if continuation is not None:
+                    target_review, ranges = continuation
+                    verification_dispatch.bound_ranges.update(ranges)
+                    collect_target_review(target_review)
+                elif discoveries:
                     target_review = _review_target_bound_discoveries_v3(
                         chunk=chunk,
                         target=targets[0],

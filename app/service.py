@@ -17,6 +17,8 @@ from .config import (
     CHARACTER_TARGET_FOCUS_POLICY_V1, CLAIM_RESOLUTION_POLICY_V1, HABIT_ACTION_SELECTION_POLICY_V1, HABIT_OBJECT_CHAIN_POLICY_V1, HABIT_SCENE_POLICY_V1, HABIT_SCOPE_POLICY_V1, HABIT_SCOPE_POLICY_V2, SELECTED_CLAIM_RESOLUTION_POLICY_V1, SELECTED_CLAIM_RESOLUTION_POLICY_V2, SELECTED_CLAIM_RESOLUTION_POLICY_V3, get_settings,
 )
 from .account_provider import runtime_for_analysis_run
+from .config import PREFERENCE_CONTINUATION_POLICY_V1
+from .character_preference_continuation import PREFERENCE_CONTINUATION_SYSTEM
 from .config import NARRATIVE_TIME_KNOWLEDGE_POLICY_V1, SEMANTIC_STATE_POLICY_V1, NARRATIVE_TIME_SCOPE_POLICY_V1
 from .semantic_state import SEMANTIC_STATE_REFS_KEY
 from .semantic_state_storage import semantic_state_storage_payload
@@ -1007,6 +1009,10 @@ class _CharacterConsistencyAccountingProvider:
         elif (
             system == DRAFT_ACTOR_REVIEW_SYSTEM_PROMPT
             and self.settings.character_draft_actor_review_v1
+        ) or (
+            system == PREFERENCE_CONTINUATION_SYSTEM
+            and self.settings._character_preference_continuation_v1
+            and self.settings.character_target_bound_draft_review_v3
         ) or (
             target_review_system == TARGET_BOUND_DRAFT_REVIEW_SYSTEM_PROMPT
             and self.settings.character_target_bound_draft_review_v2
@@ -3362,13 +3368,21 @@ def _character_stage_settings_for_run(settings, run: AnalysisRunRow | None):
         update={"character_consistency_sensitivity": sensitivity}
     )
     coverage = run.batch_coverage if run is not None and isinstance(run.batch_coverage, dict) else {}
-    stage._character_habit_scene_scheduling_v1 = bool(
-        settings.habit_scene_policy_available and settings.character_review_requires_opt_in
+    author_target_review = bool(
+        settings.character_review_requires_opt_in
         and settings.enable_character_consistency and run is not None and run.batch_mode == "draft_review"
         and run.provider_config_id and run.provider_config_id == settings.provider_runtime_config_id
         and run.requested_by_user_id and run.requested_by_user_id == settings.provider_runtime_user_id
         and coverage.get("character_review_enabled") is True and coverage.get("character_baseline_run_id")
-        and not coverage.get("no_formal_context_expected") and coverage.get("habit_scene_policy") == HABIT_SCENE_POLICY_V1
+        and not coverage.get("no_formal_context_expected")
+    )
+    stage._character_habit_scene_scheduling_v1 = bool(
+        author_target_review and settings.habit_scene_policy_available
+        and coverage.get("habit_scene_policy") == HABIT_SCENE_POLICY_V1
+    )
+    stage._character_preference_continuation_v1 = bool(
+        author_target_review and settings.character_target_bound_draft_review_v3
+        and coverage.get("preference_continuation_policy") == PREFERENCE_CONTINUATION_POLICY_V1
     )
     stage._character_habit_scope_review_v1 = (
         stage._character_habit_scene_scheduling_v1 and coverage.get("habit_scope_policy") == HABIT_SCOPE_POLICY_V1

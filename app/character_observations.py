@@ -115,6 +115,7 @@ class ValidatedCharacterObservation(BaseModel):
     target_bound_target_ordinal: int | None = Field(default=None, ge=1, le=12)
     target_bound_object_basis_id: str | None = Field(default=None, pattern=r"^L[1-9][0-9]{0,7}:A[1-9][0-9]{0,2}$")
     selected_action_origin: SelectedActionOrigin | None = None
+    preference_continuation_origin: dict | None = None
     evidence: EvidenceSpan
     matches: tuple[ObservationMatchDecision, ...] = Field(min_length=1, max_length=MAX_TRACKED_BASELINES)
 
@@ -242,7 +243,35 @@ class CharacterObservationRecorder:
                 seen_baselines.add(decision.baseline_input_id)
                 decisions.append({"status": decision.status, "reason_code": decision.reason_code, "match_method": decision.match_method, "identity_match": decision.identity_match, "baseline": _baseline(baseline) if baseline is not None else None})
             decisions.sort(key=lambda item: (item["baseline"]["input_id"] if item["baseline"] else "", item["reason_code"]))
-            payload = observation.model_dump(mode="json", exclude={"source_run_input_id", "matches", "selected_action_origin"})
+            payload = observation.model_dump(mode="json", exclude={
+                "source_run_input_id", "matches", "selected_action_origin", "preference_continuation_origin",
+            })
+            if observation.preference_continuation_origin is not None:
+                from .character_preference_continuation import validate_preference_continuation_origin
+                from .config import PREFERENCE_CONTINUATION_POLICY_V1
+
+                run = _run(db, run_id, project_id)
+                coverage = run.batch_coverage if isinstance(run.batch_coverage, dict) else {}
+                if (run.batch_mode != "draft_review" or coverage.get("character_review_enabled") is not True
+                        or coverage.get("preference_continuation_policy") != PREFERENCE_CONTINUATION_POLICY_V1
+                        or observation.selected_action_origin is not None
+                        or observation.dimension != "preference" or observation.polarity != "negative"
+                        or observation.stability != "temporary" or observation.observation_kind != "action"):
+                    raise CharacterObservationIntegrityError("character continuation origin unauthorized")
+                try:
+                    origin = validate_preference_continuation_origin(observation.preference_continuation_origin,
+                        source=source, target=observation.target_bound_target, evidence=evidence,
+                        observation_id=observation.observation_id, statement=observation.statement,
+                        key_object=observation.key_object)
+                    if (observation.target_bound_target_digest != origin.target_sha256
+                            or observation.target_bound_object_basis_id != origin.object.clause
+                            or observation.target_bound_object_relation != "matches_target"
+                            or observation.character != observation.target_bound_target.character
+                            or observation.trait_key != observation.target_bound_target.trait_key):
+                        raise ValueError("continuation projection binding")
+                except (ValueError, TypeError, AttributeError, IndexError, UnicodeError):
+                    raise CharacterObservationIntegrityError("character continuation origin invalid") from None
+                payload["preference_continuation_origin"] = origin.model_dump(mode="json")
             if observation.selected_action_origin is not None:
                 run = _run(db, run_id, project_id)
                 coverage = run.batch_coverage if isinstance(run.batch_coverage, dict) else {}
@@ -343,7 +372,8 @@ def project_character_observations(db: Session, run: AnalysisRunRow, *, offset: 
                 }})
             else:
                 decisions.append(decision)
-        public_payload = {key: value for key, value in row.payload.items() if key != "selected_action_origin"}
+        public_payload = {key: value for key, value in row.payload.items()
+                          if key not in {"selected_action_origin", "preference_continuation_origin"}}
         items.append({**public_payload, "ordinal": row.ordinal, "matches": decisions})
     if header is None:
         status = "legacy_unavailable"
