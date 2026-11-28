@@ -95,6 +95,9 @@ export function importFailure(error: unknown): { status: "failed" | "unknown"; m
   if (error instanceof ApiError) {
     const detail = error.detail && typeof error.detail === "object" && "detail" in error.detail
       ? (error.detail as { detail?: { reason_code?: unknown } }).detail : null;
+    if (error.status === 409 && detail?.reason_code === "document_upload_receipt_unavailable") {
+      return { status: "unknown", message: "服务器已有这次导入的记录，但暂不能核对保存的版本。请先检查项目文档，不要重新选择文件上传。", stop: false };
+    }
     if (error.status >= 500 || error.status === 408 || error.status < 400 || detail?.reason_code === "document_upload_idempotency_conflict") {
       return { status: "unknown", message: "结果待核对；请先安全重试同一导入，或检查项目文档。不要重新选择文件来重复上传。", stop: false };
     }

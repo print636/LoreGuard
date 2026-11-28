@@ -59,6 +59,8 @@ import {
   supportedUploadLabel,
 } from "./uploadFormats";
 import ImportQueuePanel from "./features/imports/ImportQueuePanel";
+import ImportedDocumentReview from "./features/imports/ImportedDocumentReview";
+import type { ImportEntry, ImportReceipt } from "./features/imports/importQueueModel";
 import { useImportQueue } from "./features/imports/useImportQueue";
 import ProjectMetadataEditor from "./features/projects/ProjectMetadataEditor";
 import { GuidedStorySampleGuide } from "./features/projects/GuidedStorySample";
@@ -464,6 +466,15 @@ export default function App({ identity, onLoggedOut }: AppProps) {
   const [runs, setRuns] = useState<RunInfo[]>([]);
   const [replaceId, setReplaceId] = useState("");
   const importQueue = useImportQueue(`workspace:${identity.user.id}:${identity.workspace.id}:${project}`);
+  const importReviewScope = JSON.stringify([identity.user.id, identity.workspace.id, project, routedProjectId, activeView]);
+  const importReviewScopeRef = useRef(importReviewScope);
+  importReviewScopeRef.current = importReviewScope;
+  const [importReviewSelection, setImportReviewSelection] = useState<{
+    scope: string; queueId: string; receipt: ImportReceipt; trigger: HTMLButtonElement;
+  } | null>(null);
+  const currentImportReview = importReviewSelection?.scope === importReviewScope ? importReviewSelection : null;
+  const currentImportReviewRef = useRef(currentImportReview);
+  currentImportReviewRef.current = currentImportReview;
   const [metadataEditor, setMetadataEditor] = useState<{ projectId: string; trigger: HTMLButtonElement } | null>(null);
   const [diffFrom, setDiffFrom] = useState("");
   const [diffTo, setDiffTo] = useState("");
@@ -1805,6 +1816,37 @@ export default function App({ identity, onLoggedOut }: AppProps) {
     return version === null ? null : recordSourceTrigger(row, version);
   }
 
+  function openImportedReview(entry: ImportEntry, trigger: HTMLButtonElement) {
+    const receipt = entry.receipt;
+    if (entry.status !== "succeeded" || !receipt || !project || receipt.project_id !== project ||
+      activeView !== "projects" || routedProjectId !== project || projectLoading || importQueue.busy || routeProblem) return;
+    if (currentImportReview?.queueId === entry.id) {
+      const heading = document.getElementById("imported-review-heading");
+      heading?.focus({ preventScroll: true });
+      revealWorkbenchTarget(heading);
+      return;
+    }
+    const guard = contextLeaveGuardRef.current;
+    if (guard && !guard()?.stillValid()) return;
+    setImportReviewSelection({ scope: importReviewScope, queueId: entry.id, receipt, trigger });
+  }
+
+  function closeImportedReview() {
+    if (!currentImportReview) return;
+    const guard = contextLeaveGuardRef.current;
+    if (guard && !guard()?.stillValid()) return;
+    const { scope, trigger } = currentImportReview;
+    currentImportReviewRef.current = null;
+    setImportReviewSelection(null);
+    requestAnimationFrame(() => {
+      if (importReviewScopeRef.current !== scope || currentImportReviewRef.current) return;
+      const target = trigger.isConnected && !trigger.disabled ? trigger :
+        materialToolsRef.current?.querySelector<HTMLElement>("summary") ?? null;
+      target?.focus({ preventScroll: true });
+      revealWorkbenchTarget(target, "nearest");
+    });
+  }
+
   function openMaterialTools(fieldId?: string) {
     const previousFocus = document.activeElement;
     const destination = workspacePath("projects", project || null);
@@ -1873,6 +1915,9 @@ export default function App({ identity, onLoggedOut }: AppProps) {
   useEffect(() => {
     setSourceSearchMemory(previous => previous?.owner !== sourceSearchOwner ? null : previous);
   }, [sourceSearchOwner]);
+  useEffect(() => {
+    setImportReviewSelection(previous => previous?.scope === importReviewScope ? previous : null);
+  }, [importReviewScope]);
 
   useEffect(() => {
     setChapterSelection(current => current && current.scope !== chapterScope ? null : current);
@@ -2119,7 +2164,7 @@ export default function App({ identity, onLoggedOut }: AppProps) {
                   )}
               {activeView === "projects" && !projectLoading && project && <MaterialImpactCatalog key={project} projectId={project} refreshKey={docs} />}
               {activeView === "projects" && (
-                <details className="projectSetup storyMaterialTools" ref={materialToolsRef} open={!project || docs.length === 0 || importQueue.entries.length > 0}>
+                <details className="projectSetup storyMaterialTools" ref={materialToolsRef} open={!project || docs.length === 0 || importQueue.entries.length > 0 || Boolean(currentImportReview)}>
                   <summary>导入与资料身份 <span>添加文稿、核对用途和发布状态</span></summary>
                   <div className="sectionHead">
                     <div>
@@ -2289,8 +2334,17 @@ export default function App({ identity, onLoggedOut }: AppProps) {
                   <p className="contextHint">
                     支持 {supportedUploadLabel}。{docxImportBoundary} 上方选项只决定新选文件的默认设置，已有队列可逐文件调整。上传后请在下方核对资料身份，系统不会根据文件名冒充 AI 判断。
                   </p>
-                  <ImportQueuePanel entries={importQueue.entries} busy={importQueue.busy} notice={importQueue.notice} replacements={docs.filter((row) => row.active).map((row) => ({ id: row.id, name: row.name, version: row.version }))} onEdit={importQueue.edit} onRemove={importQueue.remove} onClearCompleted={importQueue.clearCompleted} onRetry={(id) => void uploadDocuments(id)} onCheckDocuments={() => document.getElementById("document-library-title")?.scrollIntoView({ block: "start" })} />
-                  {project && (
+                  <ImportQueuePanel entries={importQueue.entries} busy={importQueue.busy} notice={importQueue.notice} replacements={docs.filter((row) => row.active).map((row) => ({ id: row.id, name: row.name, version: row.version }))} onEdit={importQueue.edit} onRemove={importQueue.remove} onClearCompleted={importQueue.clearCompleted} onRetry={(id) => void uploadDocuments(id)} onCheckDocuments={() => document.getElementById("document-library-title")?.scrollIntoView({ block: "start" })} onReviewImported={project && routedProjectId === project ? openImportedReview : undefined} />
+                  {currentImportReview ? <ImportedDocumentReview
+                    key={JSON.stringify([currentImportReview.scope, currentImportReview.queueId])}
+                    receipt={currentImportReview.receipt}
+                    disabled={projectLoading || importQueue.busy}
+                    isCurrent={() => currentImportReviewRef.current === currentImportReview}
+                    onBack={closeImportedReview}
+                    onContextSaved={applyNarrativeContext}
+                    onOpenProvider={() => navigateWorkspace("provider")}
+                    onLeaveGuardChange={(guard) => { contextLeaveGuardRef.current = guard; }}
+                  /> : project && (
                     <NarrativeContextWorkbench
                       key={project}
                       projectId={project}

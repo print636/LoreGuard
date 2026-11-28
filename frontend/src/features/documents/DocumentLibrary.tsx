@@ -23,6 +23,9 @@ type Props = {
   onCompare: (fromId: string, toId: string) => void;
   readingPositions?: Map<string, number>;
   readerOnly?: boolean;
+  exactDocument?: Pick<LibraryDocument, "id" | "name" | "project_id" | "version">;
+  exactDocumentInactive?: boolean;
+  onExactPreviewError?: () => void;
   onPreview?: (document: DocumentPreview["document"]) => void;
   sourceSearch?: SourceSearchState;
   onSourceSearchChange?: (apply: (state: SourceSearchState) => SourceSearchState) => void;
@@ -59,10 +62,12 @@ function readableDate(value: string): string {
   return Number.isNaN(date.getTime()) ? "时间未记录" : date.toLocaleString("zh-CN");
 }
 
-export default function DocumentLibrary({ projectId, documents, loading, state: savedState, onStateChange, onCompare, readingPositions, readerOnly = false, onPreview,
+export default function DocumentLibrary({ projectId, documents, loading, state: savedState, onStateChange, onCompare, readingPositions, readerOnly = false, exactDocument, exactDocumentInactive, onExactPreviewError, onPreview,
   sourceSearch, onSourceSearchChange, onRefreshSourceVersions }: Props) {
   const previewCallback = useRef(onPreview);
   previewCallback.current = onPreview;
+  const exactPreviewError = useRef(onExactPreviewError);
+  exactPreviewError.current = readerOnly && exactDocument ? onExactPreviewError : undefined;
   const state = savedState.projectId === projectId ? savedState : initialLibraryState(projectId);
   const groups = useMemo(() => groupDocuments(documents, projectId), [documents, projectId]);
   const filtered = useMemo(() => filterDocumentGroups(groups, state), [groups, state.appliedFilenameQuery, state.roleFilter, state.versionFilter, state.activityFilter]);
@@ -71,13 +76,18 @@ export default function DocumentLibrary({ projectId, documents, loading, state: 
   const page = libraryPage(filtered, state.page);
   const searchHit = readerOnly ? null : sourceSearch?.hit ?? null;
   const hit = searchHit?.item;
+  // A verified write receipt selects its saved revision without relying on the directory cache.
+  const pinned = readerOnly ? exactDocument : undefined;
+  const readerPrefix = pinned ? "import-review" : "document-library";
+  const readerHeadingId = pinned ? "import-review-reader-heading" : "document-reader-heading";
+  const readerQueryId = pinned ? "import-review-text-query" : "library-text-query";
   const exactHit = (document: LibraryDocument) => Boolean(hit && document.id === hit.document_id &&
     document.name === hit.document_name && document.version === hit.document_version);
   const selectedGroup = (hit ? groups.find(group => group.versions.some(exactHit)) :
     filtered.find(group => group.key === state.selectedGroupKey)) || null;
   const listedSelection = selectedGroup?.versions.find(document => hit ? exactHit(document) : document.id === state.selectedDocumentId) || null;
   // A search may return a version that a previously loaded directory has not seen yet.
-  const selected = hit ? { id: hit.document_id, project_id: projectId, name: hit.document_name, version: hit.document_version } : listedSelection;
+  const selected = pinned ?? (hit ? { id: hit.document_id, project_id: projectId, name: hit.document_name, version: hit.document_version } : listedSelection);
   const readerOffset = searchHit?.offset ?? state.offset;
   const readerQuery = hit ? "" : state.appliedQuery;
   const listedActive = hit ? undefined : listedSelection?.active;
@@ -103,7 +113,9 @@ export default function DocumentLibrary({ projectId, documents, loading, state: 
   const [readingOnMobile, setReadingOnMobile] = useState(Boolean(state.selectedDocumentId));
   const currentReader = isCurrentPreviewRequest(reader.request, request) ? reader : null;
   const preview = currentReader?.status === "ready" ? currentReader.preview : null;
-  const metadata = preview?.document || (hit ? null : listedSelection);
+  const metadata = pinned && exactDocumentInactive && preview
+    ? { ...preview.document, active: false }
+    : preview?.document || (hit || pinned ? null : listedSelection);
   const readingKey = JSON.stringify([projectId, selected?.id, selected?.version, readerOffset, readerQuery, hit && sourceHitKey(hit)]);
 
   useLayoutEffect(() => {
@@ -222,6 +234,7 @@ export default function DocumentLibrary({ projectId, documents, loading, state: 
       .catch((error: unknown) => {
         if (disposed || sequence !== requestSequence.current) return;
         setReader({ request, status: "error", preview: null, error: previewError(error, timedOut) });
+        exactPreviewError.current?.();
       })
       .finally(() => clearTimeout(timeout));
     return () => { disposed = true; controller.abort(); clearTimeout(timeout); };
@@ -324,7 +337,7 @@ export default function DocumentLibrary({ projectId, documents, loading, state: 
               </nav>
             </>}
         </div>}
-        <section className="documentLibraryReader" id="document-library-reader" aria-labelledby="document-reader-heading" aria-busy={Boolean(request && (!currentReader || currentReader.status === "loading"))}>
+        <section className="documentLibraryReader" id={`${readerPrefix}-reader`} aria-labelledby={readerHeadingId} aria-busy={Boolean(request && (!currentReader || currentReader.status === "loading"))}>
           {hit && <button type="button" className="projectSourceSearchBack" onClick={returnToSearchResults}>返回查找结果</button>}
           {selected && !readerOnly && !hit && <button type="button" className="documentLibraryBack" onClick={() => {
             setReadingOnMobile(false);
@@ -338,9 +351,9 @@ export default function DocumentLibrary({ projectId, documents, loading, state: 
               }
             });
           }}>返回文稿目录</button>}
-          <h4 id="document-reader-heading" ref={readerHeading} tabIndex={-1}>{!loading && selected ? selected.name : "文稿阅读"}</h4>
+          <h4 id={readerHeadingId} ref={readerHeading} tabIndex={-1}>{!loading && selected ? selected.name : "文稿阅读"}</h4>
           {loading ? <p className="documentLibraryNotice" role="status">正在读取项目资料…</p>
-            : !selected || (!hit && !selectedGroup) ? <p className="documentLibraryNotice">选择文稿，阅读当前或历史版本。</p>
+            : !selected || (!hit && !pinned && !selectedGroup) ? <p className="documentLibraryNotice">选择文稿，阅读当前或历史版本。</p>
             : <>
               <div className="documentLibraryVersionPicker">
                 {hit ? <p className="projectSourceSearchPinned">命中版本 v{hit.document_version} · 第 {hit.line_number} 行。此处读取查找时记录的版本。</p>
@@ -378,19 +391,20 @@ export default function DocumentLibrary({ projectId, documents, loading, state: 
                 event.preventDefault();
                 update({ appliedQuery: state.queryDraft.trim(), offset: 0 });
               }}>
-                <label htmlFor="library-text-query">在此版本中搜索原文</label>
+                  <label htmlFor={readerQueryId}>在此版本中搜索原文</label>
                 <div>
-                  <input id="library-text-query" type="search" autoComplete="off" value={state.queryDraft} maxLength={PREVIEW_QUERY_LIMIT}
-                    aria-describedby="library-text-query-help" onChange={(event) => update({ queryDraft: event.target.value })} />
+                  <input id={readerQueryId} type="search" autoComplete="off" value={state.queryDraft} maxLength={PREVIEW_QUERY_LIMIT}
+                    aria-describedby={`${readerQueryId}-help`} onChange={(event) => update({ queryDraft: event.target.value })} />
                   <button type="submit">查找</button>
                   {(state.appliedQuery || state.queryDraft) && <button type="button" onClick={() => update({ queryDraft: "", appliedQuery: "", offset: 0 })}>清除</button>}
                 </div>
-                <p id="library-text-query-help">按文字查找，不区分大小写；结果保留原文行号。</p>
+                <p id={`${readerQueryId}-help`}>按文字查找，不区分大小写；结果保留原文行号。</p>
               </form>}
               {!currentReader || currentReader.status === "loading" ? <p className="documentLibraryNotice documentLibraryReadingStatus" role="status">正在读取 v{selected.version} 的{readerQuery ? "匹配原文" : "正文"}…</p>
                 : currentReader.status === "error" ? <div className="documentLibraryError" role="alert">
                   <p>{currentReader.error}</p>
-                  <button type="button" onClick={() => setRetry((value) => value + 1)}>重试读取</button>
+                  {pinned && <p>仍保留导入成功记录。只重读本次版本，不会重新上传或换成其他版本。</p>}
+                  <button type="button" onClick={() => setRetry((value) => value + 1)}>{pinned ? "重新读取本次导入版" : "重试读取"}</button>
                 </div>
                 : preview && <>
                   <div className="documentLibraryReadingSummary" role="status">

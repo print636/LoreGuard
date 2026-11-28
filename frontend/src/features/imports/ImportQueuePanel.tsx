@@ -13,10 +13,11 @@ type Props = {
   onClearCompleted: () => void;
   onRetry: (id: string) => void;
   onCheckDocuments?: () => void;
+  onReviewImported?: (entry: ImportEntry, trigger: HTMLButtonElement) => void;
   checkDocumentsHref?: string;
 };
 
-export default function ImportQueuePanel({ entries, busy, notice, replacements, onEdit, onRemove, onClearCompleted, onRetry, onCheckDocuments, checkDocumentsHref }: Props) {
+export default function ImportQueuePanel({ entries, busy, notice, replacements, onEdit, onRemove, onClearCompleted, onRetry, onCheckDocuments, onReviewImported, checkDocumentsHref }: Props) {
   const counts = importCounts(entries);
   if (entries.length === 0) return notice ? <p className="importQueueNotice" role="status">{notice}</p> : null;
   return <section className="importQueue" aria-label="文稿导入队列" aria-busy={busy}>
@@ -48,6 +49,8 @@ export default function ImportQueuePanel({ entries, busy, notice, replacements, 
           </p>}
           {entry.message && <p className="importQueueMessage" role={entry.status === "failed" || entry.status === "unknown" ? "alert" : undefined}>{entry.message}</p>}
           <div className="importQueueActions">
+            {entry.status === "succeeded" && entry.receipt && onReviewImported && <button type="button" disabled={busy}
+              onClick={(event) => onReviewImported(entry, event.currentTarget)}>核对本次导入版</button>}
             {(entry.status === "failed" || entry.status === "unknown") && <button type="button" disabled={busy} onClick={() => onRetry(entry.id)}>{entry.status === "unknown" ? "安全重试同一导入" : "重试此文件"}</button>}
             {entry.status === "unknown" && (checkDocumentsHref
               ? <a href={checkDocumentsHref} target="_blank" rel="noopener noreferrer">在新标签页核对项目文档</a>

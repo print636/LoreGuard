@@ -3174,6 +3174,14 @@ def create_document_narrative_context_revision(
         )
         if document is None:
             raise HTTPException(404, "文档不存在")
+        if payload.require_active and not document.active:
+            raise HTTPException(
+                409,
+                detail={
+                    "code": "document_revision_inactive",
+                    "message": "此版本已不是活动文稿，仍可查阅，但不能从本次导入核对修改资料身份。",
+                },
+            )
         legacy = db.get(DocumentContextRow, document_id)
         current_role = legacy.document_role if legacy else DEFAULT_DOCUMENT_ROLE
         role = (

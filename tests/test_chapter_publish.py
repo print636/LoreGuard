@@ -225,6 +225,65 @@ def test_publish_rejects_inactive_replaced_version_and_cross_project_document():
     assert foreign.status_code == 404
 
 
+def test_receipt_bound_context_confirmation_stops_after_that_version_is_replaced():
+    with TestClient(app) as author, TestClient(app) as other_window, _quiet_writes():
+        project_id = _project(author)
+        upload = f"/api/v1/projects/{project_id}/documents"
+        first_input = {
+            "headers": {"Idempotency-Key": f"import-{uuid4().hex}"},
+            "files": {"file": ("chapter.md", "初稿记录在卷首。".encode(), "text/markdown")},
+            "data": {"document_role": "chapter"},
+        }
+        first = author.post(upload, **first_input)
+        assert first.status_code == 201, first.text
+        receipt = first.json()
+        context_v1 = f"{upload}/{receipt['id']}/narrative-context"
+        before = author.get(f"{upload}/{receipt['id']}/preview").json()["document"]
+        assert (before["id"], before["version"], before["active"]) == (receipt["id"], 1, True)
+        confirm = {
+            "require_active": True,
+            "expected_revision": receipt["narrative_context"]["context_revision"],
+            "document_role": "chapter", "resolution_state": "confirmed", "publication_status": "draft",
+        }
+        assert author.post(context_v1 + "/revisions", json={**confirm, "require_active": "true"}).status_code == 422
+        confirmed = author.post(context_v1 + "/revisions", json=confirm)
+        assert confirmed.status_code == 201, confirmed.text
+        original_context = author.get(context_v1).json()
+        assert original_context["current"]["resolution_state"] == "confirmed"
+        assert original_context["current"]["publication_status"] == "draft"
+
+        # A second window replaces the exact version after the first opened it.
+        replacement = other_window.post(
+            upload, headers={"Idempotency-Key": f"replace-{uuid4().hex}"},
+            data={"document_role": "chapter", "replace_document_id": receipt["id"]},
+            files={"file": ("renamed.md", "新稿记录在卷尾。".encode(), "text/markdown")},
+        )
+        assert replacement.status_code == 201, replacement.text
+        new = replacement.json()
+        assert new["id"] != receipt["id"] and new["version"] == 2
+        context_v2 = f"{upload}/{new['id']}/narrative-context"
+        new_context = author.get(context_v2).json()
+        reused_receipt = author.post(upload, **first_input).json()
+        assert reused_receipt["id"] == receipt["id"] and reused_receipt["version"] == 1
+        assert reused_receipt["deduplicated"] and not reused_receipt["active"]
+
+        exact_historical = author.get(f"{upload}/{receipt['id']}/preview").json()["document"]
+        assert (exact_historical["id"], exact_historical["version"], exact_historical["active"]) == (receipt["id"], 1, False)
+        pending_edit = {**confirm, "expected_revision": confirmed.json()["revision"],
+                        "document_role": "reference", "scope": {"timeline_key": "alternate"}}
+        stopped = author.post(context_v1 + "/revisions", json=pending_edit)
+        assert stopped.status_code == 409 and stopped.json()["detail"]["code"] == "document_revision_inactive"
+        assert author.get(context_v1).json() == original_context
+        assert author.get(context_v2).json() == new_context
+
+        # Existing callers that explicitly edit historical metadata still can.
+        del pending_edit["require_active"]
+        legacy = author.post(context_v1 + "/revisions", json=pending_edit)
+        assert legacy.status_code == 201, legacy.text
+        assert legacy.json()["revision"] == confirmed.json()["revision"] + 1
+        assert author.get(context_v2).json() == new_context
+
+
 def test_generic_revision_and_replacement_cannot_publish_existing_pending_chapter():
     with TestClient(app) as client, _quiet_writes():
         project_id = _project(client)

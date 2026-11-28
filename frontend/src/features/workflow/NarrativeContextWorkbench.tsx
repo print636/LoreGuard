@@ -31,6 +31,7 @@ type Props = {
   documents: GuidedDocument[];
   disabled?: boolean;
   fixedDocument?: { id: string; version: number };
+  importReview?: { onInactive: () => void };
   onSaved: (
     documentId: string,
     documentRole: GuidedDocument["document_role"],
@@ -118,6 +119,12 @@ function writeResultUnknown(reason: unknown): boolean {
   return !(reason instanceof ApiError && reason.status >= 400 && reason.status < 500);
 }
 
+function hasConflictCode(reason: unknown, code: string): boolean {
+  if (!(reason instanceof ApiError) || reason.status !== 409 || !reason.detail || typeof reason.detail !== "object") return false;
+  const detail = (reason.detail as { detail?: { code?: unknown } }).detail;
+  return detail?.code === code;
+}
+
 function inferenceFailure(error: unknown): InferenceFailure {
   if (error instanceof ApiError) {
     if (error.status === 409) {
@@ -188,6 +195,7 @@ export default function NarrativeContextWorkbench({
   documents,
   disabled = false,
   fixedDocument,
+  importReview,
   onSaved,
   onOpenProvider,
   onLeaveGuardChange,
@@ -416,7 +424,7 @@ export default function NarrativeContextWorkbench({
         {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(body),
+          body: JSON.stringify(importReview ? { ...body, require_active: true } : body),
         },
       );
       if (!context || !["unresolved", "inferred", "confirmed"].includes(context.resolution_state) || !context.scope || contextRevision(context) <= contextRevision(remoteContext || document.narrative_context)) {
@@ -438,6 +446,11 @@ export default function NarrativeContextWorkbench({
       );
     } catch (reason) {
       if (!requestCurrent(targetProject, document.id, generation)) return;
+      if (importReview && hasConflictCode(reason, "document_revision_inactive")) {
+        importReview.onInactive();
+        setError("没有保存资料身份。本次导入版已被后续版本替代，只能阅读；你的输入没有套到新版。");
+        return;
+      }
       const unknown = dispatched && writeResultUnknown(reason);
       if (unknown) setWriteNeedsReview(true);
       setError(unknown
@@ -450,6 +463,7 @@ export default function NarrativeContextWorkbench({
   }
 
   async function inferContext() {
+    if (importReview) return;
     if (!selected || loadedDocumentId !== selected.id || selectedObsolete || disabled || loading || writeNeedsReview || inferring || saving || publishing) return;
     if (!confirmReplacement("AI 识别会保存一条待确认建议，并替换本页字段；此操作")) return;
     const document = selected;
@@ -525,6 +539,7 @@ export default function NarrativeContextWorkbench({
   async function publishChapter() {
     if (!publishTarget || publishInFlightRef.current) return;
     const target = publishTarget;
+    if (importReview && (disabled || selectedObsolete || selected?.id !== target.documentId || selected.version !== target.documentVersion)) return;
     const generation = ++requestRef.current;
     publishInFlightRef.current = true;
     setPublishing(true);
@@ -562,6 +577,12 @@ export default function NarrativeContextWorkbench({
       publishDialogRef.current?.close();
     } catch (reason) {
       if (!requestCurrent(target.projectId, target.documentId, generation)) return;
+      if (importReview && hasConflictCode(reason, "document_not_active")) {
+        importReview.onInactive();
+        publishDialogRef.current?.close();
+        setError("没有发布。本次导入版已被后续版本替代，只能阅读；没有切换到新版。");
+        return;
+      }
       if (writeResultUnknown(reason)) setWriteNeedsReview(true);
       setPublishError(publishFailure(reason));
       requestAnimationFrame(() => publishErrorRef.current?.focus());
@@ -671,7 +692,7 @@ export default function NarrativeContextWorkbench({
 
               <div className="contextAnnouncement" aria-live="polite">{announcement}</div>
 
-              {status.tone !== "confirmed" && (
+              {!importReview && status.tone !== "confirmed" && (
                 <div className="contextInferenceAction">
                   <div>
                     <b>让 AI 先读一遍资料</b>

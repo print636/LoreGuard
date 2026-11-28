@@ -66,6 +66,12 @@ test("receipts verify project, filename and positive version, not merely a truth
 test("transport errors, 5xx, malformed success and idempotency conflict stay ambiguous, not auto-retryable failures", () => {
   const reasons = [new TypeError("network"), new ApiError("unavailable", { status: 503, statusText: "Unavailable" }), new ApiError("bad JSON", { status: 201, statusText: "Created" }), new ApiError("conflict", { status: 409, statusText: "Conflict", detail: { detail: { reason_code: "document_upload_idempotency_conflict" } } })];
   for (const reason of reasons) assert.equal(importFailure(reason).status, "unknown");
+  const unverified = importFailure(new ApiError("receipt unavailable", {
+    status: 409, statusText: "Conflict", detail: { detail: { reason_code: "document_upload_receipt_unavailable" } },
+  }));
+  assert.equal(unverified.status, "unknown");
+  assert.equal(unverified.stop, false);
+  assert.match(unverified.message, /不要重新选择文件上传/);
 });
 
 test("explicit rejected input remains editable while permission/session boundaries stop subsequent files", () => {

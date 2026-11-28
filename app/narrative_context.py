@@ -88,6 +88,9 @@ class NarrativeContextInput(BaseModel):
 
 class NarrativeContextRevisionInput(NarrativeContextInput):
     expected_revision: int = Field(ge=0)
+    # Receipt-bound import review can read a superseded version, but may only
+    # confirm that exact version while it is still the active document.
+    require_active: bool = Field(default=False, strict=True)
     # Optional so every existing confirmation payload remains valid.  A user
     # may correct an initially misclassified import in the same optimistic
     # transaction that confirms its authority metadata.
