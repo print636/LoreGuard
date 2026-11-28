@@ -1,7 +1,7 @@
 import { safeReturnTo } from "../routing.ts";
 
 export type PublicSessionStatus = "checking" | "signed-out" | "failed";
-export type PublicFeatureAction = "create" | "import" | "sample" | "model" | "account" | "input" | "file" | "check" | "baseline" | "compare" | "revise" | "graph" | "timeline" | "feedback" | "export";
+export type PublicFeatureAction = "create" | "import" | "sample" | "guided_sample" | "model" | "account" | "input" | "file" | "check" | "baseline" | "compare" | "revise" | "graph" | "timeline" | "feedback" | "export";
 export type PublicEntryAction = "workspace" | PublicFeatureAction;
 
 export const PUBLIC_SESSION_PROBE_TIMEOUT_MS = 4_000;
@@ -38,6 +38,7 @@ export const publicEntryActions: { workspace: { kind: "navigation"; label: strin
     reason: "模型配置与密钥属于你的账户，需要登录后查看和修改。",
   },
   sample: { kind: "feature", label: "打开原创样例", returnTo: "/app", reason: "打开样例会在你的工作区创建故事项目，需要先登录。登录后由你决定是否打开样例。" },
+  guided_sample: { kind: "feature", label: "创建《薄雾渡口》样例", returnTo: "/app", reason: "需要登录才能把《薄雾渡口》的两份初始稿存到你的工作区。登录后，请回到项目中心自行点击创建。" },
   account: { kind: "feature", label: "账户安全", returnTo: "/app/settings/account", reason: "账户与会话设置包含个人信息，需要登录后访问。" },
   input: { kind: "feature", label: "输入文稿", returnTo: "/check", reason: "处理文稿需要使用你的故事项目与审查设置。请先登录，再自行输入和提交文稿。" },
   file: { kind: "feature", label: "选择文稿文件", returnTo: "/projects", reason: "选择与导入文稿会使用你的个人项目，需要先登录。登录后再选择文件；本页不会读取文件。" },

@@ -1,0 +1,34 @@
+.guidedStorySample {
+  min-width: 0;
+  margin: 0 0 var(--space-6, 24px);
+  padding: var(--space-4, 16px) var(--space-5, 20px);
+  border: 1px solid var(--color-border);
+  border-inline-start: 3px solid var(--color-lavender, var(--lavender));
+  border-radius: 10px;
+  background: var(--color-field);
+  overflow-wrap: anywhere;
+}
+.guidedStorySampleHead { display: flex; align-items: flex-start; justify-content: space-between; gap: 18px; }
+.guidedStorySample h2 { margin: 0; font-size: 19px; font-family: "Noto Serif SC", "Source Han Serif SC", "STKaiti", serif; }
+.guidedStorySample p, .guidedStorySample ol { color: var(--color-text-secondary); font-size: 14px; line-height: 1.65; }
+.guidedStorySample p { margin: 5px 0 0; }
+.guidedStorySampleAction { flex: 0 1 360px; min-width: 0; }
+.guidedStorySampleAction p { font-size: 13px; }
+.guidedStorySampleAction .guidedStorySampleNotice { color: var(--color-warning); }
+.guidedStorySample .guidedStorySampleReadCatalog { margin-top: 8px; }
+.guidedStorySampleSteps { margin-top: 10px; padding-top: 2px; border-top: 1px solid var(--color-border); }
+.guidedStorySample summary { cursor: pointer; min-height: 44px; padding-block: 10px; color: var(--color-cyan); font-size: 14px; }
+.guidedStorySample ol { margin: 3px 0 12px; padding-inline-start: 24px; max-width: 75ch; }
+.guidedStorySample li + li { margin-top: 7px; }
+.guidedStorySampleGuideActions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.guidedStorySample button, .guidedStorySampleGuideActions a { min-height: 44px; }
+.guidedStorySampleGuideActions a { display: inline-flex; align-items: center; padding-inline: 10px; color: var(--color-cyan); text-decoration: underline; text-underline-offset: 3px; }
+.guidedStorySample :is(a, button, summary):focus-visible { outline: 2px solid var(--color-cyan); outline-offset: 3px; }
+.guidedStorySampleWorkbench { margin-top: 16px; }
+.storyStartSurface.storyStartWithSample { margin-bottom: var(--space-3, 12px); }
+@media (max-width: 640px) {
+  .guidedStorySampleHead { flex-direction: column; gap: 10px; }
+  .guidedStorySampleAction { flex-basis: auto; width: 100%; }
+  .guidedStorySample { padding-inline: var(--space-3, 12px); }
+  .guidedStorySampleGuideActions { align-items: stretch; flex-direction: column; }
+}

@@ -11,6 +11,7 @@ import { supportedUploadAccept, supportedUploadLabel } from "../uploadFormats";
 import ImportQueuePanel from "../features/imports/ImportQueuePanel";
 import { useImportQueue } from "../features/imports/useImportQueue";
 import ProjectMetadataEditor from "../features/projects/ProjectMetadataEditor";
+import { OwnerGuidedStorySample } from "../features/projects/GuidedStorySample";
 import { verifiedCreatedProjectId, type ProjectMetadata } from "../features/projects/projectMetadata";
 import {
   projectNextAction,
@@ -426,7 +427,7 @@ export default function ProjectCenter({ identity, onLoggedOut }: ProjectCenterPr
           </section>
         )}
 
-        <div className="storyStartSurface">
+        <div className="storyStartSurface storyStartWithSample">
         <div className="storyStartCopy"><h2>带上文稿就能开始</h2><p>从一章正文开始也可以。资料、角色和每次审查，都会留在各自的作品中。</p></div>
         <section className="projectEntryActions" aria-label="开始方式">
           <button type="button" onClick={() => openEntry("import")}>
@@ -436,10 +437,15 @@ export default function ProjectCenter({ identity, onLoggedOut }: ProjectCenterPr
             <strong>新建空项目</strong><span>先建立项目，再逐步添加正文和设定</span>
           </button>
           <button type="button" disabled={samplePending} onClick={() => void openSample()}>
-            <strong>{samplePending ? "正在创建样例…" : "打开原创样例"}</strong><span>使用多章节素材了解完整审查流程</span>
+            <strong>{samplePending ? "正在创建样例…" : "打开原创样例"}</strong><span>《静默海域》：体验多章节审查</span>
           </button>
         </section>
         </div>
+        <OwnerGuidedStorySample identity={identity} onReadCatalog={() => {
+          void loadProjects({ page: 1, query: "" });
+          setQuery("");
+          replaceCatalogUrl({ ...catalogCriteriaRef.current, page: 1, query: "" });
+        }} />
 
         {entryMode && (
           <section className="quickEntry" aria-labelledby="quick-entry-title">

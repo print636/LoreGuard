@@ -61,6 +61,8 @@ import {
 import ImportQueuePanel from "./features/imports/ImportQueuePanel";
 import { useImportQueue } from "./features/imports/useImportQueue";
 import ProjectMetadataEditor from "./features/projects/ProjectMetadataEditor";
+import { GuidedStorySampleGuide } from "./features/projects/GuidedStorySample";
+import { showStorySampleGuide } from "./features/projects/guidedStorySampleModel";
 import type { ProjectMetadata } from "./features/projects/projectMetadata";
 import {
   unknownProviderConnection,
@@ -642,6 +644,8 @@ export default function App({ identity, onLoggedOut }: AppProps) {
   const visiblePendingClueCount = currentPendingClueCount === null ? null : visibleReviewClues.length + visibleProvisionalClues.length;
   const canOpenObservationSection = runInfo?.status === "completed" &&
     observationScope(identity, project, run, reportSelectionCurrent) !== null;
+  const sampleGuideAvailable = Boolean(project && project === routedProjectId && !projectLoading && !routeProblem &&
+    showStorySampleGuide({ userId: identity.user.id, workspaceId: identity.workspace.id }, project, routeSearch));
   const reportInputById = useMemo(() => new Map(
     (reportSelectionCurrent && runInfo?.status === "completed" ? runSnapshotDocuments(runInfo) : [])
       .map(input => [input.document_id, input] as const),
@@ -2092,6 +2096,8 @@ export default function App({ identity, onLoggedOut }: AppProps) {
                   <button type="button" disabled={!project} onClick={() => navigateWorkspace("check")}>准备审查</button>
                 </div>
               </header>}
+              {activeView === "projects" && sampleGuideAvailable && <GuidedStorySampleGuide workbench
+                onIdentity={() => openMaterialTools()} onReview={() => navigateWorkspace("check")} />}
                   {activeView === "projects" && (
                     <Suspense fallback={<p role="status">正在打开资料库…</p>}>
                       <DocumentLibrary
@@ -2833,6 +2839,7 @@ export default function App({ identity, onLoggedOut }: AppProps) {
                 <div>
                   <button className="userGuideTrigger" type="button" onClick={(event) => openUserGuide("report", event.currentTarget)}>阅读报告帮助</button>
                   <button className="userGuideTrigger" type="button" onClick={(event) => openUserGuide("coverage", event.currentTarget)}>理解覆盖范围</button>
+                  {sampleGuideAvailable && <button className="userGuideTrigger" type="button" onClick={() => navigateWorkspace("projects")}>查看样例步骤与修订稿</button>}
                 </div>
               </div>
               <div className="storyReportSummary" aria-label="本次报告摘要">

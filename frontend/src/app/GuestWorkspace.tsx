@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { browserNavigate } from "../routing";
 import UserGuide from "../features/help/UserGuide";
+import { GuestGuidedStorySample } from "../features/projects/GuidedStorySample";
 import LoginReminder from "./LoginReminder";
 import { guestWorkspaceViews, type GuestWorkspaceView } from "./guestWorkspaceViews";
 import { publicEntryActions, publicSessionMessage, type PublicFeatureAction, type PublicSessionStatus } from "./publicEntry";
@@ -106,7 +107,7 @@ export default function GuestWorkspace({ view, status, onRetry, draftLogoutWarni
           }}>重新确认登录状态</button>}
         </div>
 
-        {view === "center" && <section className="projectEntryActions" aria-label="开始方式">
+        {view === "center" && <><section className="projectEntryActions" aria-label="开始方式">
           <button type="button" aria-label="导入已有故事" aria-describedby="guest-import-description" onClick={(event) => setSelection({ action: "import", trigger: event.currentTarget })}>
             <strong>导入已有故事</strong><span id="guest-import-description">支持 DOCX、Markdown、TXT、JSON</span>
           </button>
@@ -114,9 +115,11 @@ export default function GuestWorkspace({ view, status, onRetry, draftLogoutWarni
             <strong>新建空项目</strong><span id="guest-create-description">先建立项目，再逐步添加正文和设定</span>
           </button>
           <button type="button" aria-label="打开原创样例" aria-describedby="guest-sample-description" onClick={(event) => setSelection({ action: "sample", trigger: event.currentTarget })}>
-            <strong>打开原创样例</strong><span id="guest-sample-description">登录后由你决定是否创建样例项目</span>
+            <strong>打开原创样例</strong><span id="guest-sample-description">《静默海域》：登录后可体验多章节审查</span>
           </button>
-        </section>}
+        </section>
+          <GuestGuidedStorySample onCreate={event => setSelection({ action: "guided_sample", trigger: event.currentTarget })} />
+        </>}
 
         <section className="projectListSection guestWorkspaceEmpty" aria-labelledby="guest-workspace-empty-title">
           {view === "center" && <div className="projectListHeader"><h2>项目列表</h2><span>尚未加载个人项目</span></div>}
