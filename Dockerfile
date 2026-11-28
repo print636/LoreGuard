@@ -8,6 +8,7 @@ COPY --chown=loreguard:loreguard alembic.ini .
 COPY --chown=loreguard:loreguard migrations migrations
 COPY --chown=loreguard:loreguard app app
 COPY --chown=loreguard:loreguard data data
+COPY --chown=loreguard:loreguard examples/knowledge-timing examples/knowledge-timing
 RUN mkdir -p /app/data/account-model-keys \
     && chown -R loreguard:loreguard /app/data/account-model-keys
 USER loreguard

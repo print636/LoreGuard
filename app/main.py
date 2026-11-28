@@ -106,6 +106,14 @@ from .character_consistency_stage import (
 from .document_diff import build_document_diff
 from .document_preview import build_document_preview
 from .story_source_search import StorySourceSearchChanged, StorySourceSearchIn, search_story_sources
+from .story_samples import (
+    SAMPLE_PATH as FOGGY_FERRY_PATH,
+    StorySampleOperationConflict,
+    StorySampleUnavailable,
+    create_foggy_ferry_copy,
+    foggy_ferry_file,
+    foggy_ferry_info,
+)
 from .review_input_plan import build_review_input_plan
 from .report_evidence_preview import (
     HABIT_SCOPE_REFS_KEY,
@@ -3446,6 +3454,75 @@ def create_text_document(
                                    replaces_document_version=target_version)
         return {**serialize_document(row, db=db), "superseded_document_ids": superseded,
                 **upload_response_fields(metadata, source="current_request")}
+
+
+_STORY_SAMPLE_PUBLIC_HEADERS = {"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"}
+_STORY_SAMPLE_PRIVATE_HEADERS = {"Cache-Control": "private, no-store"}
+
+
+def _story_sample_unavailable() -> HTTPException:
+    return HTTPException(503, detail={
+        "code": "story_sample_unavailable", "message": "这份公开样例文稿暂不可用，请稍后再试。",
+    }, headers=_STORY_SAMPLE_PUBLIC_HEADERS)
+
+
+@app.get(FOGGY_FERRY_PATH)
+def get_foggy_ferry_sample(response: Response) -> dict:
+    response.headers.update(_STORY_SAMPLE_PUBLIC_HEADERS)
+    return foggy_ferry_info()
+
+
+@app.get(FOGGY_FERRY_PATH + "/files/{file_key}")
+def download_foggy_ferry_sample(file_key: str) -> Response:
+    asset = foggy_ferry_file(file_key)
+    if asset is None:
+        raise HTTPException(404, "没有这份公开样例文稿", headers=_STORY_SAMPLE_PUBLIC_HEADERS)
+    try:
+        data = asset.read()
+    except StorySampleUnavailable:
+        raise _story_sample_unavailable() from None
+    return Response(
+        data, media_type="text/markdown",
+        headers={**_STORY_SAMPLE_PUBLIC_HEADERS, "Content-Disposition": asset.attachment_header()},
+    )
+
+
+class StorySampleCreateIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+
+@app.post(FOGGY_FERRY_PATH + "/projects", status_code=201)
+def create_foggy_ferry_project(
+    response: Response,
+    payload: StorySampleCreateIn | None = None,
+    idempotency_key_header: Annotated[
+        str | None, Header(alias="Idempotency-Key", max_length=128)
+    ] = None,
+    context: AuthContext = Depends(require_csrf),
+) -> dict:
+    del payload
+    response.headers.update(_STORY_SAMPLE_PRIVATE_HEADERS)
+    if context.anonymous:
+        raise HTTPException(401, "请先登录后创建自己的样例", headers=_STORY_SAMPLE_PRIVATE_HEADERS)
+    try:
+        operation_key = _normalize_idempotency_key(idempotency_key_header)
+    except HTTPException as exc:
+        raise HTTPException(422, exc.detail, headers=_STORY_SAMPLE_PRIVATE_HEADERS) from None
+    if operation_key is None:
+        raise HTTPException(422, "创建样例须提供 Idempotency-Key", headers=_STORY_SAMPLE_PRIVATE_HEADERS)
+    with SessionLocal() as db:
+        _begin_project_write_transaction(db)
+        try:
+            return create_foggy_ferry_copy(
+                db, workspace_id=context.workspace_id, user_id=context.user_id, operation_key=operation_key,
+            )
+        except StorySampleUnavailable:
+            raise _story_sample_unavailable() from None
+        except (StorySampleOperationConflict, IntegrityError):
+            raise HTTPException(409, detail={
+                "code": "story_sample_operation_conflict",
+                "message": "暂不能核对这次样例创建，请先回作品列表查看，避免重复创建。",
+            }, headers=_STORY_SAMPLE_PRIVATE_HEADERS) from None
 
 
 @app.post("/api/v1/demo", status_code=201)
