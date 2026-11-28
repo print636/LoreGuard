@@ -37,7 +37,7 @@ from .character_drift import (
     target_focus_review_receipt,
     with_target_focus,
 )
-from .character_target_focus import TARGET_FOCUS_POLICY_V1, TARGET_FOCUS_REVIEW_KEY
+from .character_target_focus import TARGET_FOCUS_POLICY_V1, TARGET_FOCUS_REVIEW_KEY, build_target_focus
 from .character_material_coverage import MATERIAL_REVIEW_KEY, MaterialGapLedger
 from .character_claim_resolution import CLAIM_RESOLUTION_KEY, ClaimResolutionManager
 from .character_habit_scope_review import habit_scope_windows, review_habit_scope
@@ -4103,6 +4103,51 @@ def _targeted_completion_reserve(
     return min(settings.character_signal_max_completion_tokens, requested)
 
 
+def _confirmed_boundary_target_object(entry: BaselineEntry) -> str:
+    """Restore an object for the temporary review target, not for its snapshot."""
+    _, baseline, _, _ = entry
+    if (
+        baseline.dimension != "behavior_boundary"
+        or baseline.origin != "explicit_setting"
+        or baseline.approved_axis_identity is not None
+        or baseline.target_support_bindings_v1 is None
+    ):
+        return ""
+    comparison_key = _frozen_comparison_identity(entry)
+    if not comparison_key:
+        return ""
+    object_value = baseline.key_object
+    if not object_value:
+        # The candidate producer uses the admitted signal's object in this
+        # key, but an older key can also just encode a label. Only recover the
+        # part that is demonstrably not that label, and never guess from prose.
+        if comparison_key == stable_trait_identity(baseline.dimension, baseline.trait_key):
+            return ""
+        object_value = comparison_key.removeprefix("behavior_boundary:")
+    if (
+        not _safe_context_label(object_value)
+        or len(object_value) > 80
+        or object_value != object_value.strip()
+        or stable_trait_identity(baseline.dimension, baseline.trait_key, object_value) != comparison_key
+    ):
+        return ""
+    try:
+        # The frozen payload includes these coordinates only after the source
+        # assertion and the candidate fingerprint (including its key) verify.
+        # Rebuild the exact assertion; neighboring claims are never witnesses.
+        focus = build_target_focus(
+            candidate_id=baseline.id, statement=baseline.statement, contexts=baseline.contexts,
+            evidence=baseline.evidence, support_bindings=baseline.target_support_bindings_v1,
+        )
+    except (AttributeError, KeyError, TypeError, ValueError):
+        return ""
+    if len(focus.target_assertions) != 1:
+        return ""
+    source_text = unicodedata.normalize("NFKC", focus.target_assertions[0].text).casefold()
+    literal = unicodedata.normalize("NFKC", object_value).casefold()
+    return object_value if literal in source_text else ""
+
+
 def _safe_server_context(
     source: _FrozenDocument,
     *,
@@ -4281,6 +4326,12 @@ def _safe_server_context(
         )
         if baseline.dimension == "contextual_behavior":
             scoped_fields["habit_contexts"] = baseline.contexts
+        elif baseline.dimension == "behavior_boundary" and not scoped_axis:
+            target_object = _confirmed_boundary_target_object(entry)
+            if target_object:
+                # Only the focused recall target needs this object. Preserve
+                # the existing primary context and its evidence requirements.
+                scoped_fields["key_object"] = target_object
         applicable.append(
             (*labels, key_object, _safe_baseline_hint(baseline.statement), axis_key,
              axis_definition, scoped_fields)
