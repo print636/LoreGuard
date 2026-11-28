@@ -104,6 +104,7 @@ from .character_consistency_stage import (
 )
 from .document_diff import build_document_diff
 from .document_preview import build_document_preview
+from .story_source_search import StorySourceSearchChanged, StorySourceSearchIn, search_story_sources
 from .report_evidence_preview import (
     HABIT_SCOPE_REFS_KEY,
     EvidencePreviewKind,
@@ -2627,6 +2628,26 @@ def list_documents(
         # historical body makes the browser download all revisions of a large
         # story before it can render the workspace.
         return [serialize_document(row, include_content=False, db=db) for row in rows]
+
+
+@app.post("/api/v1/projects/{project_id}/source-search")
+def search_project_sources(
+    project_id: str,
+    payload: StorySourceSearchIn,
+    response: Response,
+    context: AuthContext = Depends(require_csrf),
+) -> dict:
+    """Search an explicitly authorized project's active source text without writes."""
+    headers = {"Cache-Control": "private, no-store"}
+    response.headers.update(headers)
+    with SessionLocal() as db:
+        if _project_in_workspace(db, project_id, context.workspace_id) is None:
+            raise HTTPException(404, "项目不存在", headers=headers)
+        try:
+            return search_story_sources(db, project_id, payload)
+        except StorySourceSearchChanged:
+            raise HTTPException(409, detail={"code": "source_search_changed",
+                "message": "作品资料或搜索条件已变化，请从第一页重新搜索。"}, headers=headers) from None
 
 
 @app.get("/api/v1/projects/{project_id}/documents/diff")
