@@ -618,10 +618,14 @@ export default function App({ identity, onLoggedOut }: AppProps) {
     ? `本次未生成正式一致性问题。${provisionalClueCaveat}${modelStatus.emptyCaveat ? ` ${modelStatus.emptyCaveat}` : ""}`
     : null;
   const characterStageStatus = modelStatus.character;
-  const observationReportSelected = !projectLoading && !routeProblem && runInfo?.id === run &&
+  const reportSelectionCurrent = !projectLoading && !routeProblem && runInfo?.id === run &&
     runInfo?.project_id === project && routedProjectId === project && routedRunId === run;
   const canOpenObservationSection = runInfo?.status === "completed" &&
-    observationScope(identity, project, run, observationReportSelected) !== null;
+    observationScope(identity, project, run, reportSelectionCurrent) !== null;
+  const reportInputById = useMemo(() => new Map(
+    (reportSelectionCurrent && runInfo?.status === "completed" ? runSnapshotDocuments(runInfo) : [])
+      .map(input => [input.document_id, input] as const),
+  ), [reportSelectionCurrent, runInfo]);
   const repairStatus = useMemo(
     () => describeRepairStatus(diagnostics.model),
     [diagnostics.model],
@@ -1733,6 +1737,16 @@ export default function App({ identity, onLoggedOut }: AppProps) {
       selection: { projectId: project, runId: run, kind, itemId, evidenceIndex, expected: { ...expected },
         ...(expectedVersion !== undefined ? { expectedVersion } : {}) },
     });
+  }
+
+  function clarificationSourceTrigger(item: ClarificationView) {
+    const input = reportInputById.get(item.evidence.document_id);
+    if (!input) return null;
+    const version = input.document_version;
+    const expectedVersion = Number.isSafeInteger(version) && version > 0 ? version : undefined;
+    return <button type="button" className="evidenceReaderTrigger" onClick={event =>
+      openEvidenceReader("record", item.id, 0, item.evidence, event.currentTarget, expectedVersion)
+    }>查看当次原文</button>;
   }
 
   function openMaterialTools(fieldId?: string) {
@@ -3228,6 +3242,7 @@ export default function App({ identity, onLoggedOut }: AppProps) {
                               : ""}
                           </b>
                           {item.evidence.text}
+                          {clarificationSourceTrigger(item)}
                         </blockquote>
                       </div>
                     </div>
@@ -3263,7 +3278,7 @@ export default function App({ identity, onLoggedOut }: AppProps) {
                 projectId={project}
                 runId={run}
                 runStatus={runInfo?.status || ""}
-                enabled={observationReportSelected}
+                enabled={reportSelectionCurrent}
               />
             </>
           )}
