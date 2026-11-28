@@ -1256,24 +1256,28 @@ export default function App({ identity, onLoggedOut }: AppProps) {
     if (!id) throw new Error("请先选择项目");
     if (runMutationRef.current) return;
     runMutationRef.current = true;
-    const epoch = ++viewEpochRef.current;
-    setProject(id);
+    const hasInputPlan = Boolean(request?.expected_review_plan_signature);
+    let epoch = hasInputPlan ? viewEpochRef.current : ++viewEpochRef.current;
     setBusy(true);
-    setRun("");
-    setIssues([]);
-    clearPendingClues();
-    setClarifications([]);
-    setRecords([]);
-    setDiagnostics({});
-    setGraph(null);
-    setTimeline(null);
-    setVisualLoading(null);
-    setVisualError("");
-    setFocusedIssue(null);
-    setRunInfo(null);
-    setAcceptedModelExecution(null);
-    setProgress(0);
-    setMessage("审查已开始；使用模型时可能产生费用。");
+    function prepareRunView() {
+      setProject(id);
+      setRun("");
+      setIssues([]);
+      clearPendingClues();
+      setClarifications([]);
+      setRecords([]);
+      setDiagnostics({});
+      setGraph(null);
+      setTimeline(null);
+      setVisualLoading(null);
+      setVisualError("");
+      setFocusedIssue(null);
+      setRunInfo(null);
+      setAcceptedModelExecution(null);
+      setProgress(0);
+    }
+    if (!hasInputPlan) prepareRunView();
+    setMessage(hasInputPlan ? "正在提交已核对的用稿…" : "审查已开始；使用模型时可能产生费用。");
     try {
       const created = await apiJsonIdempotent<AcceptedRunInfo>(
         `/api/v1/projects/${id}/analysis-runs`,
@@ -1286,6 +1290,10 @@ export default function App({ identity, onLoggedOut }: AppProps) {
           : { method: "POST" },
       );
       if (epoch !== viewEpochRef.current) return;
+      if (hasInputPlan) {
+        epoch = ++viewEpochRef.current;
+        prepareRunView();
+      }
       setRun(created.id);
       setAcceptedModelExecution(created.model_execution ?? null);
       terminalHandledRef.current.delete(created.id);
@@ -1324,7 +1332,7 @@ export default function App({ identity, onLoggedOut }: AppProps) {
         browserNavigate(workspacePath("audit", project, recovery.runId));
         return;
       }
-      const message = `启动分析失败：${String(error)}`;
+      const message = request.expected_review_plan_signature ? "未收到任务创建确认，请查看用稿核对或任务记录。" : `启动分析失败：${String(error)}`;
       setMessage(message);
       throw error;
     }
@@ -1662,7 +1670,7 @@ export default function App({ identity, onLoggedOut }: AppProps) {
     setSourceSearchMemory(previous => sourceSearchOwnerRef.current === sourceSearchOwner
       ? apply(previous?.owner === sourceSearchOwner ? previous : initialSourceSearch(sourceSearchOwner)) : previous);
   }
-  async function refreshSourceSearchVersions(signal: AbortSignal): Promise<boolean> {
+  async function refreshCurrentProjectDocuments(signal: AbortSignal): Promise<boolean> {
     const projectId = project;
     const epoch = viewEpochRef.current;
     if (!projectId || projectId !== routedProjectId || currentProjectRef.current !== projectId || projectLoading || routeProblem) return false;
@@ -2088,7 +2096,7 @@ export default function App({ identity, onLoggedOut }: AppProps) {
                         onCompare={openLibraryComparison}
                         sourceSearch={routedProjectId === project ? sourceSearch : undefined}
                         onSourceSearchChange={updateSourceSearch}
-                        onRefreshSourceVersions={refreshSourceSearchVersions}
+                        onRefreshSourceVersions={refreshCurrentProjectDocuments}
                       />
                     </Suspense>
                   )}
@@ -2375,6 +2383,7 @@ export default function App({ identity, onLoggedOut }: AppProps) {
                   providerTone={providerConnection.tone}
                   characterReview={providerConnection.characterReview}
                   onStart={startGuidedReview}
+                  onRefreshDocuments={refreshCurrentProjectDocuments}
                   activeBaselineId={activeBaseline?.id}
                   onOpenRun={(id) => browserNavigate(workspacePath("audit", project, id))}
                   onNavigate={navigateWorkspace}

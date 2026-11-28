@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { ApiError, apiJson } from "../../api/client";
+import { ApiError } from "../../api/client";
 import type { WorkspaceView } from "../../routing";
 import type { ProviderConnectionView } from "../../providerConnection";
 import { baselineEmptyMessage } from "./baselineEmpty";
@@ -12,17 +12,17 @@ import {
   analysisRunRequest,
   blocksDraftOnlyReview,
   findCurrentBaselineRun,
-  formalBackgroundStillCurrent,
   guidedDocumentState,
   hasCompletedBaselineRun,
   isBaselineDocument,
   isConfirmed,
-  selectedDraftsStillCurrent,
   type AnalysisRunRequest,
   type BaselineRunSummary,
   type GuidedDocument,
   type ReviewSensitivity,
 } from "./guidedReview";
+import ReviewInputPlanPanel from "./ReviewInputPlanPanel";
+import useReviewInputPlan, { planFailure } from "./useReviewInputPlan";
 
 type RunSummary = BaselineRunSummary;
 
@@ -38,6 +38,7 @@ type Props = {
   providerTone: string;
   characterReview?: ProviderConnectionView["characterReview"];
   onStart: (request: AnalysisRunRequest) => Promise<void>;
+  onRefreshDocuments: (signal: AbortSignal) => Promise<boolean>;
   activeBaselineId?: string;
   onOpenRun: (id: string) => void;
   onNavigate: (view: WorkspaceView) => void;
@@ -60,6 +61,7 @@ const sensitivityOptions: Array<{
   { value: "balanced", label: "平衡", detail: "角色变化的准确率与发现能力兼顾" },
   { value: "exploratory", label: "探索", detail: "发现更多角色变化线索，需更多人工复核" },
 ];
+const maxReviewTargets = 256;
 
 function selectionStorageKey(userId: string, workspaceId: string, projectId: string): string {
   return `loreguard:guided-review:drafts:${JSON.stringify([userId, workspaceId, projectId])}`;
@@ -96,12 +98,14 @@ export default function GuidedReviewLaunch({
   providerTone,
   characterReview,
   onStart,
+  onRefreshDocuments,
   activeBaselineId,
   onOpenRun,
   onNavigate,
 }: Props) {
   const storageKey = selectionStorageKey(selectionUserId, selectionWorkspaceId, projectId);
   const documentState = useMemo(() => guidedDocumentState(documents), [documents]);
+  const confirmedFormalCount = documentState.baseline.filter(isConfirmed).length;
   const [sensitivity, setSensitivity] = useState<ReviewSensitivity>("balanced");
   const [draftSelection, setDraftSelection] = useState(() => ({
     storageKey,
@@ -112,7 +116,7 @@ export default function GuidedReviewLaunch({
   const [reviewError, setReviewError] = useState("");
   const [deepReviewSelection, setDeepReviewSelection] = useState<string | null>(null);
   const [statusRefresh, setStatusRefresh] = useState(0);
-  const preflightControllerRef = useRef<AbortController | null>(null);
+  const launchRef = useRef<symbol | null>(null);
   const [profiles, setProfiles] = useState<ProfileState>({
     loading: false,
     error: "",
@@ -186,8 +190,7 @@ export default function GuidedReviewLaunch({
     setActionError("");
     setReviewError("");
     return () => {
-      preflightControllerRef.current?.abort();
-      preflightControllerRef.current = null;
+      launchRef.current = null;
     };
   }, [projectId, currentBaselineRun?.id, storageKey]);
 
@@ -225,6 +228,16 @@ export default function GuidedReviewLaunch({
     (!currentBaselineRun || !profilesLoading);
   const draftsReady = (profilesReady || draftOnlyAvailable || formalFallbackAvailable) &&
     documentState.confirmedDrafts.length > 0;
+  const selectedDrafts = documentState.confirmedDrafts.filter(document => selectedDraftIds.includes(document.id));
+  const draftRequest = draftsReady && !projectLoading && selectedDraftIds.length > 0 && selectedDraftIds.length <= maxReviewTargets ? {
+    ...analysisRunRequest("draft_review", sensitivity, selectedDraftIds, draftOnlyAvailable),
+    ...(deepReviewChecked && currentBaselineRun ? { character_review_enabled: true as const, character_baseline_run_id: currentBaselineRun.id } : {}),
+  } : null;
+  const planScope = draftRequest ? JSON.stringify([storageKey, draftRequest,
+    selectedDrafts.map(document => [document.id, document.name, document.version])]) : "";
+  const candidate = draftRequest ? { scope: planScope, request: draftRequest, selected: selectedDrafts } : null;
+  const inputPlan = useReviewInputPlan({ projectId, owner: storageKey, candidate, onRefreshDocuments });
+  useEffect(() => { setReviewError(""); }, [planScope]);
 
   async function startBaseline() {
     if (!contextsReady || baselineActionDisabled) return;
@@ -243,88 +256,23 @@ export default function GuidedReviewLaunch({
   }
 
   async function startDraftReview() {
-    if (!draftsReady || busy || action || preflightControllerRef.current || !selectedDraftIds.length ||
-      (!draftOnlyAvailable && !formalFallbackAvailable && !currentBaselineRun)) return;
-    const controller = new AbortController();
-    preflightControllerRef.current = controller;
+    if (!draftRequest || busy || action || launchRef.current || !planScope ||
+      inputPlan.state.status !== "ready" || inputPlan.state.scope !== planScope) return;
+    const launch = Symbol("draft review");
+    launchRef.current = launch;
     try {
       setAction("review");
       setReviewError("");
-      const basicWithFormal = formalFallbackAvailable || (Boolean(characterReview) && profilesReady && !deepReviewChecked);
-      if (draftOnlyAvailable || basicWithFormal) {
-        let freshDocuments: GuidedDocument[];
-        try {
-          freshDocuments = await apiJson<GuidedDocument[]>(
-            `/api/v1/projects/${encodeURIComponent(projectId)}/documents?include_history=true`,
-            { signal: controller.signal },
-          );
-        } catch {
-          if (controller.signal.aborted) return;
-          setReviewError("提交前无法复核项目资料，本次没有启动任务。请检查连接后重试。");
-          return;
-        }
-        if (controller.signal.aborted) return;
-        if (draftOnlyAvailable && freshDocuments.some(blocksDraftOnlyReview)) {
-          setReviewError("项目已有正式资料或待确认的正式资料，本次没有启动自检。请刷新项目并先确认资料、建立角色基线。");
-          return;
-        }
-        if (basicWithFormal && !formalBackgroundStillCurrent(documents, freshDocuments)) {
-          setReviewError("正式背景的版本或确认状态已变化，本次没有启动任务。请刷新项目并重新核对资料。");
-          return;
-        }
-        if (!selectedDraftsStillCurrent(documents, freshDocuments, selectedDraftIds)) {
-          setReviewError("所选新稿的版本或资料状态已变化，本次没有启动任务。请刷新项目后重新选择。");
-          return;
-        }
-        await onStart(analysisRunRequest("draft_review", sensitivity, selectedDraftIds, draftOnlyAvailable));
-      } else if (currentBaselineRun) {
-        let freshStatus: CharacterBaselineStatus;
-        try {
-          freshStatus = await fetchCharacterBaselineStatus(projectId, currentBaselineRun.id, controller.signal);
-        } catch {
-          if (controller.signal.aborted) return;
-          setProfiles({
-            loading: false,
-            error: "提交前无法复核角色基线。未知状态不会视作 OOC 基线已就绪；可改走下方有限覆盖审查。",
-            projectId,
-            requestedRunId: currentBaselineRun.id,
-            status: null,
-          });
-          setReviewError("提交前复核失败，本次没有启动任务。请重试读取角色基线后再校验。");
-          return;
-        }
-        if (controller.signal.aborted) return;
-        setProfiles({ loading: false, error: "", projectId, requestedRunId: currentBaselineRun.id, status: freshStatus });
-        if (!hasReadyCharacterBaseline(currentBaselineRun, freshStatus)) {
-          setReviewError("角色基线状态已变化，本次没有启动任务。请核对上方角色档案状态后再校验。");
-          return;
-        }
-        setDeepReviewSelection(null);
-        await onStart({
-          ...analysisRunRequest("draft_review", sensitivity, selectedDraftIds),
-          ...(deepReviewChecked ? { character_review_enabled: true, character_baseline_run_id: currentBaselineRun.id } : {}),
-        });
-      }
+      await onStart({ ...draftRequest, expected_review_plan_signature: inputPlan.state.plan.signature });
+      if (launchRef.current === launch) setDeepReviewSelection(null);
     } catch (error) {
-      const payload = error instanceof ApiError && error.detail && typeof error.detail === "object"
-        ? error.detail as { detail?: unknown }
-        : null;
-      const detail = payload?.detail && typeof payload.detail === "object"
-        ? payload.detail as { code?: unknown }
-        : null;
-      if (detail?.code === "character_review_model_unavailable") {
-        setReviewError("账户模型配置已变化。请检查模型设置，或关闭角色深度审查后重试。");
-      } else if (detail?.code === "character_baseline_not_ready" || detail?.code === "character_formal_context_unconfirmed") {
-        setReviewError("正式资料或已确认的角色设定已变化。请重新核对后再开始角色深度审查。");
-        setStatusRefresh(count => count + 1);
-      } else {
-        setReviewError(detail?.code === "formal_context_present"
-          ? "项目新增了正式资料，本次没有启动自检。请刷新项目、确认正式资料后再审查。"
-          : error instanceof Error ? error.message : "新稿审查没有启动，请重试。");
-      }
+      if (launchRef.current !== launch) return;
+      const failure = planFailure(error);
+      if (failure.status === "changed" || error instanceof ApiError && error.status === 409) inputPlan.invalidate(planScope, failure);
+      else setReviewError(error instanceof ApiError ? `无法启动新稿审查：${error.message}` : "无法确认任务是否已启动。请先到“任务与记录”核对，再决定是否重试。");
     } finally {
-      if (preflightControllerRef.current === controller) {
-        preflightControllerRef.current = null;
+      if (launchRef.current === launch) {
+        launchRef.current = null;
         setAction(null);
       }
     }
@@ -385,9 +333,7 @@ export default function GuidedReviewLaunch({
         <div>
           <h3>可作为依据的正式资料</h3>
           <p>{projectLoading ? "正在读取资料身份…" : draftOnlyAvailable ? "当前没有正式背景，将进行有限范围的新稿自检。" : "仅已确认的正式资料参与匹配；本次实际使用范围由所选新稿的作用域决定。"}</p>
-          {!projectLoading && documentState.baseline.length > 0 && <details><summary>查看 {documentState.baseline.length} 份正式资料</summary>
-            <ul>{documentState.baseline.map(document => <li key={document.id}>{document.name}<span>v{document.version}</span></li>)}</ul>
-          </details>}
+          {!projectLoading && confirmedFormalCount > 0 && <p>项目中有 {confirmedFormalCount} 份已确认的正式资料；实际用稿以下方核对清单为准。</p>}
         </div>
       </section>
 
@@ -513,7 +459,7 @@ export default function GuidedReviewLaunch({
               <div><h3>{draftOnlyAvailable ? "选择新稿开始自检" : "选择新稿开始审查"}</h3><p>{formalFallbackAvailable
                 ? "已确认正式背景可用于其他一致性审查；一次可勾选一章或一批新稿。"
                 : "一次可检查单章，也可勾选同一批次的多个章节。"}</p></div>
-              <b>{draftsReady ? "可开始" : draftOnlyAvailable || formalFallbackAvailable ? "待确认新稿" : "未解锁"}</b>
+            <b>{draftsReady ? inputPlan.state.status === "ready" ? "可开始" : selectedDraftIds.length ? "待核对用稿" : "待选择新稿" : draftOnlyAvailable || formalFallbackAvailable ? "待确认新稿" : "未解锁"}</b>
             </header>
             {reviewError && <p className="stageReviewError" role="alert">{reviewError}</p>}
             {draftOnlyAvailable && (
@@ -541,6 +487,7 @@ export default function GuidedReviewLaunch({
                   : formalFallbackAvailable
                     ? "仅把已确认且与所选新稿作用域兼容的正式资料作为背景；未选草稿不作背景，角色 OOC 可能弃权。"
                     : "上方为项目级汇总，不保证所选章节中的每个角色都有已确认特征；未覆盖角色不会获得角色 OOC 判断，其他一致性检查仍可运行。"}</p>
+                {selectedDraftIds.length >= maxReviewTargets && <p className="stageNotice warning" role="status">一次最多审查 {maxReviewTargets} 份新稿。要换一份，先取消勾选一份。</p>}
                 <fieldset>
                   <legend>本次待审新稿</legend>
                   {documentState.confirmedDrafts.map((document) => (
@@ -549,7 +496,7 @@ export default function GuidedReviewLaunch({
                         type="checkbox"
                         checked={selectedDraftIds.includes(document.id)}
                         onChange={() => toggleDraft(document.id)}
-                        disabled={busy || Boolean(action)}
+                        disabled={busy || Boolean(action) || !selectedDraftIds.includes(document.id) && selectedDraftIds.length >= maxReviewTargets}
                       />
                       <span><b>{document.name}</b><small>v{document.version} · {document.narrative_context?.publication_status === "draft" ? "草稿" : "审阅中"}</small></span>
                     </label>
@@ -572,14 +519,14 @@ export default function GuidedReviewLaunch({
                     </label>
                   </fieldset>
                 )}
+                <ReviewInputPlanPanel state={inputPlan.state} selfCheck={draftOnlyAvailable} refreshing={inputPlan.refreshing} onRetry={() => void inputPlan.retry()} />
                 <button
                   className="startValidation"
                   type="button"
-                  disabled={busy || Boolean(action) || selectedDraftIds.length === 0}
+                  disabled={busy || Boolean(action) || inputPlan.refreshing || inputPlan.state.status !== "ready"}
                   onClick={() => void startDraftReview()}
                 >
-                  {busy ? "正在校验…" : action === "review"
-                    ? draftOnlyAvailable || formalFallbackAvailable ? "正在复核项目资料…" : "正在复核角色基线…"
+                  {busy || action === "review" ? "正在提交审查…"
                     : `开始校验${selectedDraftIds.length ? `（${selectedDraftIds.length} 份）` : ""}`}
                 </button>
               </div>

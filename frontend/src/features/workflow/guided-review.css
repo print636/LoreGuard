@@ -281,6 +281,22 @@
 .draftReviewSelection b { overflow-wrap: anywhere; }
 .draftReviewSelection small { margin-top: 3px; color: var(--color-text-muted, var(--muted)); font-size: 12px; }
 .draftReviewSelection .startValidation { width: auto; min-width: 154px; min-height: 48px; margin: 0; }
+.reviewInputPlan { min-width: 0; margin: 0 0 16px; padding: 14px; border: 1px solid var(--color-border, var(--line)); border-radius: 10px; background: var(--color-field, #100d24); overflow-wrap: anywhere; }
+.reviewInputPlan h4, .reviewInputPlan h5, .reviewInputPlan p { margin: 0; }
+.reviewInputPlan h4 { color: var(--color-cyan, var(--cyan)); font-size: 15px; }
+.reviewInputPlan h5 { font-size: 13px; }
+.reviewInputPlan p { margin-top: 5px; color: var(--color-text-secondary, var(--text-2)); font-size: 13px; line-height: 1.6; }
+.reviewInputPlan p[role="alert"] { color: var(--color-warning, var(--warning)); }
+.reviewInputPlanLists { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; margin-top: 13px; }
+.reviewInputPlanList { min-width: 0; padding-top: 12px; border-top: 1px solid var(--color-border, var(--line)); }
+.reviewInputPlan ul { padding-left: 17px; margin: 6px 0 0; }
+.reviewInputPlan li { padding-block: 3px; font-size: 13px; }
+.reviewInputPlan li p { margin-top: 1px; font-size: 12px; }
+.reviewInputPlan li span { color: var(--color-text-muted, var(--muted)); white-space: nowrap; }
+.reviewInputPlan summary { min-height: 44px; padding-block: 10px; color: var(--color-cyan, var(--cyan)); cursor: pointer; }
+.reviewInputPlanExcluded { margin-top: 10px; border-top: 1px solid var(--color-border, var(--line)); }
+.reviewInputPlan button { min-height: 44px; margin-top: 9px; }
+.reviewInputPlan :is(button, summary):focus-visible { outline: 2px solid var(--color-cyan, var(--cyan)); outline-offset: 2px; }
 .guidedReviewBoundary { align-items: center; justify-content: flex-start; margin-top: 16px; padding: 12px; border: 1px solid var(--color-border, var(--line)); border-radius: 10px; background: var(--color-field, #100d24); }
 .guidedReviewBoundary p { margin: 0; }
 .guidedReviewBoundary b,
@@ -318,6 +334,7 @@
   .contextWideField { grid-column: auto; }
   .contextActions .quietPrimary,
   .draftReviewSelection .startValidation { width: 100%; }
+  .reviewInputPlanLists { grid-template-columns: minmax(0, 1fr); gap: 10px; }
   .contextPublishAction { align-items: stretch; flex-direction: column; }
   .contextPublishAction > button { width: 100%; }
   .contextPublishDialog { padding: 17px; }

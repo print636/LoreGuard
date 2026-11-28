@@ -101,6 +101,7 @@ export type AnalysisRunRequest = {
   character_baseline_run_id?: string;
   target_document_ids?: string[];
   no_formal_context_expected?: boolean;
+  expected_review_plan_signature?: string;
 };
 
 const keyPattern = /^[A-Za-z0-9_.:\-\u4e00-\u9fff]{1,80}$/u;
