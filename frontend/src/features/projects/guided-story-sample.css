@@ -8,14 +8,37 @@
   background: var(--color-field);
   overflow-wrap: anywhere;
 }
-.guidedStorySampleHead { display: flex; align-items: flex-start; justify-content: space-between; gap: 18px; }
+.guidedStorySample > .guidedStorySampleHead {
+  position: static;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, min(42%, 360px));
+  align-items: start;
+  gap: 18px;
+  height: auto;
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+  backdrop-filter: none;
+  letter-spacing: normal;
+}
+.guidedStorySample > .guidedStorySampleHead > div { display: block; min-width: 0; }
+.guidedStorySample > .guidedStorySampleHead > :only-child { grid-column: 1 / -1; }
 .guidedStorySample h2 { margin: 0; font-size: 19px; font-family: "Noto Serif SC", "Source Han Serif SC", "STKaiti", serif; }
 .guidedStorySample p, .guidedStorySample ol { color: var(--color-text-secondary); font-size: 14px; line-height: 1.65; }
 .guidedStorySample p { margin: 5px 0 0; }
-.guidedStorySampleAction { flex: 0 1 360px; min-width: 0; }
-.guidedStorySampleAction p { font-size: 13px; }
-.guidedStorySampleAction .guidedStorySampleNotice { color: var(--color-warning); }
-.guidedStorySample .guidedStorySampleReadCatalog { margin-top: 8px; }
+.guidedStorySample > .guidedStorySampleHead > .guidedStorySampleAction { display: grid; grid-template-columns: minmax(0, 1fr); justify-items: start; gap: 8px; }
+.guidedStorySampleAction > button { max-width: 100%; white-space: normal; text-wrap: balance; }
+.guidedStorySampleAction p { margin: 0; font-size: 13px; }
+.guidedStorySampleAction .guidedStorySampleNotice {
+  width: 100%;
+  padding: 7px 10px;
+  border-inline-start: 2px solid var(--color-warning);
+  border-radius: 4px;
+  color: var(--color-warning);
+  background: var(--color-surface, transparent);
+}
 .guidedStorySampleSteps { margin-top: 10px; padding-top: 2px; border-top: 1px solid var(--color-border); }
 .guidedStorySample summary { cursor: pointer; min-height: 44px; padding-block: 10px; color: var(--color-cyan); font-size: 14px; }
 .guidedStorySample ol { margin: 3px 0 12px; padding-inline-start: 24px; max-width: 75ch; }
@@ -27,8 +50,7 @@
 .guidedStorySampleWorkbench { margin-top: 16px; }
 .storyStartSurface.storyStartWithSample { margin-bottom: var(--space-3, 12px); }
 @media (max-width: 640px) {
-  .guidedStorySampleHead { flex-direction: column; gap: 10px; }
-  .guidedStorySampleAction { flex-basis: auto; width: 100%; }
+  .guidedStorySample > .guidedStorySampleHead { grid-template-columns: minmax(0, 1fr); gap: 10px; }
   .guidedStorySample { padding-inline: var(--space-3, 12px); }
   .guidedStorySampleGuideActions { align-items: stretch; flex-direction: column; }
 }
