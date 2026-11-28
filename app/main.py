@@ -27,7 +27,7 @@ from .config import CHARACTER_TARGET_FOCUS_POLICY_V1, CLAIM_RESOLUTION_POLICY_V1
 from .character_claim_resolution import CLAIM_RESOLUTION_KEY
 from .config import NARRATIVE_TIME_KNOWLEDGE_POLICY_V1, SEMANTIC_STATE_POLICY_V1, NARRATIVE_TIME_SCOPE_POLICY_V1
 from .config import KNOWLEDGE_ACQUISITION_PROOF_POLICY_V2
-from .config import CHARACTER_EXPLANATION_ASSERTIONS_POLICY_V1, PREFERENCE_CONTINUATION_POLICY_V1
+from .config import CHARACTER_EXPLANATION_ASSERTIONS_POLICY_V1, CHARACTER_GROWTH_DIRECTION_POLICY_V1, PREFERENCE_CONTINUATION_POLICY_V1
 from .auth import (
     AuthContext,
     ExactOriginMiddleware,
@@ -900,6 +900,7 @@ def _review_batch_selection(
         coverage["target_focus_policy"] = CHARACTER_TARGET_FOCUS_POLICY_V1
         if settings.character_explanation_review_v1:
             coverage["explanation_assertions_policy"] = CHARACTER_EXPLANATION_ASSERTIONS_POLICY_V1
+            coverage["growth_direction_policy"] = CHARACTER_GROWTH_DIRECTION_POLICY_V1
     if (payload.mode == "draft_review" and payload.character_review_enabled
             and settings.character_review_requires_opt_in and settings.character_target_bound_draft_review_v3
             and not payload.no_formal_context_expected):
@@ -7658,7 +7659,7 @@ def _without_private_character_metadata(payload):
         return {
             key: _without_private_character_metadata(value)
             for key, value in payload.items()
-            if key not in {"target_focus_review_v1", "failure_diagnostic_v1", "explanation_assertion_refs_v1", "assertion_binding_v1", "semantic_state_refs_v1", "semantic_state", "narrative_time_scope_refs_v1", "narrative_time_scope"}
+            if key not in {"target_focus_review_v1", "failure_diagnostic_v1", "explanation_assertion_refs_v1", "growth_direction_refs_v1", "assertion_binding_v1", "semantic_state_refs_v1", "semantic_state", "narrative_time_scope_refs_v1", "narrative_time_scope"}
         }
     if isinstance(payload, list):
         return [_without_private_character_metadata(value) for value in payload]

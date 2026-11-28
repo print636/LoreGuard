@@ -68,6 +68,43 @@ test("unlinked ordinary observations receive a readable reason without becoming 
   assert.equal(observationDimension("internal_dimension"), "角色表现");
 });
 
+test("growth direction belongs to this observation and its matched baseline only, and retains the separate frozen texts", () => {
+  const value = payload({ total: 2 });
+  const growth = { document_name: "先前成长.md", document_version: 2, line_start: 11, line_end: 13,
+    text: "她学会在冲突中辨认旁观者。\n\n先确认对方手里有没有武器。", raw_response: "must never render" };
+  value.items[0].matches[0].growth_directions = [{ direction: "supports", source: growth }];
+  value.items[0].matches.push({ status: "matched", reason_code: "matched", baseline: structuredClone(baseline) });
+  value.items[1].statement = "她追击了已表明身份的旁观者。";
+  value.items[1].matches[0].growth_directions = [{ direction: "opposes", source: growth },
+    { direction: "unclear", source: { ...growth, line_start: 21, line_end: 21, text: "其后她似乎犹豫了。" } }];
+  const [a, b] = normalizeObservationPage(value, request).items;
+  assert.deepEqual(a.matches[0].growthDirections, [{ direction: "supports", source: {
+    documentName: "先前成长.md", version: 2, lineStart: 11, lineEnd: 13, text: growth.text,
+  } }]);
+  assert.deepEqual(b.matches[0].growthDirections.map(entry => entry.direction), ["opposes", "unclear"]);
+  assert.equal(a.matches[1].growthDirections, undefined);
+  assert.equal(a.matches[0].baseline.evidence[0].version, 1);
+  assert.equal(a.source.version, 3);
+  assert.doesNotMatch(JSON.stringify([a,b]), /must never render|no_issue|issue_count|clue_count/);
+});
+
+test("optional invalid, unmatched or conflicting growth directions cannot turn into an explanation", () => {
+  const value = payload();
+  const source = { document_name: "先前成长.md", document_version: 2, line_start: 4, line_end: 4, text: "保持冷静。" };
+  value.items[0].matches[0].growth_directions = [
+    { direction: "unknown", source }, { direction: "supports", source }, { direction: "opposes", source },
+    { direction: "supports", source: { ...source, document_version: 0 } },
+    { direction: "unclear", source: { ...source, line_end: 1 } },
+  ];
+  value.items[0].matches.push({ status: "unresolved", reason_code: "axis_direction_ambiguous", baseline: null,
+    growth_directions: [{ direction: "supports", source }] });
+  const match = normalizeObservationPage(value, request).items[0].matches;
+  assert.equal(match[0].growthDirections, undefined);
+  assert.equal(match[1].growthDirections, undefined);
+  assert.equal(match[0].baseline.statement, "保护无辜者。");
+  assert.equal(normalizeObservationPage(payload(), request).items[0].matches[0].growthDirections, undefined);
+});
+
 test("known machine prefixes are removed from statements without changing the frozen quotation", () => {
   for (const statement of ["protect_life：保护无辜者。", "trait_key=protect_life；保护无辜者。", "protect_life: 保护无辜者。"]) {
     const value = payload(); value.items[0].statement = statement;

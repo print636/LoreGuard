@@ -50,9 +50,10 @@ from .character_explanation_review import (
 )
 from .character_explanation_assertions import (
     EXPLANATION_ASSERTION_REFS_KEY, MAX_ASSERTION_RECEIPTS,
-    assertion_receipt_payload, valid_assertion_binding,
+    GROWTH_DIRECTION_REFS_KEY, MAX_GROWTH_DIRECTION_RECEIPTS,
+    assertion_receipt_payload, growth_direction_receipt_payload, valid_assertion_binding,
 )
-from .config import CHARACTER_EXPLANATION_ASSERTIONS_POLICY_V1
+from .config import CHARACTER_EXPLANATION_ASSERTIONS_POLICY_V1, CHARACTER_GROWTH_DIRECTION_POLICY_V1
 from .character_scope_failure import ScopeProviderFailureSeriesV1
 from .character_verification_trace import MAX_VERIFICATION_TRACE_CHUNKS, verification_trace_chunk
 from .character_scope_review import (
@@ -2221,7 +2222,13 @@ class CharacterConsistencyStage:
         explanation_review_complete_cases = 0
         assertion_receipts: list[dict] = []
         assertion_receipts_omitted = 0
+        growth_direction_receipts: dict[tuple, dict] = {}
+        conflicted_growth_links: set[tuple] = set()
+        growth_direction_omitted = 0
         assertion_policy = settings._character_explanation_assertions_policy == CHARACTER_EXPLANATION_ASSERTIONS_POLICY_V1
+        growth_direction_policy = (
+            assertion_policy and settings._character_growth_direction_policy == CHARACTER_GROWTH_DIRECTION_POLICY_V1
+        )
         explanation_stage_partial = False
         explanation_partial_candidate_ids: set[str] = set()
         case_material_complete_count = 0
@@ -2806,6 +2813,30 @@ class CharacterConsistencyStage:
                                 successful_model_calls += (
                                     explanation_result.diagnostics.completed_batches
                                 )
+                                if growth_direction_policy:
+                                    for identity, receipt in _published_growth_direction_receipts(
+                                        explanation_result.growth_directions,
+                                        observations=explanation_observations,
+                                        frozen_by_document=frozen_by_document,
+                                        character_key=character_key,
+                                        actor_literals_by_character=actor_literals_by_character,
+                                        case_id=case_id,
+                                        confirmed_candidate_id=baseline_row.candidate_id,
+                                        baseline_payload_sha256=baseline_row.payload_sha256,
+                                    ):
+                                        if identity in conflicted_growth_links:
+                                            continue
+                                        existing = growth_direction_receipts.get(identity)
+                                        if existing is not None:
+                                            if existing["direction"] != receipt["direction"]:
+                                                growth_direction_receipts.pop(identity)
+                                                conflicted_growth_links.add(identity)
+                                                growth_direction_omitted += 1
+                                            continue
+                                        if len(growth_direction_receipts) >= MAX_GROWTH_DIRECTION_RECEIPTS:
+                                            growth_direction_omitted += 1
+                                            continue
+                                        growth_direction_receipts[identity] = receipt
                                 for failure_reason in (
                                     explanation_result.diagnostics.failure_reasons
                                 ):
@@ -3348,6 +3379,10 @@ class CharacterConsistencyStage:
         if assertion_receipts or assertion_receipts_omitted:
             diagnostics[EXPLANATION_ASSERTION_REFS_KEY] = assertion_receipt_payload(
                 assertion_receipts, assertion_receipts_omitted)
+        if growth_direction_receipts or growth_direction_omitted:
+            diagnostics[GROWTH_DIRECTION_REFS_KEY] = growth_direction_receipt_payload(
+                list(growth_direction_receipts.values()), growth_direction_omitted,
+            )
         if claim_payload := claim_resolution.payload():
             diagnostics[CLAIM_RESOLUTION_KEY] = claim_payload
         if settings.character_target_bound_draft_review_v3 and eligible_draft_count:
@@ -5967,6 +6002,47 @@ def _without_cross_actor_definitive_support(
             continue
         retained.append(support)
     return tuple(retained), rejected
+
+
+def _published_growth_direction_receipts(
+    values, *, observations, frozen_by_document, character_key,
+    actor_literals_by_character, case_id, confirmed_candidate_id, baseline_payload_sha256,
+):
+    """Keep only a matched B/C and a compatible, immutable, published E."""
+    observation_evidence = {row.observation_id: row.evidence for row in observations}
+    for value in values:
+        current = observation_evidence.get(value.observation_id)
+        history = frozen_by_document.get(value.evidence.document_id)
+        draft = frozen_by_document.get(current.document_id) if current is not None else None
+        links = value.binding.get("links")
+        if (
+            not isinstance(links, list) or len(links) != 1
+            or links[0].get("observation_id") != value.observation_id
+            or history is None or history.scope is None or history.source_kind != "published_history"
+            or history.resolution_state != "confirmed" or history.publication_status != "published"
+            or draft is None or draft.scope is None or draft.source_kind != "draft"
+            or scope_relation(
+                history.scope, draft.scope, first_resolution=history.resolution_state,
+                second_resolution=draft.resolution_state,
+            ) != "compatible"
+            or not valid_assertion_binding(value.binding, value.evidence, observation_evidence)
+        ):
+            continue
+        reference = links[0]["explanation"]
+        local_quote = value.evidence.text[reference["start"]:reference["end"]]
+        actors = _explicit_confirmed_actor_keys(
+            local_quote, actor_literals_by_character=actor_literals_by_character,
+        )
+        if actors and _key(character_key) not in actors:
+            continue
+        yield (
+            (case_id, value.observation_id, reference["document_id"],
+             reference["line_start"], reference["line_end"], reference["start"],
+             reference["end"], reference["text_sha256"]),
+            {"case_id": case_id, "confirmed_candidate_id": confirmed_candidate_id,
+             "baseline_payload_sha256": baseline_payload_sha256, "direction": value.direction,
+             "binding": value.binding},
+        )
 
 
 def _explanation_observation_key_object(

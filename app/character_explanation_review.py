@@ -35,7 +35,7 @@ from .domain import EvidenceSpan
 from .provider import OpenAICompatibleProvider, ProviderError
 from .usage import estimate_issue_evidence_review_tokens
 from .character_explanation_assertions import (
-    ExplanationAssertionLink, assertion_index, make_assertion_binding, payload_sha256,
+    ExplanationAssertionLink, GrowthDirection, assertion_index, make_assertion_binding, payload_sha256,
 )
 
 
@@ -44,6 +44,8 @@ EXPLANATION_REVIEW_SCHEMA_V2 = "character-explanation-review-v2"
 EXPLANATION_REVIEW_PROMPT_V2 = "character-explanation-review-prompt-v2"
 EXPLANATION_REVIEW_SCHEMA_V3 = "character-explanation-review-v3"
 EXPLANATION_REVIEW_PROMPT_V3 = "character-explanation-review-prompt-v3"
+EXPLANATION_REVIEW_SCHEMA_V4 = "character-explanation-review-v4"
+EXPLANATION_REVIEW_PROMPT_V4 = "character-explanation-review-prompt-v4"
 EXPLANATION_REVIEW_USER_PREFIX = "请逐条复核以下服务端冻结候选 JSON：\n"
 MAX_EXPLANATION_CANDIDATES_PER_BATCH = 4
 MAX_EXPLANATION_CANDIDATES_PER_RUN = 64
@@ -292,6 +294,35 @@ class ExplanationReviewResponseV3(ExplanationReviewResponse):
     items: tuple[ExplanationReviewItemV3, ...] = Field(min_length=1, max_length=MAX_EXPLANATION_CANDIDATES_PER_BATCH)
 
 
+class DirectionalExplanationLink(ExplanationAssertionLink):
+    direction: GrowthDirection | None = None
+
+
+class ExplanationReviewItemV4(ExplanationReviewItemV3):
+    assertion_links: tuple[DirectionalExplanationLink, ...] = Field(max_length=MAX_EXPLANATION_OBSERVATIONS)
+
+    @model_validator(mode="after")
+    def validate_growth_direction_slots(self):
+        growth = self.explanation_type == "growth_or_recovery"
+        if any((link.direction is not None) != growth for link in self.assertion_links):
+            raise ValueError("growth directions must be explicitly bound per observation only for growth")
+        return self
+
+
+class ExplanationReviewResponseV4(ExplanationReviewResponse):
+    items: tuple[ExplanationReviewItemV4, ...] = Field(min_length=1, max_length=MAX_EXPLANATION_CANDIDATES_PER_BATCH)
+
+
+class GrowthDirectionAssessment(BaseModel):
+    """A source-bound advisory relation, never supplied to the final verdict."""
+    model_config = ConfigDict(extra="forbid", frozen=True, strict=True)
+
+    direction: GrowthDirection
+    observation_id: str
+    evidence: EvidenceSpan
+    binding: dict
+
+
 class ExplanationReviewDiagnostics(BaseModel):
     """Content-free diagnostics safe to persist or expose to callers."""
 
@@ -338,6 +369,7 @@ class ExplanationReviewResult(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True, strict=True)
 
     support_evidence: tuple[SupportEvidence, ...] = ()
+    growth_directions: tuple[GrowthDirectionAssessment, ...] = Field(default=(), exclude=True)
     coverage: Literal["complete", "partial"]
     diagnostics: ExplanationReviewDiagnostics
 
@@ -386,12 +418,41 @@ explicit_causal表示完整正文确立了该原因/限制与当前行为的直�
 """
 
 
+EXPLANATION_REVIEW_SYSTEM_PROMPT_V4 = EXPLANATION_REVIEW_SYSTEM_PROMPT_V3.replace(
+    EXPLANATION_REVIEW_PROMPT_V3, EXPLANATION_REVIEW_PROMPT_V4,
+).replace(EXPLANATION_REVIEW_SCHEMA_V3, EXPLANATION_REVIEW_SCHEMA_V4).replace(
+    "independent_fact须是实际独立的原因、限制、变化或状态，并确实解释当前目标下的行为；",
+    "independent_fact须是实际而独立的原因、限制、变化或状态。对成长，它可以解释当前行为，也可以证明该具体做法与成长后的要求明确相反；非成长仍须解释当前目标下的行为；",
+).replace(
+    "有限但非明示的语义联系才是 bounded_inference。",
+    "有限但非明示的正向语义联系才是 bounded_inference。这个候选级字段只描述正向因果，不给每个 C 继承；即使为 none，有明确相反出处的 C 仍须列入。",
+) + """
+V4成长方向：只在 growth_or_recovery 的 assertion_links 各项加入 direction（supports|opposes|unclear）。
+同一成长必须分别判断每条有来源的 C，不能把这条的解释扩给另一条。非成长保留原合同，不填方向。
+supports 表示独立成长能解释该实际表现，并与适用的已确认设定并存。
+opposes 表示已确认已发布历史中，同一角色同一轴的成长，对该 C 的具体做法有明确相反的原文；
+相反不是“没有找到解释”，也不证明已构成 OOC。为每条 C 分别引用其独立 E 原文断言。
+不清楚或仅有限推测时用 unclear；无匹配或未核实出处时不虚填方向。
+即使 causal_relation=none，仍可列入有源明确相反的 C。相反只记录对照、不作为 G/X/P 或最终结论。
+只用实际已发生、先于 C 或在 C 当时仍适用的独立事实；不能用未来事件、标题或自称推断。
+"""
+
+
+def _review_schema(assertion_policy: bool, direction_policy: bool) -> str:
+    if direction_policy:
+        if not assertion_policy:
+            raise ValueError("growth directions require the frozen assertion contract")
+        return EXPLANATION_REVIEW_SCHEMA_V4
+    return EXPLANATION_REVIEW_SCHEMA_V3 if assertion_policy else EXPLANATION_REVIEW_SCHEMA_V2
+
+
 def build_character_explanation_review_prompts(
     candidates: Sequence[ExplanationCandidate],
     *,
     baseline: ExplanationBaselineSummary,
     observations: Sequence[ExplanationObservationSummary],
     assertion_policy: bool = False,
+    direction_policy: bool = False,
 ) -> tuple[str, str]:
     """Build one bounded prompt for at most four already-frozen candidates."""
 
@@ -411,9 +472,13 @@ def build_character_explanation_review_prompts(
         ):
             raise ValueError("explanation observation key_object does not match baseline")
     payload = _build_request_payload(
-        batch, baseline=frozen_baseline, observations=current, assertion_policy=assertion_policy
+        batch, baseline=frozen_baseline, observations=current,
+        assertion_policy=assertion_policy, direction_policy=direction_policy,
     )
-    return (EXPLANATION_REVIEW_SYSTEM_PROMPT_V3 if assertion_policy else EXPLANATION_REVIEW_SYSTEM_PROMPT), (
+    system = EXPLANATION_REVIEW_SYSTEM_PROMPT_V4 if direction_policy else (
+        EXPLANATION_REVIEW_SYSTEM_PROMPT_V3 if assertion_policy else EXPLANATION_REVIEW_SYSTEM_PROMPT
+    )
+    return system, (
         EXPLANATION_REVIEW_USER_PREFIX
         + json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
     )
@@ -425,6 +490,7 @@ def _build_request_payload(
     baseline: ExplanationBaselineSummary,
     observations: Sequence[ExplanationObservationSummary],
     assertion_policy: bool = False,
+    direction_policy: bool = False,
 ) -> dict[str, object]:
     """Build the exact model-visible frozen request and bind it to a digest."""
 
@@ -435,7 +501,7 @@ def _build_request_payload(
         if assertion_policy:
             value["assertion_index"] = assertion_index(row.evidence)
         return value
-    schema = EXPLANATION_REVIEW_SCHEMA_V3 if assertion_policy else EXPLANATION_REVIEW_SCHEMA_V2
+    schema = _review_schema(assertion_policy, direction_policy)
     frozen = {
         "schema_version": schema,
         "baseline": baseline.model_dump(mode="json"),
@@ -464,12 +530,14 @@ def _build_contract_regeneration_prompts(
     baseline: ExplanationBaselineSummary,
     observations: Sequence[ExplanationObservationSummary],
     assertion_policy: bool = False,
+    direction_policy: bool = False,
     failure: ContractFailure,
 ) -> tuple[str, str]:
     """Rebuild from frozen inputs plus a safe reason code, never prior output."""
 
     system, user = build_character_explanation_review_prompts(
-        candidates, baseline=baseline, observations=observations, assertion_policy=assertion_policy
+        candidates, baseline=baseline, observations=observations,
+        assertion_policy=assertion_policy, direction_policy=direction_policy,
     )
     payload = json.loads(user.removeprefix(EXPLANATION_REVIEW_USER_PREFIX))
     payload["validation_retry"] = {
@@ -649,6 +717,7 @@ def _parse_response(
     allowed_observation_citations: frozenset[str],
     expected_request_digest: str,
     *, assertion_policy: bool = False,
+    direction_policy: bool = False,
 ) -> tuple[tuple[ExplanationReviewItem, ...], bool]:
     try:
         parsed = json.loads(
@@ -665,7 +734,9 @@ def _parse_response(
         # ``model_validate_json`` preserves strict scalar typing while allowing
         # that JSON-native conversion. The first parse above already rejected
         # duplicate keys and non-finite constants.
-        response_model = ExplanationReviewResponseV3 if assertion_policy else ExplanationReviewResponse
+        response_model = ExplanationReviewResponseV4 if direction_policy else (
+            ExplanationReviewResponseV3 if assertion_policy else ExplanationReviewResponse
+        )
         response = response_model.model_validate_json(raw, strict=True)
     except ValidationError as exc:
         raise _ResponseContractError(
@@ -673,7 +744,7 @@ def _parse_response(
         ) from None
     except (ValueError, TypeError, RecursionError):
         raise _ResponseContractError("top_level_schema_invalid") from None
-    if response.schema_version != (EXPLANATION_REVIEW_SCHEMA_V3 if assertion_policy else EXPLANATION_REVIEW_SCHEMA_V2):
+    if response.schema_version != _review_schema(assertion_policy, direction_policy):
         raise _ResponseContractError("schema_version_invalid")
     if response.request_digest != expected_request_digest:
         raise _ResponseContractError("request_digest_invalid")
@@ -925,6 +996,55 @@ def _make_support(
     )
 
 
+def _growth_support_items(reviewed):
+    for candidate, item in reviewed:
+        if type(item) is ExplanationReviewItemV4 and item.explanation_type == "growth_or_recovery":
+            supportive = tuple(link for link in item.assertion_links if link.direction == "supports")
+            if not supportive:
+                continue
+            item = item.model_copy(update={
+                "assertion_links": supportive,
+                "applicable_observation_citations": tuple(link.observation_citation for link in supportive),
+            })
+        yield candidate, item
+
+
+def _growth_direction_assessments(reviewed, observations, request_digests, baseline_sha256):
+    by_citation = {observation.citation: observation for observation in observations}
+    assessments = []
+    for candidate, item in reviewed:
+        if (
+            type(item) is not ExplanationReviewItemV4 or item.explanation_type != "growth_or_recovery"
+            or candidate.source_kind != "published_history" or candidate.publication_status != "published"
+            or item.actor_relation != "same" or item.axis_relation != "same"
+            or item.actuality != "actual" or item.temporal_relation != "prior_or_active"
+        ):
+            continue
+        for link in item.assertion_links:
+            current = by_citation[link.observation_citation]
+            if (
+                link.direction is None or link.independence != "independent_fact"
+                or not _candidate_time_is_eligible(candidate, item, current)
+                or (link.direction == "supports" and item.causal_relation != "explicit_causal")
+            ):
+                continue
+            # A negative relation does not require a positive causal link.
+            # A bad optional advisory source must not spoil legitimate G/X.
+            try:
+                binding = make_assertion_binding(
+                    candidate=candidate, links=(link,), observations=by_citation,
+                    request_sha256=request_digests[candidate.citation], baseline_sha256=baseline_sha256,
+                )
+            except (ValueError, TypeError, KeyError):
+                continue
+            if binding is not None:
+                assessments.append(GrowthDirectionAssessment(
+                    direction=link.direction, observation_id=current.observation_id,
+                    evidence=candidate.evidence, binding=binding,
+                ))
+    return tuple(assessments)
+
+
 def _promote_reviewed_items(
     reviewed: Sequence[tuple[ExplanationCandidate, ExplanationReviewItem]],
     observations: tuple[ExplanationObservationSummary, ...],
@@ -934,7 +1054,7 @@ def _promote_reviewed_items(
 ) -> tuple[SupportEvidence, ...]:
     eligible = [
         (candidate, item)
-        for candidate, item in reviewed
+        for candidate, item in _growth_support_items(reviewed)
         if (
             _review_slots_are_eligible(candidate, item, observations)
             # A non-foreshadowing type label alone is not evidence: an explicit
@@ -954,7 +1074,7 @@ def _promote_reviewed_items(
     emitted: dict[tuple[object, ...], SupportEvidence] = {}
     for candidate, item in eligible:
         if assertion_policy:
-            if type(item) is not ExplanationReviewItemV3:
+            if type(item) not in (ExplanationReviewItemV3, ExplanationReviewItemV4):
                 raise ValueError("assertion protocol item required")
             by_citation = {row.citation: row for row in observations}
             # Source validation also applies to opinions that remain P or are
@@ -1047,8 +1167,9 @@ def run_character_explanation_review(
     frozen_observations = _coerce_observations(observations)
     frozen_baseline = _snapshot_baseline(baseline)
     configured = settings or get_settings()
-    from .config import CHARACTER_EXPLANATION_ASSERTIONS_POLICY_V1
+    from .config import CHARACTER_EXPLANATION_ASSERTIONS_POLICY_V1, CHARACTER_GROWTH_DIRECTION_POLICY_V1
     assertion_policy = configured._character_explanation_assertions_policy == CHARACTER_EXPLANATION_ASSERTIONS_POLICY_V1
+    direction_policy = assertion_policy and configured._character_growth_direction_policy == CHARACTER_GROWTH_DIRECTION_POLICY_V1
     base_provider = provider or OpenAICompatibleProvider(configured)
     if not callable(getattr(base_provider, "complete", None)):
         raise TypeError("explanation review provider is invalid")
@@ -1097,6 +1218,7 @@ def run_character_explanation_review(
                 baseline=frozen_baseline,
                 observations=frozen_observations,
                 assertion_policy=assertion_policy,
+                direction_policy=direction_policy,
             )["request_digest"]
         )
         request_digests.update({row.citation: expected_request_digest for row in batch})
@@ -1115,6 +1237,7 @@ def run_character_explanation_review(
                         baseline=frozen_baseline,
                         observations=frozen_observations,
                         assertion_policy=assertion_policy,
+                        direction_policy=direction_policy,
                     )
                 )
             else:
@@ -1127,6 +1250,7 @@ def run_character_explanation_review(
                     baseline=frozen_baseline,
                     observations=frozen_observations,
                     assertion_policy=assertion_policy,
+                    direction_policy=direction_policy,
                     failure=retry_reason,
                 )
             estimate = estimate_issue_evidence_review_tokens(
@@ -1208,6 +1332,7 @@ def run_character_explanation_review(
                     allowed_observation_citations,
                     expected_request_digest,
                     assertion_policy=assertion_policy,
+                    direction_policy=direction_policy,
                 )
             except _ResponseContractError as exc:
                 contract_failure_counts[exc.reason] += 1
@@ -1228,11 +1353,12 @@ def run_character_explanation_review(
         completed_batches += 1
         reviewed.extend(zip(batch, batch_items, strict=True))
 
+    baseline_sha256 = payload_sha256(frozen_baseline.model_dump(mode="json"))
     try:
         support = _promote_reviewed_items(
             reviewed, frozen_observations, assertion_policy=assertion_policy,
             request_digests=request_digests,
-            baseline_sha256=payload_sha256(frozen_baseline.model_dump(mode="json")),
+            baseline_sha256=baseline_sha256,
         )
     except Exception:
         # Promotion is still part of the trust boundary. If a validated model
@@ -1243,6 +1369,10 @@ def run_character_explanation_review(
         completed_batches = 0
         reviewed.clear()
         support = ()
+    growth_directions = (
+        _growth_direction_assessments(reviewed, frozen_observations, request_digests, baseline_sha256)
+        if direction_policy else ()
+    )
     unresolved_assertion_candidates = sum(
         1 for candidate, item in reviewed if assertion_policy and candidate.promotion_cap == "assertion_bound"
         and (any(getattr(item, slot) == "ambiguous" for slot in
@@ -1281,6 +1411,7 @@ def run_character_explanation_review(
     )
     return ExplanationReviewResult(
         support_evidence=support,
+        growth_directions=growth_directions,
         coverage=coverage,
         diagnostics=diagnostics,
     )

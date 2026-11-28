@@ -3,7 +3,8 @@ export const OBSERVATION_SECTION_ID = "report-character-observations";
 export type RecordingStatus = "in_progress" | "complete" | "partial" | "failed" | "not_applicable" | "legacy_unavailable";
 export type ObservationRequest = { projectId: string; runId: string; offset: number };
 export type FrozenExcerpt = { documentName: string; version: number; lineStart: number; lineEnd: number; text: string };
-export type ObservationMatch = { status: "matched" | "not_matched" | "unresolved"; explanation: string; baseline: { character: string; statement: string; dimension: string; evidence: FrozenExcerpt[] } | null };
+export type GrowthDirection = { direction: "supports" | "opposes" | "unclear"; source: FrozenExcerpt };
+export type ObservationMatch = { status: "matched" | "not_matched" | "unresolved"; explanation: string; baseline: { character: string; statement: string; dimension: string; evidence: FrozenExcerpt[] } | null; growthDirections?: GrowthDirection[] };
 export type Observation = { ordinal: number; character: string; statement: string; dimension: string; context: string; source: FrozenExcerpt; matches: ObservationMatch[] };
 export type ObservationCoverage = { omittedBaselineCount: number; notEvaluatedCount: number; reasons: Array<{ explanation: string; count: number }> };
 export type ObservationPage = { status: RecordingStatus; total: number; offset: number; hasMore: boolean; items: Observation[]; coverage: ObservationCoverage | null };
@@ -118,6 +119,26 @@ function excerpt(value: unknown, version: unknown): FrozenExcerpt {
   return { documentName: requiredText(item.document_name), version, lineStart: item.line_start, lineEnd: item.line_end, text: requiredText(item.text) };
 }
 
+function growthDirections(value: unknown): GrowthDirection[] {
+  if (!Array.isArray(value) || value.length > 12) return [];
+  const bySource = new Map<string, GrowthDirection | null>();
+  for (const raw of value) {
+    try {
+      const entry = record(raw), frozen = record(entry.source);
+      if (entry.direction !== "supports" && entry.direction !== "opposes" && entry.direction !== "unclear") continue;
+      const source = excerpt(frozen, frozen.document_version);
+      if (source.documentName.length > 510 || source.text.length > 40_000 || source.lineEnd > 10_000_000) continue;
+      const key = JSON.stringify([source.documentName, source.version, source.lineStart, source.lineEnd]);
+      const previous = bySource.get(key);
+      if (previous === undefined) bySource.set(key, { direction: entry.direction, source });
+      else if (previous && (previous.direction !== entry.direction || previous.source.text !== source.text)) bySource.set(key, null);
+    } catch {
+      // A missing or malformed optional direction does not hide the ordinary observation.
+    }
+  }
+  return Array.from(bySource.values()).filter((direction): direction is GrowthDirection => direction !== null);
+}
+
 /** Bind every response to its private run and page; return only an author-facing allowlist. */
 export function normalizeObservationPage(value: unknown, request: ObservationRequest): ObservationPage {
   const payload = record(value), recording = record(payload.recording), page = record(payload.page);
@@ -142,7 +163,9 @@ export function normalizeObservationPage(value: unknown, request: ObservationReq
         baseline = { character: requiredText(frozen.character_display_name), statement: statementText(frozen.value, frozen.trait_key), dimension: observationDimension(frozen.trait_type),
           evidence: frozen.evidence.map((rawEvidence) => { const entry = record(rawEvidence); return excerpt(entry, entry.document_version); }) };
       }
-      return { status: match.status as ObservationMatch["status"], explanation: reasonNames[String(match.reason_code)] || "本次未能确定这条记录与该设定的关联，请结合原文核对。", baseline };
+      const directions = match.status === "matched" && baseline ? growthDirections(match.growth_directions) : [];
+      return { status: match.status as ObservationMatch["status"], explanation: reasonNames[String(match.reason_code)] || "本次未能确定这条记录与该设定的关联，请结合原文核对。", baseline,
+        ...(directions.length ? { growthDirections: directions } : {}) };
     });
     return { ordinal: item.ordinal, character: requiredText(item.character), statement: statementText(item.statement, item.trait_key), dimension: observationDimension(item.dimension), context: item.context,
       source: excerpt(evidence, source.document_version), matches };

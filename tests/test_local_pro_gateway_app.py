@@ -143,7 +143,10 @@ def _exercise_author_review(client):
     from app.db import AnalysisRunRow, AnalysisRunCharacterTraitInputRow, IssueRow, SessionLocal
     from sqlalchemy import select
     from app.character_drift import CHARACTER_SINGLE_EVENT_REVIEW_SYSTEM_PROMPT, CHARACTER_TARGET_FOCUS_REVIEW_SYSTEM_PROMPT
-    from app.character_explanation_review import EXPLANATION_REVIEW_SYSTEM_PROMPT, EXPLANATION_REVIEW_SYSTEM_PROMPT_V3
+    from app.character_explanation_review import (
+        EXPLANATION_REVIEW_SCHEMA_V4, EXPLANATION_REVIEW_SYSTEM_PROMPT, EXPLANATION_REVIEW_SYSTEM_PROMPT_V3,
+        EXPLANATION_REVIEW_SYSTEM_PROMPT_V4,
+    )
     from app.character_scope_review_provider import SCOPE_REVIEW_SYSTEM_PROMPT
     from app.character_trait_extraction import (
         CHARACTER_SIGNAL_SYSTEM_PROMPT, TARGETED_CHARACTER_SIGNAL_SYSTEM_PROMPT,
@@ -226,9 +229,11 @@ def _exercise_author_review(client):
                 event["target_focus"] = {"target_relation": "contradicts", "opposition_basis": "explicit",
                                          "counterevidence": [{"citation": citation, "quote": quote}]}
             content = json.dumps(value, ensure_ascii=False)
-        elif system == EXPLANATION_REVIEW_SYSTEM_PROMPT_V3:
+        elif system in {EXPLANATION_REVIEW_SYSTEM_PROMPT_V3, EXPLANATION_REVIEW_SYSTEM_PROMPT_V4}:
             value = json.loads(reviewer.complete(EXPLANATION_REVIEW_SYSTEM_PROMPT, user).text)
-            value["schema_version"] = "character-explanation-review-v3"
+            value["schema_version"] = (EXPLANATION_REVIEW_SCHEMA_V4
+                                       if system == EXPLANATION_REVIEW_SYSTEM_PROMPT_V4
+                                       else "character-explanation-review-v3")
             for item in value["items"]:
                 item["assertion_links"] = []
             content = json.dumps(value, ensure_ascii=False)
@@ -354,8 +359,8 @@ def _exercise_author_review(client):
         api = client.get("/health").json()["runtime_provenance"]
         assert worker["capabilities"] == api["capabilities"]
         expected_limits = {**api["character_consistency_limits"],
-                           "explanation_review_schema_version": "character-explanation-review-v3",
-                           "explanation_review_prompt_version": "character-explanation-review-prompt-v3"}
+                           "explanation_review_schema_version": "character-explanation-review-v4",
+                           "explanation_review_prompt_version": "character-explanation-review-prompt-v4"}
         assert worker["character_consistency_limits"] == expected_limits
         assert api["character_consistency_limits"]["explanation_review_schema_version"] == "character-explanation-review-v2"
         assert worker["character_consistency_limits"]["drift_review_max_generations"] == 2

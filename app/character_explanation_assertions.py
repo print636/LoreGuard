@@ -18,6 +18,19 @@ EXPLANATION_ASSERTION_REFS_KEY = "explanation_assertion_refs_v1"
 EXPLANATION_ASSERTION_SCHEMA = "explanation-assertions-v1"
 MAX_ASSERTIONS = 64
 MAX_ASSERTION_RECEIPTS = 64
+GROWTH_DIRECTION_REFS_KEY = "growth_direction_refs_v1"
+GROWTH_DIRECTION_REFS_SCHEMA = "growth-direction-refs-v1"
+MAX_GROWTH_DIRECTION_RECEIPTS = 24
+GrowthDirection = Literal["supports", "opposes", "unclear"]
+
+
+def growth_direction_receipt_payload(receipts: list[dict], omitted_count: int) -> dict:
+    value = {
+        "schema_version": GROWTH_DIRECTION_REFS_SCHEMA,
+        "receipts": receipts[:MAX_GROWTH_DIRECTION_RECEIPTS],
+        "omitted_count": omitted_count + max(0, len(receipts) - MAX_GROWTH_DIRECTION_RECEIPTS),
+    }
+    return {**value, "payload_sha256": payload_sha256(value)}
 
 
 def text_sha256(value: str) -> str:

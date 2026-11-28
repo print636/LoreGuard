@@ -217,6 +217,87 @@ def test_api_frozen_baseline_reference_integrity_is_checked(db):
         project_character_observations(db, run)
 
 
+def test_growth_directions_are_bound_to_each_frozen_observation_and_match(db):
+    from types import SimpleNamespace
+    from app.character_explanation_assertions import (
+        AssertionSelection, ExplanationAssertionLink, make_assertion_binding,
+    )
+    from app.character_explanation_review import ExplanationBaselineSummary
+    from app.character_growth_direction_storage import GROWTH_DIRECTION_REFS_KEY
+    from app.db import AnalysisDiagnosticRow, AnalysisRunInputNarrativeContextRow
+    from app.main import _without_private_character_metadata
+    from app.narrative_context import canonical_scope_payload, NarrativeScopeV1
+
+    project, run, source = seed(db)
+    frozen, _ = baseline(db, project, run)
+    run.batch_coverage = {"growth_direction_policy": "growth-direction-v1", "explanation_assertions_policy": "explanation-assertions-v1"}
+    past = "演练后，林舟学会了在行动前仔细核对交接簿。"
+    history = AnalysisRunInputRow(id="growth-input", run_id=run.id, document_id="growth-doc",
+                                 document_name="history.md", document_version=2,
+                                 content=past, content_sha256=hashlib.sha256(past.encode()).hexdigest(), ordinal=1)
+    db.add(history); db.flush()
+    scope = canonical_scope_payload(NarrativeScopeV1())
+    for row, status in ((source, "draft"), (history, "published")):
+        payload = {"legacy_document_role": "chapter", "resolution_state": "confirmed",
+                   "publication_status": status, "scope": scope}
+        db.add(AnalysisRunInputNarrativeContextRow(input_id=row.id, payload=payload,
+                                                    payload_sha256=payload_sha256(payload)))
+    recorder = CharacterObservationRecorder()
+    matched = ObservationMatchDecision(baseline_input_id=frozen.id, status="matched", reason_code="matched",
+                                       identity_match=True, match_method="comparison_identity")
+    current_span = EvidenceSpan(document_id=source.document_id, document_name=source.document_name,
+                                line_start=1, line_end=1, text=BODY.splitlines()[0])
+    observations = [observation(source, n, evidence=current_span, matches=(matched,)) for n in (1, 2)]
+    recorder.record(db, run_id=run.id, project_id=project.id, observations=observations)
+    recorder.finish(db, run_id=run.id, project_id=project.id, status="complete")
+    summary = ExplanationBaselineSummary(character="林舟", dimension="preference",
+                                         trait_key="进食选择", statement="林舟通常正常进食")
+    span = EvidenceSpan(document_id=history.document_id, document_name=history.document_name,
+                        line_start=1, line_end=1, text=past)
+    receipts = []
+    for item, direction in zip(observations, ("supports", "opposes"), strict=True):
+        binding = make_assertion_binding(
+            candidate=SimpleNamespace(citation="E01", evidence=span),
+            links=(ExplanationAssertionLink(observation_citation="C01", independence="independent_fact",
+                                           explanation=AssertionSelection(assertion_id="A1", quote=past),
+                                           observation=AssertionSelection(assertion_id="A1", quote="我不吃。")),),
+            observations={"C01": item}, request_sha256="1" * 64,
+            baseline_sha256=payload_sha256(summary.model_dump(mode="json")),
+        )
+        receipts.append(dict(case_id="cdc_test", confirmed_candidate_id=frozen.candidate_id,
+                             baseline_payload_sha256=frozen.payload_sha256, direction=direction, binding=binding))
+
+    def make_sidecar(items):
+        value = {"schema_version": "growth-direction-refs-v1", "receipts": items, "omitted_count": 0}
+        return {"character_consistency": {GROWTH_DIRECTION_REFS_KEY: {**value, "payload_sha256": payload_sha256(value)}}}
+
+    diagnostic = AnalysisDiagnosticRow(run_id=run.id, payload=make_sidecar(receipts))
+    run.status = "completed"
+    db.add(diagnostic)
+    # This current version is neither a source for matching nor a reader fallback.
+    db.add(DocumentRow(id=history.document_id, project_id=project.id, name=history.document_name,
+                       content="之后另行填写的文本。", version=7))
+    db.flush()
+
+    def projected():
+        return [i["matches"][0].get("growth_directions") for i in project_character_observations(db, run)["items"]]
+
+    basis = dict(document_name=history.document_name, document_version=2, line_start=1, line_end=1, text=past)
+    assert projected() == [[dict(direction="supports", source=basis)], [dict(direction="opposes", source=basis)]]
+    assert _without_private_character_metadata(diagnostic.payload) == {"character_consistency": {}}
+
+    # Same verified coordinates with contradictory labels are not guessed into a result.
+    diagnostic.payload = make_sidecar([*receipts, {**receipts[0], "direction": "opposes"}])
+    db.flush()
+    assert projected() == [None, [dict(direction="opposes", source=basis)]]
+    diagnostic.payload = make_sidecar(receipts)
+    context = db.get(AnalysisRunInputNarrativeContextRow, history.id)
+    context.payload = {**context.payload, "publication_status": "draft"}
+    context.payload_sha256 = payload_sha256(context.payload)
+    db.flush()
+    assert projected() == [None, None]
+
+
 @pytest.mark.parametrize("parent", ["run", "project"])
 def test_deleting_parent_never_leaves_observation_or_header_orphans(db, parent):
     project, run, source = seed(db)

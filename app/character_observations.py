@@ -351,6 +351,9 @@ def project_character_observations(db: Session, run: AnalysisRunRow, *, offset: 
     ordered_ids = sorted(baseline_ids)
     for start in range(0, len(ordered_ids), 400):
         baselines.update({row.id: row for row in db.scalars(select(AnalysisRunCharacterTraitInputRow).where(AnalysisRunCharacterTraitInputRow.run_id == run.id, AnalysisRunCharacterTraitInputRow.project_id == run.project_id, AnalysisRunCharacterTraitInputRow.id.in_(ordered_ids[start:start + 400])))})
+    from .character_growth_direction_storage import project_growth_directions
+
+    growth = project_growth_directions(db, run, rows, baselines)
     items = []
     for row in rows:
         decisions = []
@@ -364,12 +367,16 @@ def project_character_observations(db: Session, run: AnalysisRunRow, *, offset: 
                     key: value for key, value in baseline.payload.items()
                     if key != "target_support_bindings_v1"
                 }
-                decisions.append({**decision, "baseline": {
+                projected = {**decision, "baseline": {
                     **reference, "payload": public_baseline,
                     # This digest describes the public body, while persisted
                     # observation references keep the complete private digest.
                     "payload_sha256": _hash(public_baseline),
-                }})
+                }}
+                directions = growth.get((row.observation_id, baseline.id))
+                if decision["status"] == "matched" and decision.get("identity_match") is True and directions:
+                    projected["growth_directions"] = directions
+                decisions.append(projected)
             else:
                 decisions.append(decision)
         public_payload = {key: value for key, value in row.payload.items()

@@ -25,7 +25,7 @@ from .semantic_state import SEMANTIC_STATE_REFS_KEY
 from .semantic_state_storage import semantic_state_storage_payload
 from .narrative_time_scope import TIME_SCOPE_REFS_KEY
 from .narrative_time_scope_storage import time_scope_storage_payload
-from .config import CHARACTER_EXPLANATION_ASSERTIONS_POLICY_V1
+from .config import CHARACTER_EXPLANATION_ASSERTIONS_POLICY_V1, CHARACTER_GROWTH_DIRECTION_POLICY_V1
 from .character_habit_scope_review import HABIT_SCOPE_SYSTEM_PROMPT
 from .character_habit_scope_review_v2 import HABIT_SCOPE_SYSTEM_PROMPT_V2, HABIT_SCOPE_MAX_COMPLETION_TOKENS_V2
 from .db import (
@@ -74,7 +74,10 @@ from .character_action_selection import (
     HABIT_ACTION_SELECTION_MAX_COMPLETION_TOKENS,
     HABIT_ACTION_SELECTION_SYSTEM_PROMPT_V1,
 )
-from .character_explanation_review import EXPLANATION_REVIEW_SYSTEM_PROMPT, EXPLANATION_REVIEW_SYSTEM_PROMPT_V3
+from .character_explanation_review import (
+    EXPLANATION_REVIEW_SYSTEM_PROMPT, EXPLANATION_REVIEW_SYSTEM_PROMPT_V3,
+    EXPLANATION_REVIEW_SYSTEM_PROMPT_V4,
+)
 from .character_scope_review_provider import SCOPE_REVIEW_SYSTEM_PROMPT
 from .character_history_semantic_review import HISTORY_REVIEW_SYSTEM_PROMPT
 from .character_draft_actor_review import SCOPED_DRAFT_DIRECTION_GUIDE
@@ -1107,6 +1110,12 @@ class _CharacterConsistencyAccountingProvider:
             system == EXPLANATION_REVIEW_SYSTEM_PROMPT_V3
             and self.settings.character_explanation_review_v1
             and self.settings._character_explanation_assertions_policy == CHARACTER_EXPLANATION_ASSERTIONS_POLICY_V1
+            and self.settings._character_growth_direction_policy is None
+        ) or (
+            system == EXPLANATION_REVIEW_SYSTEM_PROMPT_V4
+            and self.settings.character_explanation_review_v1
+            and self.settings._character_explanation_assertions_policy == CHARACTER_EXPLANATION_ASSERTIONS_POLICY_V1
+            and self.settings._character_growth_direction_policy == CHARACTER_GROWTH_DIRECTION_POLICY_V1
         ) or (
             system == EXPLANATION_REVIEW_SYSTEM_PROMPT
             and self.settings._character_explanation_assertions_policy is None
@@ -3434,6 +3443,12 @@ def _character_stage_settings_for_run(settings, run: AnalysisRunRow | None):
         if stage._character_target_focus_policy == CHARACTER_TARGET_FOCUS_POLICY_V1
         and stage.character_explanation_review_v1
         and coverage.get("explanation_assertions_policy") == CHARACTER_EXPLANATION_ASSERTIONS_POLICY_V1
+        else None
+    )
+    stage._character_growth_direction_policy = (
+        CHARACTER_GROWTH_DIRECTION_POLICY_V1
+        if stage._character_explanation_assertions_policy == CHARACTER_EXPLANATION_ASSERTIONS_POLICY_V1
+        and coverage.get("growth_direction_policy") == CHARACTER_GROWTH_DIRECTION_POLICY_V1
         else None
     )
     return stage

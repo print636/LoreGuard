@@ -14,6 +14,12 @@ function FrozenQuote({ source }: { source: FrozenExcerpt }) {
   </blockquote>;
 }
 
+const growthLabels = {
+  supports: "支持解释这次表现",
+  opposes: "与这次做法相反",
+  unclear: "方向待核",
+} as const;
+
 function ObservationContents({ projectId, runId, runStatus }: { projectId: string; runId: string; runStatus: string }) {
   const [offset, setOffset] = useState(0);
   const [retry, setRetry] = useState(0);
@@ -63,6 +69,14 @@ function ObservationContents({ projectId, runId, runStatus }: { projectId: strin
                     {matched.length > 0 && <ul className="observationBaselines">{matched.map((match, matchIndex) => <li key={matchIndex}>
                         <p><strong>{match.baseline!.character}</strong> · {match.baseline!.dimension}</p><p>{match.baseline!.statement}</p>
                         {match.baseline!.evidence.map((source, evidenceIndex) => <FrozenQuote key={evidenceIndex} source={source} />)}
+                        {match.growthDirections && <div className="observationGrowth">
+                          <h5>成长与这次表现</h5>
+                          <p className="observationNote">这里只说明原文中的成长与这次表现、这项设定的关系，不代表审查通过或人设已经改变。</p>
+                          <ul className="observationGrowthList">{match.growthDirections.map((relation, directionIndex) => <li key={directionIndex}>
+                            <strong>{growthLabels[relation.direction]}</strong>
+                            <FrozenQuote source={relation.source} />
+                          </li>)}</ul>
+                        </div>}
                     </li>)}</ul>}
                     {reasons.length > 0 && <><p className="observationNote">{matched.length ? "其他设定未关联的原因：" : "本次尚未关联到可比较的冻结设定："}</p><ul className="observationReasons">{reasons.map((reason) => <li key={reason}>{reason}</li>)}</ul></>}
                     {!matched.length && <p className="observationNote">未关联的普通行为仍是观察记录，不会因此成为待复核线索或正式问题。</p>}
