@@ -62,6 +62,14 @@ function readableDate(value: string): string {
   return Number.isNaN(date.getTime()) ? "时间未记录" : date.toLocaleString("zh-CN");
 }
 
+function narrativeIdentityLabel(document: Pick<LibraryDocument, "narrative_context">): string {
+  const state = document.narrative_context?.resolution_state;
+  if (state === "confirmed") return "资料身份已确认";
+  if (state === "inferred") return "资料身份待确认（模型建议）";
+  if (state === "unresolved") return "资料身份待确认";
+  return "资料身份未记录";
+}
+
 export default function DocumentLibrary({ projectId, documents, loading, state: savedState, onStateChange, onCompare, readingPositions, readerOnly = false, exactDocument, exactDocumentInactive, onExactPreviewError, onPreview,
   sourceSearch, onSourceSearchChange, onRefreshSourceVersions }: Props) {
   const previewCallback = useRef(onPreview);
@@ -263,11 +271,11 @@ export default function DocumentLibrary({ projectId, documents, loading, state: 
             event.preventDefault();
             resetSelection({ appliedFilenameQuery: state.filenameQuery.trim() });
           }}>
-            <label htmlFor="library-filename-query">搜索文件名</label>
+            <label htmlFor="library-filename-query">按文件名找文稿</label>
             <div>
               <input id="library-filename-query" type="search" autoComplete="off" value={state.filenameQuery} maxLength={160}
-                disabled={!projectId || loading} onChange={(event) => update({ filenameQuery: event.target.value })} />
-              <button type="submit" disabled={!projectId || loading}>搜索</button>
+                aria-label="搜索文件名" disabled={!projectId || loading} onChange={(event) => update({ filenameQuery: event.target.value })} />
+              <button type="submit" disabled={!projectId || loading}>查找文稿</button>
             </div>
           </form>
           <div className="documentLibraryFilters">
@@ -351,11 +359,71 @@ export default function DocumentLibrary({ projectId, documents, loading, state: 
               }
             });
           }}>返回文稿目录</button>}
-          <h4 id={readerHeadingId} ref={readerHeading} tabIndex={-1}>{!loading && selected ? selected.name : "文稿阅读"}</h4>
+          <div className="documentLibraryReaderHeading">
+            <h4 id={readerHeadingId} ref={readerHeading} tabIndex={-1}>{!loading && selected ? selected.name : "文稿阅读"}</h4>
+            {!readerOnly && metadata && <div className="documentLibraryReaderStatus" aria-label="当前文稿版本与身份">
+              <span>v{metadata.version} · {metadata.active ? "当前版本" : "历史版本"}</span>
+              <span>{publicationLabel(metadata)}</span>
+              <span>{narrativeIdentityLabel(metadata)}</span>
+              {!readerOnly && metadataPlacement && <span>{metadataPlacement.activity}</span>}
+            </div>}
+          </div>
           {loading ? <p className="documentLibraryNotice" role="status">正在读取项目资料…</p>
             : !selected || (!hit && !pinned && !selectedGroup) ? <p className="documentLibraryNotice">选择文稿，阅读当前或历史版本。</p>
-            : <>
-              <div className="documentLibraryVersionPicker">
+            : <div className="documentLibraryReaderLayout">
+              <div className="documentLibraryReadingPane">
+                {!hit && <form className="documentLibraryTextSearch" onSubmit={(event) => {
+                  event.preventDefault();
+                  update({ appliedQuery: state.queryDraft.trim(), offset: 0 });
+                }}>
+                    <label htmlFor={readerQueryId}>在此版本中搜索原文</label>
+                  <div>
+                    <input id={readerQueryId} type="search" autoComplete="off" value={state.queryDraft} maxLength={PREVIEW_QUERY_LIMIT}
+                      aria-describedby={`${readerQueryId}-help`} onChange={(event) => update({ queryDraft: event.target.value })} />
+                    <button type="submit">查找</button>
+                    {(state.appliedQuery || state.queryDraft) && <button type="button" onClick={() => update({ queryDraft: "", appliedQuery: "", offset: 0 })}>清除</button>}
+                  </div>
+                  <p id={`${readerQueryId}-help`}>只查当前选中的版本，不区分大小写；结果保留原文行号。</p>
+                </form>}
+                {!currentReader || currentReader.status === "loading" ? <p className="documentLibraryNotice documentLibraryReadingStatus" role="status">正在读取 v{selected.version} 的{readerQuery ? "匹配原文" : "正文"}…</p>
+                  : currentReader.status === "error" ? <div className="documentLibraryError" role="alert">
+                    <p>{currentReader.error}</p>
+                    {pinned && <p>仍保留导入成功记录。只重读本次版本，不会重新上传或换成其他版本。</p>}
+                    <button type="button" onClick={() => setRetry((value) => value + 1)}>{pinned ? "重新读取本次导入版" : "重试读取"}</button>
+                  </div>
+                  : preview && <>
+                    <div className="documentLibraryReadingSummary" role="status">
+                      {preview.query ? `找到 ${preview.page.total} 行匹配原文` : `正文共 ${preview.document.line_count} 行`}
+                      {preview.lines.length > 0 && <span>本页原文第 {preview.lines[0].line_number}–{preview.lines[preview.lines.length - 1].line_number} 行</span>}
+                    </div>
+                    {preview.lines.length === 0 ? <div className="documentLibraryNotice">
+                      <p>{preview.page.total > 0 ? "这一页已没有原文。" : preview.query ? "此版本中没有匹配文字。修改搜索文字，或清除搜索阅读全部正文。" : "此版本保存的正文为空。"}</p>
+                      {readerOffset > 0 && <button type="button" onClick={() => updateReaderOffset(0)}>返回第一页</button>}
+                    </div> : <ol className="documentLibraryLines" ref={readerLines} tabIndex={0}
+                      onScroll={event => { if (readingPositions) {
+                        readingPositions.set(readingKey, event.currentTarget.scrollTop);
+                        if (readingPositions.size > 80) readingPositions.delete(readingPositions.keys().next().value!);
+                      } }} aria-label={preview.query ? "匹配原文与原始行号" : "正文与原始行号"}>
+                      {preview.lines.map((line) => <li key={line.line_number}
+                        data-source-hit-line={hit?.line_number === line.line_number ? line.line_number : undefined}>
+                        <span className="documentLibraryLineNumber" aria-label={`原文第 ${line.line_number} 行`}>{line.line_number}</span>
+                        <p>{hit?.line_number === line.line_number && <small className="projectSourceHitLabel">查找命中</small>}
+                          <LiteralText text={line.text} query={preview.query} /></p>
+                      </li>)}
+                    </ol>}
+                    {preview.page.total > 0 && <nav className="documentLibraryPagination documentLibraryBodyPagination" aria-label="原文分页">
+                      <p>{preview.query ? "匹配结果" : "原文"}第 {Math.min(preview.page.offset + 1, preview.page.total)}–{Math.min(preview.page.offset + preview.lines.length, preview.page.total)} 行，共 {preview.page.total} 行</p>
+                      <div>
+                        <button type="button" disabled={readerOffset === 0} onClick={() => updateReaderOffset(Math.max(0, readerOffset - PREVIEW_PAGE_SIZE))}>上一页原文</button>
+                        <span>{Math.floor(readerOffset / PREVIEW_PAGE_SIZE) + 1} / {Math.ceil(preview.page.total / PREVIEW_PAGE_SIZE)}</span>
+                        <button type="button" disabled={!preview.page.has_more} onClick={() => updateReaderOffset(readerOffset + PREVIEW_PAGE_SIZE)}>下一页原文</button>
+                      </div>
+                    </nav>}
+                  </>}
+              </div>
+              <aside className="documentLibraryInspector" aria-label="所选文稿版本与资料身份">
+                {!readerOnly && <h5>版本与资料身份</h5>}
+                <div className="documentLibraryVersionPicker">
                 {hit ? <p className="projectSourceSearchPinned">命中版本 v{hit.document_version} · 第 {hit.line_number} 行。此处读取查找时记录的版本。</p>
                   : selectedGroup && <label htmlFor="library-selected-version">阅读版本
                   <select id="library-selected-version" value={selected.id} onChange={(event) => {
@@ -372,70 +440,24 @@ export default function DocumentLibrary({ projectId, documents, loading, state: 
                   <button type="button" disabled={refreshingVersions} onClick={() => void refreshVersionsForComparison()}>
                     {refreshingVersions ? "正在刷新版本…" : "刷新版本以比较"}
                   </button>}
-              </div>
-              {outsideCatalogFilter && <p className="documentLibrarySourceNote" role="status">当前阅读的文件修订不符合目录筛选。这里仍可阅读同名文稿的各版，返回目录时保留筛选。</p>}
-              {refreshVersionsError && <p className="projectSourceSearchNotice" role="alert">{refreshVersionsError}</p>}
-              {metadata && <dl className="documentLibraryMetadata">
-                <div><dt>文件修订状态</dt><dd>v{metadata.version} · {metadata.active ? "当前版本（在用）" : "历史版本（仅阅读）"}</dd></div>
-                <div><dt>发布状态</dt><dd>{publicationLabel(metadata)}</dd></div>
-                <div><dt>资料类型</dt><dd>{documentRoles.find(([value]) => value === metadata.document_role)?.[1] || metadata.document_role}</dd></div>
-                {!readerOnly && metadataPlacement && <>
-                  <div><dt>活动标签</dt><dd>{metadataPlacement.activity}</dd></div>
-                  <div><dt>故事发布版本</dt><dd>{metadataPlacement.release}</dd></div>
-                </>}
-                <div><dt>保存时间</dt><dd>{readableDate(metadata.created_at)}</dd></div>
-                {preview && <div><dt>正文规模</dt><dd>{preview.document.char_count.toLocaleString("zh-CN")} 字符，{preview.document.line_count.toLocaleString("zh-CN")} 行</dd></div>}
-              </dl>}
-              {/\.docx$/i.test(selected.name) && <p className="documentLibrarySourceNote">这里阅读的是导入后保存的正文，不还原 Word 排版。</p>}
-              {!hit && <form className="documentLibraryTextSearch" onSubmit={(event) => {
-                event.preventDefault();
-                update({ appliedQuery: state.queryDraft.trim(), offset: 0 });
-              }}>
-                  <label htmlFor={readerQueryId}>在此版本中搜索原文</label>
-                <div>
-                  <input id={readerQueryId} type="search" autoComplete="off" value={state.queryDraft} maxLength={PREVIEW_QUERY_LIMIT}
-                    aria-describedby={`${readerQueryId}-help`} onChange={(event) => update({ queryDraft: event.target.value })} />
-                  <button type="submit">查找</button>
-                  {(state.appliedQuery || state.queryDraft) && <button type="button" onClick={() => update({ queryDraft: "", appliedQuery: "", offset: 0 })}>清除</button>}
                 </div>
-                <p id={`${readerQueryId}-help`}>按文字查找，不区分大小写；结果保留原文行号。</p>
-              </form>}
-              {!currentReader || currentReader.status === "loading" ? <p className="documentLibraryNotice documentLibraryReadingStatus" role="status">正在读取 v{selected.version} 的{readerQuery ? "匹配原文" : "正文"}…</p>
-                : currentReader.status === "error" ? <div className="documentLibraryError" role="alert">
-                  <p>{currentReader.error}</p>
-                  {pinned && <p>仍保留导入成功记录。只重读本次版本，不会重新上传或换成其他版本。</p>}
-                  <button type="button" onClick={() => setRetry((value) => value + 1)}>{pinned ? "重新读取本次导入版" : "重试读取"}</button>
-                </div>
-                : preview && <>
-                  <div className="documentLibraryReadingSummary" role="status">
-                    {preview.query ? `找到 ${preview.page.total} 行匹配原文` : `正文共 ${preview.document.line_count} 行`}
-                    {preview.lines.length > 0 && <span>本页原文第 {preview.lines[0].line_number}–{preview.lines[preview.lines.length - 1].line_number} 行</span>}
-                  </div>
-                  {preview.lines.length === 0 ? <div className="documentLibraryNotice">
-                    <p>{preview.page.total > 0 ? "这一页已没有原文。" : preview.query ? "此版本中没有匹配文字。修改搜索文字，或清除搜索阅读全部正文。" : "此版本保存的正文为空。"}</p>
-                    {readerOffset > 0 && <button type="button" onClick={() => updateReaderOffset(0)}>返回第一页</button>}
-                  </div> : <ol className="documentLibraryLines" ref={readerLines} tabIndex={0}
-                    onScroll={event => { if (readingPositions) {
-                      readingPositions.set(readingKey, event.currentTarget.scrollTop);
-                      if (readingPositions.size > 80) readingPositions.delete(readingPositions.keys().next().value!);
-                    } }} aria-label={preview.query ? "匹配原文与原始行号" : "正文与原始行号"}>
-                    {preview.lines.map((line) => <li key={line.line_number}
-                      data-source-hit-line={hit?.line_number === line.line_number ? line.line_number : undefined}>
-                      <span className="documentLibraryLineNumber" aria-label={`原文第 ${line.line_number} 行`}>{line.line_number}</span>
-                      <p>{hit?.line_number === line.line_number && <small className="projectSourceHitLabel">查找命中</small>}
-                        <LiteralText text={line.text} query={preview.query} /></p>
-                    </li>)}
-                  </ol>}
-                  {preview.page.total > 0 && <nav className="documentLibraryPagination documentLibraryBodyPagination" aria-label="原文分页">
-                    <p>{preview.query ? "匹配结果" : "原文"}第 {Math.min(preview.page.offset + 1, preview.page.total)}–{Math.min(preview.page.offset + preview.lines.length, preview.page.total)} 行，共 {preview.page.total} 行</p>
-                    <div>
-                      <button type="button" disabled={readerOffset === 0} onClick={() => updateReaderOffset(Math.max(0, readerOffset - PREVIEW_PAGE_SIZE))}>上一页原文</button>
-                      <span>{Math.floor(readerOffset / PREVIEW_PAGE_SIZE) + 1} / {Math.ceil(preview.page.total / PREVIEW_PAGE_SIZE)}</span>
-                      <button type="button" disabled={!preview.page.has_more} onClick={() => updateReaderOffset(readerOffset + PREVIEW_PAGE_SIZE)}>下一页原文</button>
-                    </div>
-                  </nav>}
-                </>}
-            </>}
+                {outsideCatalogFilter && <p className="documentLibrarySourceNote" role="status">当前阅读的文件修订不符合目录筛选。这里仍可阅读同名文稿的各版，返回目录时保留筛选。</p>}
+                {refreshVersionsError && <p className="projectSourceSearchNotice" role="alert">{refreshVersionsError}</p>}
+                {metadata && <dl className="documentLibraryMetadata">
+                  <div><dt>文件修订状态</dt><dd>v{metadata.version} · {metadata.active ? "当前版本（在用）" : "历史版本（仅阅读）"}</dd></div>
+                  <div><dt>发布状态</dt><dd>{publicationLabel(metadata)}</dd></div>
+                  <div><dt>资料类型</dt><dd>{documentRoles.find(([value]) => value === metadata.document_role)?.[1] || metadata.document_role}</dd></div>
+                  <div><dt>资料身份</dt><dd>{narrativeIdentityLabel(metadata)}</dd></div>
+                  {!readerOnly && metadataPlacement && <>
+                    <div><dt>活动标签</dt><dd>{metadataPlacement.activity}</dd></div>
+                    <div><dt>故事发布版本</dt><dd>{metadataPlacement.release}</dd></div>
+                  </>}
+                  <div><dt>保存时间</dt><dd>{readableDate(metadata.created_at)}</dd></div>
+                  {preview && <div><dt>正文规模</dt><dd>{preview.document.char_count.toLocaleString("zh-CN")} 字符，{preview.document.line_count.toLocaleString("zh-CN")} 行</dd></div>}
+                </dl>}
+                {/\.docx$/i.test(selected.name) && <p className="documentLibrarySourceNote">这里阅读的是导入后保存的正文，不还原 Word 排版。</p>}
+              </aside>
+            </div>}
         </section>
       </div>
     </section>
