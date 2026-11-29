@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   normalizeJourneyList, normalizeJourneyDetail, itemJourneysPath, itemJourneyPath,
-  journeyRoute, journeySearch, journeyEventLabel, journeyKindNames,
+  journeyRoute, journeySearch, journeyEventLabel, journeyKindNames, journeyCatalogView,
 } from "../src/features/item-journey/itemJourneyModel.ts";
 
 const item = { key: "ij_copper", name: "铜钥匙", story_scope: "渡口篇", record_count: 2, issue_ids: [] };
@@ -39,6 +39,62 @@ test("zero-issue catalogue keeps the server scope/grouping and real page totals"
   assert.equal(value.items.length, 2); assert.equal(value.page.total, 62);
   assert.deepEqual(value.items.map(i => i.story_scope), ["渡口篇", "另一支线"]);
   assert.deepEqual(value.items[0].issue_ids, []);
+});
+
+const mixedProof = { status: "verified", source_verified_records: 2, source_unavailable_records: 0, semantic_verified_records: 1,
+  pending_records: 1, unchecked_records: 0, formal_issue_count: 0, formal_link_count: 0 };
+function classified(view = "verified", verification = mixedProof) {
+  const raw = list();
+  raw.items[0].verification = structuredClone(verification);
+  raw.view = view;
+  raw.classification_counts = { verified: 3, pending: 2, unassessed: 1 };
+  raw.coverage = { ...raw.coverage, truncated: true, checked_records: 2, max_checked_records: 100, formal_issues_truncated: false };
+  return raw;
+}
+
+test("browsing, searching all original names and the formal shortcut preserve separate scopes", () => {
+  assert.equal(journeyCatalogView("verified", "", null), "verified");
+  assert.equal(journeyCatalogView("pending", "  ", null), "pending");
+  assert.equal(journeyCatalogView("verified", "长个原名", null), "all");
+  assert.equal(journeyCatalogView("verified", "", "issue"), "all");
+  assert.equal(journeyCatalogView("pending", "", "issue"), "all");
+  const url = new URL(itemJourneysPath("run", " 原名称 ", 0, "issue-1", "all"), "https://example.test");
+  assert.deepEqual([...url.searchParams.entries()], [["q", "原名称"], ["offset", "0"], ["limit", "30"], ["issue_id", "issue-1"], ["view", "all"]]);
+  assert.equal(normalizeJourneyList(list(), "project", "run", 0, "verified").view, undefined);
+});
+
+test("catalogue distinguishes each proof axis without treating a formal link, original excerpt or mixed group as all verified", () => {
+  const evidence = normalizeJourneyList(classified(), "project", "run", 0, "verified").items[0].verification;
+  assert.equal(evidence.source_verified_records, 2);
+  assert.equal(evidence.semantic_verified_records, 1);
+  assert.equal(evidence.pending_records, 1);
+  const weakLink = { ...mixedProof, status: "pending", source_verified_records: 1, source_unavailable_records: 1,
+    semantic_verified_records: 0, pending_records: 2, formal_link_count: 1 };
+  const issue = normalizeJourneyList(classified("all", weakLink), "project", "run", 0, "all").items[0];
+  assert.equal(issue.verification.formal_link_count, 1);
+  assert.equal(issue.verification.formal_issue_count, 0);
+  const partial = { ...weakLink, status: "unassessed", source_verified_records: 0, pending_records: 1, unchecked_records: 1 };
+  const value = normalizeJourneyList(classified("pending", partial), "project", "run", 0, "pending");
+  assert.equal(value.items[0].verification.status, "unassessed");
+  assert.equal(value.classification_counts.unassessed, 1);
+  assert.equal(value.coverage.truncated, true);
+});
+
+test("a wrong-view classification or guessed upgrade fails closed instead of becoming empty search results", () => {
+  assert.throws(() => normalizeJourneyList(classified(), "project", "run", 0, "pending"), TypeError);
+  for (const mutate of [
+    v => v.items[0].verification.status = "unassessed",
+    v => v.items[0].verification.semantic_verified_records = 3,
+    v => v.items[0].verification.formal_issue_count = 1,
+    v => delete v.items[0].verification,
+    v => delete v.classification_counts,
+    v => v.classification_counts.pending = -1,
+    v => v.coverage.formal_issues_truncated = "unknown",
+  ]) {
+    const raw = classified(); mutate(raw);
+    assert.throws(() => normalizeJourneyList(raw, "project", "run", 0, "verified"), TypeError);
+  }
+  assert.throws(() => normalizeJourneyList(classified("pending"), "project", "run", 0, "pending"), TypeError);
 });
 
 test("project/run/item and pagination mismatches fail closed before display", () => {

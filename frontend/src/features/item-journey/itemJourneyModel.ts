@@ -1,6 +1,20 @@
 import type { Evidence } from "../../types/visualization.ts";
 
-export type JourneyItem = { key: string; name: string; story_scope: string; record_count: number; issue_ids: string[] };
+export type JourneyCatalogView = "verified" | "pending" | "all";
+export type JourneyBrowseView = Exclude<JourneyCatalogView, "all">;
+type JourneyClassification = "verified" | "pending" | "unassessed";
+type JourneyVerification = {
+  status: JourneyClassification;
+  source_verified_records: number;
+  source_unavailable_records: number;
+  semantic_verified_records: number;
+  pending_records: number;
+  unchecked_records: number;
+  formal_issue_count: number;
+  formal_link_count: number;
+};
+export type JourneyItem = { key: string; name: string; story_scope: string; record_count: number; issue_ids: string[];
+  verification?: JourneyVerification };
 export type JourneyEvidence = { record_id: string; evidence: Evidence | null; document_version: number | null };
 export type JourneyEvent = JourneyEvidence & {
   kind: "observed_possession" | "custody" | "transfer" | "retained_custody" | "uses" | "legacy";
@@ -10,8 +24,10 @@ export type JourneyEvent = JourneyEvidence & {
   source_status: "verified" | "unavailable"; semantic_status: "supported" | "unverified";
 };
 export type JourneyPage = { offset: number; limit: number; total: number; has_more: boolean };
+type JourneyCatalogCoverage = { scanned_records: number; total_records: number; truncated: boolean;
+  checked_records?: number; max_checked_records?: number; formal_issues_truncated?: boolean };
 export type JourneyList = { schema_version: "item-journey-v1"; run_id: string; project_id: string; items: JourneyItem[]; page: JourneyPage;
-  coverage: { scanned_records: number; total_records: number; truncated: boolean } };
+  view?: JourneyCatalogView; classification_counts?: Record<JourneyClassification, number>; coverage: JourneyCatalogCoverage };
 export type JourneyDetail = { schema_version: "item-journey-v1"; run_id: string; project_id: string; item: JourneyItem;
   summary: { status: "ordered_evidence" | "partial" | "unavailable"; text: string; latest_record_ids: string[] };
   events: JourneyPage & { items: JourneyEvent[] };
@@ -34,20 +50,49 @@ function validEvidence(value: JourneyEvidence): boolean {
   return !!value && typeof value.record_id === "string" && (value.document_version === null || count(value.document_version) && value.document_version > 0) &&
     (e === null || !!e && typeof e.document_id === "string" && typeof e.document_name === "string" && typeof e.text === "string" && count(e.line_start) && e.line_start > 0 && count(e.line_end) && e.line_end >= e.line_start);
 }
-export function itemJourneysPath(runId: string, query = "", offset = 0, issueId: string | null = null): string {
+export function journeyCatalogView(browse: JourneyBrowseView, query: string, issueId: string | null): JourneyCatalogView {
+  return query.trim() || issueId ? "all" : browse;
+}
+export function itemJourneysPath(runId: string, query = "", offset = 0, issueId: string | null = null, view?: JourneyCatalogView): string {
   const params = new URLSearchParams({ q: query.trim(), offset: String(offset), limit: String(ITEM_PAGE_SIZE) });
   if (issueId) params.set("issue_id", issueId);
+  if (view) params.set("view", view);
   return `/api/v1/analysis-runs/${encodeURIComponent(runId)}/item-journeys?${params}`;
 }
 export function itemJourneyPath(runId: string, itemKey: string, offset = 0): string {
   return `/api/v1/analysis-runs/${encodeURIComponent(runId)}/item-journeys/${encodeURIComponent(itemKey)}?offset=${offset}&limit=${EVENT_PAGE_SIZE}`;
 }
-export function normalizeJourneyList(raw: unknown, projectId: string, runId: string, offset: number): JourneyList {
+export function normalizeJourneyList(raw: unknown, projectId: string, runId: string, offset: number, requestedView?: JourneyCatalogView): JourneyList {
   const value = raw as JourneyList;
   if (!value || value.schema_version !== "item-journey-v1" || value.project_id !== projectId || value.run_id !== runId || !Array.isArray(value.items) ||
     !value.items.every(validItem) || !validPage(value.page, offset, ITEM_PAGE_SIZE, value.items.length) || !value.coverage ||
     !count(value.coverage.scanned_records) || !count(value.coverage.total_records) || typeof value.coverage.truncated !== "boolean") throw new TypeError("物品目录与所选报告不一致。");
+  const { coverage, classification_counts: counts, view } = value;
+  const hasClassification = view !== undefined || counts !== undefined ||
+    value.items.some(item => item.verification !== undefined) ||
+    coverage.checked_records !== undefined || coverage.max_checked_records !== undefined || coverage.formal_issues_truncated !== undefined;
+  if (!hasClassification) return value; // Older endpoints may ignore the view; do not guess any classifications.
+  if (!view || !["verified", "pending", "all"].includes(view) || (requestedView && requestedView !== view) ||
+    !counts || ![counts.verified, counts.pending, counts.unassessed].every(count) ||
+    !count(coverage.checked_records) || !count(coverage.max_checked_records) ||
+    coverage.checked_records > coverage.max_checked_records ||
+    typeof coverage.formal_issues_truncated !== "boolean" ||
+    !value.items.every(item => validVerification(item, view))) {
+    throw new TypeError("物品目录的核对范围与所选报告不一致。");
+  }
   return value;
+}
+function validVerification(item: JourneyItem, view: JourneyCatalogView): boolean {
+  const evidence = item.verification;
+  if (!evidence || !["verified", "pending", "unassessed"].includes(evidence.status) ||
+    ![evidence.source_verified_records, evidence.source_unavailable_records, evidence.semantic_verified_records,
+      evidence.pending_records, evidence.unchecked_records].every(n => count(n) && n <= item.record_count) ||
+    !count(evidence.formal_issue_count) || !count(evidence.formal_link_count) ||
+    evidence.semantic_verified_records > evidence.source_verified_records ||
+    evidence.formal_issue_count > evidence.formal_link_count) return false;
+  const validated = evidence.semantic_verified_records > 0 || evidence.formal_issue_count > 0;
+  return (evidence.status === "verified") === validated &&
+    (view === "all" || (view === "verified" ? validated : !validated));
 }
 export function normalizeJourneyDetail(raw: unknown, projectId: string, runId: string, key: string, offset: number): JourneyDetail {
   const value = raw as JourneyDetail;

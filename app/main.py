@@ -7495,6 +7495,7 @@ def get_item_journeys(
     issue_id: Annotated[str | None, Query(min_length=1, max_length=200)] = None,
     offset: Annotated[int, Query(ge=0)] = 0,
     limit: Annotated[int, Query(ge=1, le=100)] = 30,
+    view: Literal["verified", "pending", "all"] | None = None,
     context: AuthContext = Depends(get_auth_context),
 ) -> dict:
     from .item_journey import ItemJourneyNotFound, list_item_journeys
@@ -7504,7 +7505,7 @@ def get_item_journeys(
         if run is None:
             raise HTTPException(404, "分析任务不存在", headers={"Cache-Control": "no-store"})
         try:
-            return list_item_journeys(db, run, q=q, issue_id=issue_id, offset=offset, limit=limit)
+            return list_item_journeys(db, run, q=q, issue_id=issue_id, offset=offset, limit=limit, view=view)
         except ItemJourneyNotFound:
             raise HTTPException(404, "物品历程不存在", headers={"Cache-Control": "no-store"}) from None
 

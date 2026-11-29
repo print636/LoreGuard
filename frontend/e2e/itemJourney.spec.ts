@@ -76,7 +76,7 @@ test("物品问题直达实际关联项，搜索空结果不冒充无交接",asy
  const state=await fixture(page,true);await page.goto(`/app/projects/${project}/runs/${runId}/report`);
  await page.getByRole("button",{name:"查看相关物品去向",exact:true}).click();
  await expect(page).toHaveURL(/view=items&item=ij_key&item_issue=item-issue/);await expect(page.getByRole("region",{name:"所选物品历程"})).toContainText("许岩将铜钥匙交给陈蔚");
- await page.getByRole("button",{name:"查看全部物品",exact:true}).click();await page.getByRole("searchbox",{name:"查找物品"}).fill("不存在的名称");await page.getByRole("button",{name:"查找",exact:true}).click();
+ await page.getByRole("button",{name:"返回物品目录",exact:true}).click();await page.getByRole("searchbox",{name:"查找物品"}).fill("不存在的名称");await page.getByRole("button",{name:"查找",exact:true}).click();
  await expect(page.getByRole("region",{name:"物品目录"})).toContainText("未找到匹配物品，可换个原文名称查找");expect(state.writes).toEqual([]);expect(state.unexpected).toEqual([]);
 });
 

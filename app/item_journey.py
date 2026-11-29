@@ -5,7 +5,10 @@ attestation at that event, never a claim about continuous or present ownership.
 """
 from __future__ import annotations
 
-from sqlalchemy import func, select
+from collections import Counter, defaultdict
+from hashlib import sha256
+
+from sqlalchemy import LargeBinary, cast, func, select
 
 from .db import (AnalysisDiagnosticRow, AnalysisRecordRow, AnalysisRunInputContextRow,
                  AnalysisRunInputRow, IssueRow)
@@ -14,15 +17,20 @@ from .narrative_relations import _absolute, _clock, compare_time_points
 from .narrative_time_scope import TIME_SCOPE_REFS_KEY, TIME_SCOPE_SCHEMA, member_matches
 from .narrative_time_scope_storage import time_scope_storage_payload
 from .projections import record_sort_key
-from .report_evidence_preview import EvidencePreviewUnavailable, _reference, _verified_lines
+from .report_evidence_preview import EvidencePreviewUnavailable, _identity, _reference, _verified_lines
 from .rules import _scopes_compatible
 from .semantic_quality import document_context_has_noncanonical_frame, eligible_for_deterministic_rules
 from .semantic_state import SEMANTIC_STATE_REFS_KEY, SEMANTIC_STATE_SCHEMA, digest
-from .semantic_state_storage import semantic_state_storage_payload
+from .semantic_state_storage import _build_semantic_state_receipt, semantic_state_storage_payload
 
 
 SCHEMA = "item-journey-v1"
 MAX_CATALOG_RECORDS = 10_000
+MAX_CATALOG_CHECKED_RECORDS = 512
+MAX_CATALOG_FORMAL_ISSUES = 256
+MAX_CATALOG_FORMAL_POINTERS = 12
+MAX_CATALOG_SOURCE_DOCUMENTS = 96
+MAX_CATALOG_SOURCE_BYTES = 4 * 1024 * 1024
 MAX_JOURNEY_RECORDS = 200
 MAX_SCOPE_RECORDS = 128
 
@@ -85,8 +93,11 @@ def _item(run, group, rows, issues):
                 issue_ids=[issue.id for issue in issues if _issue_matches(issue, name, rows)])
 
 
-def list_item_journeys(db, run, *, q="", issue_id=None, offset=0, limit=30):
+def list_item_journeys(db, run, *, q="", issue_id=None, offset=0, limit=30, view=None):
     groups, total, scanned = _catalog(db, run)
+    if view is not None:
+        return _classified_catalog(db, run, groups, total, scanned, q=q, issue_id=issue_id,
+                                   offset=offset, limit=limit, view=view)
     query = select(IssueRow).where(IssueRow.run_id == run.id, IssueRow.category == "item_ownership")
     issues = list(db.scalars(query).all())
     if issue_id is not None and not any(row.id == issue_id for row in issues):
@@ -100,6 +111,193 @@ def list_item_journeys(db, run, *, q="", issue_id=None, offset=0, limit=30):
                 items=items[offset:offset + limit],
                 page=dict(offset=offset, limit=limit, total=len(items), has_more=offset + limit < len(items)),
                 coverage=dict(scanned_records=scanned, total_records=total, truncated=total > scanned))
+
+
+def _formal_catalog_links(db, run, groups, issue_id):
+    if not groups and issue_id is None:
+        return {}, {}, False
+    query = select(IssueRow).where(IssueRow.run_id == run.id, IssueRow.category == "item_ownership",
+                                   IssueRow.report_class == "formal")
+    if issue_id is not None:
+        selected = db.scalar(query.where(IssueRow.id == issue_id))
+        if selected is None:
+            raise ItemJourneyNotFound
+        issues, truncated = [selected], False
+    else:
+        issues = list(db.scalars(query.order_by(IssueRow.id).limit(MAX_CATALOG_FORMAL_ISSUES + 1)).all())
+        truncated = len(issues) > MAX_CATALOG_FORMAL_ISSUES
+        issues = issues[:MAX_CATALOG_FORMAL_ISSUES]
+    indexed = defaultdict(list)
+    for issue in issues:
+        extra = issue.extra if isinstance(issue.extra, dict) else {}
+        name = extra.get("item")
+        if not isinstance(name, str) or not isinstance(issue.evidence, list):
+            continue
+        # This projection reuses ordinary same-run pointers, and does not
+        # resolve special cross-report confirmed-trait evidence by its text.
+        ordinary = extra.get("confirmed_candidate_id") is None and extra.get("evidence_binding") is None
+        if len(issue.evidence) > MAX_CATALOG_FORMAL_POINTERS:  # The ordinary reader addresses indices 0 through 11.
+            truncated = True
+        for span in issue.evidence[:MAX_CATALOG_FORMAL_POINTERS]:
+            try:
+                identity = _identity(_reference(span))
+            except EvidencePreviewUnavailable:
+                continue
+            indexed[(name, identity)].append((issue.id, ordinary, span))
+    links, ordinary_links = defaultdict(set), defaultdict(set)
+    if indexed:
+        for (name, _), records in groups.items():
+            for row in records:
+                try:
+                    identity = _identity(_reference(row.evidence))
+                except EvidencePreviewUnavailable:
+                    continue
+                for key, can_verify, raw in indexed.get((name, identity), ()):
+                    if row.evidence == raw:
+                        links[row.id].add(key)
+                        if can_verify:
+                            ordinary_links[row.id].add(key)
+    return links, ordinary_links, truncated
+
+
+def _catalog_sources(db, run, references):
+    # Limit transfer by bytes before selecting any snapshot bodies, including
+    # SQLite text with embedded NULs. No current document or whole report read.
+    ids = list(dict.fromkeys(ref["document_id"] for ref in references.values()))
+    if not ids:
+        return {}, set()
+    column = AnalysisRunInputRow.content
+    byte_length = (func.length(cast(column, LargeBinary)) if db.get_bind().dialect.name == "sqlite"
+                   else func.octet_length(column))
+    sizes = dict(db.execute(select(AnalysisRunInputRow.document_id, byte_length).where(
+        AnalysisRunInputRow.run_id == run.id, AnalysisRunInputRow.document_id.in_(ids),
+    )).all())
+    admitted, unchecked = [], set()
+    remaining = MAX_CATALOG_SOURCE_BYTES
+    for doc_id in ids:
+        size = sizes.get(doc_id)
+        if size is None:
+            continue  # A missing frozen source is checked and unavailable.
+        if type(size) is not int or size < 0 or size > remaining or len(admitted) >= MAX_CATALOG_SOURCE_DOCUMENTS:
+            unchecked.add(doc_id)
+            continue
+        admitted.append(doc_id)
+        remaining -= size
+    if not admitted:
+        return {}, unchecked
+    rows = db.execute(select(AnalysisRunInputRow, AnalysisRunInputContextRow).outerjoin(
+        AnalysisRunInputContextRow, AnalysisRunInputContextRow.input_id == AnalysisRunInputRow.id,
+    ).where(AnalysisRunInputRow.run_id == run.id, AnalysisRunInputRow.document_id.in_(admitted))).all()
+    verified = {}
+    for source, context in rows:
+        try:
+            if (type(source.document_version) is not int or source.document_version < 1
+                    or sha256(source.content.encode("utf-8")).hexdigest() != source.content_sha256):
+                continue
+            verified[source.document_id] = (source, context, source.content.splitlines())
+        except (UnicodeError, AttributeError):
+            continue
+    return verified, unchecked
+
+
+def _verified_catalog_record(run, record, reference, source_data, state_ref):
+    """Return readability, scope binding and semantic proof as distinct facts."""
+    if reference is None or source_data is None:
+        return False, False, False
+    source, context, lines = source_data
+    first, last = reference["line_start"], reference["line_end"]
+    if source.document_name != reference["document_name"] or last > len(lines):
+        return False, False, False
+    text = "\n".join(lines[first - 1:last])
+    if reference["text"] not in (text, text.strip()):
+        return False, False, False
+    compatible_scope = context is None or all(getattr(context, key) is None or record.attrs.get(key) == getattr(context, key)
+                                              for key in ("document_role", "story_scope"))
+    if not compatible_scope or not isinstance(state_ref, dict):
+        return True, compatible_scope, False
+    try:
+        # The existing noncanonical-frame check reads the evidence and at
+        # most its two preceding lines. Sending that equivalent slice avoids
+        # splitting the complete source once for every record.
+        prior = max(0, first - 3)
+        frame_text = "\n".join(lines[prior:last])
+        if frame_text.endswith("\n") or lines[last - 1] == "":
+            frame_text += "\n"
+        candidate = ParsedDirective(kind=record.kind, attrs=record.attrs, evidence=reference,
+            semantic_state=state_ref["binding"],
+            noncanonical_frame=document_context_has_noncanonical_frame(frame_text, first - prior, last - prior))
+        rebuilt = _build_semantic_state_receipt(run=run, record=record, directive=candidate, source=source,
+                                               context=context, verified_source_lines=lines)
+        return True, True, rebuilt == state_ref and eligible_for_deterministic_rules(candidate)
+    except (ValueError, TypeError, KeyError, AttributeError, IndexError):
+        return True, True, False
+
+
+def _classified_catalog(db, run, groups, total, scanned, *, q, issue_id, offset, limit, view):
+    query = q.casefold()
+    groups = {key: rows for key, rows in groups.items() if query in key[0].casefold()}
+    links, ordinary_links, formal_truncated = _formal_catalog_links(db, run, groups, issue_id)
+    if issue_id is not None:
+        groups = {key: rows for key, rows in groups.items() if any(row.id in links for row in rows)}
+    diagnostic = db.get(AnalysisDiagnosticRow, run.id) if groups else None
+    payload = diagnostic.payload if diagnostic and isinstance(diagnostic.payload, dict) else {}
+    state_refs = _receipts(payload, SEMANTIC_STATE_REFS_KEY, SEMANTIC_STATE_SCHEMA)
+    # Make the same bounded plan for every view (including repeat pagination).
+    candidates = sorted((row for rows in groups.values() for row in rows),
+                        key=lambda row: (row.id not in ordinary_links, row.id not in state_refs, row.id))[:MAX_CATALOG_CHECKED_RECORDS]
+    refs = {}
+    for row in candidates:
+        try:
+            refs[row.id] = _reference(row.evidence)
+        except EvidencePreviewUnavailable:
+            pass  # Checked, but there is no readable source pointer.
+    sources, unscanned_sources = _catalog_sources(db, run, refs)
+    status = {}
+    for row in candidates:
+        ref = refs.get(row.id)
+        doc_id = ref["document_id"] if ref else None
+        if doc_id in unscanned_sources:
+            continue
+        status[row.id] = _verified_catalog_record(run, row, ref, sources.get(doc_id), state_refs.get(row.id))
+
+    truncated = total > scanned or formal_truncated or len(status) < sum(map(len, groups.values()))
+    counts = Counter(verified=0, pending=0, unassessed=0)
+    items = []
+    for (name, scope), records in groups.items():
+        related_ids = set()
+        formal_ids = set()
+        checked = source_verified = semantic_verified = 0
+        for row in records:
+            related_ids.update(links.get(row.id, ()))
+            result = status.get(row.id)
+            if result is None:
+                continue
+            checked += 1
+            readable, scope_bound, semantic = result
+            source_verified += readable
+            semantic_verified += semantic
+            if readable and scope_bound:
+                formal_ids.update(ordinary_links.get(row.id, ()))
+        unchecked = len(records) - checked
+        classification = ("verified" if formal_ids or semantic_verified else
+                          "unassessed" if unchecked or total > scanned or formal_truncated else "pending")
+        counts[classification] += 1
+        if (view == "all" or view == "verified" and classification == "verified"
+                or view == "pending" and classification != "verified"):
+            items.append(dict(key=_key(run.id, name, scope), name=name, story_scope=scope, record_count=len(records),
+                              issue_ids=sorted(related_ids), verification=dict(
+                                  status=classification, source_verified_records=source_verified,
+                                  source_unavailable_records=checked-source_verified,
+                                  semantic_verified_records=semantic_verified, pending_records=checked-semantic_verified,
+                                  unchecked_records=unchecked, formal_link_count=len(related_ids), formal_issue_count=len(formal_ids),
+                              )))
+    items.sort(key=lambda item: (item["name"].casefold(), item["story_scope"], item["key"]))
+    return dict(schema_version=SCHEMA, run_id=run.id, project_id=run.project_id, view=view,
+                classification_counts=dict(counts), items=items[offset:offset + limit],
+                page=dict(offset=offset, limit=limit, total=len(items), has_more=offset+limit < len(items)),
+                coverage=dict(scanned_records=scanned, total_records=total, truncated=truncated,
+                              checked_records=len(status), max_checked_records=MAX_CATALOG_CHECKED_RECORDS,
+                              formal_issues_truncated=formal_truncated))
 
 
 def _receipts(payload, key, schema):

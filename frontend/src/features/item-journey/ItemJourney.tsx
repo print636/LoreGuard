@@ -6,8 +6,8 @@ import { MaterialImpactPanel } from "../material-impact/MaterialImpact";
 import { revealWorkbenchTarget } from "../workbench/revealTarget";
 import {
   EVENT_PAGE_SIZE, ITEM_PAGE_SIZE, itemJourneysPath, itemJourneyPath, journeyEventLabel, journeyKindNames,
-  journeyRoute, journeySearch, normalizeJourneyList, normalizeJourneyDetail,
-  type JourneyList, type JourneyDetail, type JourneyEvidence, type JourneyEvent,
+  journeyRoute, journeySearch, journeyCatalogView, normalizeJourneyList, normalizeJourneyDetail,
+  type JourneyBrowseView, type JourneyList, type JourneyDetail, type JourneyEvidence, type JourneyEvent, type JourneyItem,
 } from "./itemJourneyModel";
 import "./item-journey.css";
 
@@ -135,6 +135,22 @@ function JourneyDetailView({ projectId, runId, itemKey, focusTrigger }: { projec
   </section>;
 }
 
+function ItemVerification({ item }: { item: JourneyItem }) {
+  const proof = item.verification;
+  if (!proof) return null;
+  const mixed = proof.status === "verified" &&
+    (proof.pending_records > 0 || proof.unchecked_records > 0 || proof.formal_link_count > proof.formal_issue_count);
+  return <>
+    <small className={proof.status === "verified" ? "itemProofVerified" : "itemJourneyWarning"}>
+      {proof.status === "verified" ? (mixed ? "有可核依据 · 仍有内容待核" : "有可核依据")
+        : proof.status === "pending" ? "待核物品" : "尚未核完"}
+    </small>
+    <small>原文可核 {proof.source_verified_records} 条{proof.source_unavailable_records > 0 ? ` · 原文未能核实 ${proof.source_unavailable_records} 条` : ""}</small>
+    <small>含义可核 {proof.semantic_verified_records} 条{proof.pending_records > 0 ? ` · 含义待核 ${proof.pending_records} 条` : ""}{proof.unchecked_records > 0 ? ` · 尚未核查 ${proof.unchecked_records} 条` : ""}</small>
+    {proof.formal_link_count > 0 && <small>关联正式问题 {proof.formal_link_count} 项 · 引文已核 {proof.formal_issue_count} 项</small>}
+  </>;
+}
+
 export default function ItemJourney({ projectId, runId, status, createdAt, search, refreshKey, onRouteChange, onChooseRun }: {
   projectId: string; runId: string; status: string | undefined; createdAt: string | undefined; search: string; refreshKey: unknown;
   onRouteChange: (search: string, replace?: boolean) => void; onChooseRun: () => void;
@@ -143,11 +159,23 @@ export default function ItemJourney({ projectId, runId, status, createdAt, searc
   const [query, setQuery] = useState("");
   const [applied, setApplied] = useState("");
   const [offset, setOffset] = useState(0);
+  const [browse, setBrowse] = useState<JourneyBrowseView>("verified");
+  const queryInput = useRef<HTMLInputElement>(null);
   const selectionTrigger = useRef<HTMLElement | null>(null);
   const enabled = !!projectId && !!runId && status === "completed";
-  const model = useJourneyRequest<JourneyList>(enabled ? itemJourneysPath(runId, applied, offset, selected.issue) : null, projectId,
-    raw => normalizeJourneyList(raw, projectId, runId, offset));
+  const scope = journeyCatalogView(browse, applied, selected.issue);
+  const model = useJourneyRequest<JourneyList>(enabled ? itemJourneysPath(runId, applied, offset, selected.issue, scope) : null, projectId,
+    raw => normalizeJourneyList(raw, projectId, runId, offset, scope));
   const list = model.value;
+  const counts = list?.classification_counts;
+  const partial = Boolean(list?.coverage.truncated || list?.coverage.formal_issues_truncated || counts?.unassessed);
+  const legacy = Boolean(list && !list.view);
+  function clearSearch() {
+    setQuery(""); setApplied(""); setOffset(0);
+  }
+  function setScope(next: JourneyBrowseView) {
+    setOffset(0); setBrowse(next);
+  }
   useEffect(() => {
     if (selected.issue && !selected.item && list?.items.length === 1 && !list.page.has_more) onRouteChange(journeySearch(list.items[0].key, selected.issue), true);
   }, [selected.issue, selected.item, list]);
@@ -158,13 +186,29 @@ export default function ItemJourney({ projectId, runId, status, createdAt, searc
       <MaterialImpactPanel projectId={projectId} runId={runId} refreshKey={refreshKey} />
       <div className="itemJourneyWorkspace">
         <section className="itemJourneyCatalog" aria-label="物品目录"><h3>选择物品</h3>
-          <form onSubmit={event => { event.preventDefault(); setOffset(0); setApplied(query.trim()); }}><label>查找物品<input type="search" maxLength={100} value={query} onChange={event => setQuery(event.target.value)} /></label><button type="submit">查找</button></form>
-          <p>按所引物品名称和故事范围分组；同名记录不自动证明是同一件实物。</p>
-          {selected.issue && <p>仅查看这个问题关联的物品。<button type="button" onClick={() => { setOffset(0); onRouteChange(journeySearch(null)); }}>查看全部物品</button></p>}
+          <form onSubmit={event => { event.preventDefault(); setOffset(0); setApplied(query.trim()); }}><label>查找物品<input ref={queryInput} type="search" maxLength={100} value={query} onChange={event => setQuery(event.target.value)} /></label><button type="submit">查找</button></form>
+          <p>按原名和故事范围分组，同名不等于同一件实物。按名称查找时也会查待核物品。</p>
+          {selected.issue && <p>仅查看这个问题关联的物品。<button type="button" onClick={() => { clearSearch(); setBrowse("verified"); onRouteChange(journeySearch(null)); }}>返回物品目录</button></p>}
+          {applied ? <div className="itemJourneyCatalogModes">
+            <p role="status">{selected.issue ? "在这个问题关联的物品中按原名查找，也包含待核物品。" : "按原名查找，包含有可核依据和待核物品。"}</p>
+            <button type="button" onClick={() => { clearSearch(); queryInput.current?.focus(); }}>结束查找</button>
+          </div> : !selected.issue && !legacy && <div className="itemJourneyCatalogModes" role="group" aria-label="目录中的物品">
+            <button type="button" aria-pressed={browse === "verified"} onClick={() => setScope("verified")}>有可核依据</button>
+            <button type="button" aria-pressed={browse === "pending"} onClick={() => setScope("pending")}>待核物品</button>
+          </div>}
           {model.loading ? <p role="status">正在读取物品目录…</p> : model.error ? <div role="alert"><p>{model.error}</p><button type="button" onClick={model.retry}>重试读取物品目录</button></div> : list && <>
-            {list.coverage.truncated && <p className="itemJourneyWarning">目录只整理了部分记录，不是本次所有物品的完整清单。</p>}
-            <ul>{list.items.map(item => <li key={item.key}><button type="button" aria-pressed={selected.item === item.key} onClick={event => { selectionTrigger.current = event.currentTarget; onRouteChange(journeySearch(item.key, selected.issue)); }}><b>{item.name}</b><small>故事范围：{item.story_scope || "未记录"} · {item.record_count} 条记录</small></button></li>)}</ul>
-            {!list.items.length && <p>{applied ? "未找到匹配物品，可换个原文名称查找。" : "这份报告没有可整理的物品记录；不代表故事中没有物品或交接。"}</p>}
+            {legacy && <p>这个目录尚未提供核对状态，可按原名查看已保存的记录。</p>}
+            {counts && <p role="status">本次目录内：有可核依据 {counts.verified} 项 · 待核 {counts.pending} 项 · 尚未核完 {counts.unassessed} 项。</p>}
+            {partial && <p className="itemJourneyWarning">本次目录未整理或未核完全部资料；以下只是已返回的范围。</p>}
+            <ul>{list.items.map(item => <li key={item.key}><button type="button" aria-pressed={selected.item === item.key} onClick={event => { selectionTrigger.current = event.currentTarget; onRouteChange(journeySearch(item.key, selected.issue)); }}>
+              <b>{item.name}</b><small>故事范围：{item.story_scope || "未记录"} · {item.record_count} 条记录</small><ItemVerification item={item} />
+            </button></li>)}</ul>
+            {!list.items.length && <p>{partial ? "在已返回的范围内暂未找到结果，不能据此排除其他物品或记录。"
+              : applied ? "未找到匹配物品，可换个原文名称查找。"
+              : selected.issue ? "这个问题暂未找到对应的物品目录项。正式问题仍以报告为准。"
+              : legacy ? "这份报告没有可整理的物品记录；不代表故事中没有物品或交接。"
+              : scope === "verified" ? "当前没有可核物品；可以查看待核物品或按原名查找。"
+              : "当前没有待核物品；这不代表所有物品和交接都已审查。"}</p>}
             <nav className="itemJourneyPagination" aria-label="物品目录分页"><span>{list.items.length ? `${offset + 1}–${offset + list.items.length}` : "0"} / {list.page.total} 项</span><button type="button" disabled={!offset} onClick={() => setOffset(n => Math.max(0, n - ITEM_PAGE_SIZE))}>上一页物品</button><button type="button" disabled={!list.page.has_more} onClick={() => setOffset(n => n + ITEM_PAGE_SIZE)}>下一页物品</button></nav>
           </>}
         </section>
