@@ -127,7 +127,7 @@ async function mockApi(page: Page, state: MockState) {
     else if (endpoint === `/api/v1/analysis-runs/${runId}/provisional-clues`) body = {
       items: [provisionalClue], truncated: false,
     };
-    else if ([issueId, secondIssue.id].some((id) => endpoint === `/api/v1/issues/${id}/feedback`)) body = { latest: null };
+    else if ([issueId, secondIssue.id].some((id) => endpoint === `/api/v1/issues/${id}/feedback`)) body = { issue_id: endpoint.split("/")[4], latest: null, history: [] };
     else if (endpoint.endsWith("/narrative-context")) body = {
       document_id: evidence.document_id, current: documents[0].narrative_context, revision_count: 1,
     };

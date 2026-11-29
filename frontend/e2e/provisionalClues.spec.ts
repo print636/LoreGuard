@@ -117,7 +117,7 @@ async function mockCompletedReport(page: Page, state: MockState) {
       if (route.request().method() === "POST") {
         state.feedbackPosts += 1;
         body = { id: "feedback-1", label: "accepted", comment: "", created_at: now };
-      } else body = { latest: null };
+      } else body = { issue_id: issue.id, latest: null, history: [] };
     }
     else if (path === `/api/v1/analysis-runs/${runId}/records` || (state.secondClueResponse && path === `/api/v1/analysis-runs/${secondRunId}/records`)) body = { records: [], warnings: [] };
     else if (path === `/api/v1/analysis-runs/${runId}/diagnostics` || (state.secondClueResponse && path === `/api/v1/analysis-runs/${secondRunId}/diagnostics`)) body = {};

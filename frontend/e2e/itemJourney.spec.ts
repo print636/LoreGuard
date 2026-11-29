@@ -28,7 +28,7 @@ async function fixture(page: Page, withIssue = false) {
   else if(p==="/api/v1/project-catalog") body={page:1,page_size:40,total:1,items:[{id:project,name:"交接故事",description:"",created_at:now,active_document_count:0,latest_run:run()}]};
   else if(p===`/api/v1/projects/${project}/documents`) body=[];
   else if(p===`/api/v1/projects/${project}/analysis-runs`) body=[run(),run(otherRun)];
-  else if(p==="/api/v1/issues/item-issue/feedback") body={latest:null};
+  else if(p==="/api/v1/issues/item-issue/feedback") body={issue_id:"item-issue",latest:null,history:[]};
   else {
    const id=[runId,otherRun].find(id=>p===`/api/v1/analysis-runs/${id}`||p.startsWith(`/api/v1/analysis-runs/${id}/`));
    const suffix=id?p.slice(`/api/v1/analysis-runs/${id}`.length):"invalid";

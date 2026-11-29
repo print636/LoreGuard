@@ -42,7 +42,7 @@ async function mockApi(page: Page, state: State) {
     else if (path === `/api/v1/projects/${projectId}/documents`) body = [];
     else if (path === `/api/v1/projects/${projectId}/analysis-runs`) body = [run(), run(nextRunId)];
     else if (path === `/api/v1/projects/${projectId}/run-catalog`) body = { project_id: projectId, page: 1, page_size: 20, total: 2, has_more: false, items: [run(), run(nextRunId)].map((item) => ({ ...item, frozen_document_count: 1, input_chars: 100 })) };
-    else if (path === `/api/v1/issues/${issue.id}/feedback`) body = { latest: null };
+    else if (path === `/api/v1/issues/${issue.id}/feedback`) body = { issue_id: issue.id, latest: null, history: [] };
     else if (path.startsWith("/api/v1/analysis-runs/")) {
       const id = path.split("/")[4], endpoint = path.split("/")[5];
       if (!endpoint) body = run(id);

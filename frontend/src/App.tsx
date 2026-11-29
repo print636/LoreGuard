@@ -94,6 +94,7 @@ import {
   apiJsonIdempotent,
   apiUrl,
   createBoundedSessionProbe,
+  dispatchSessionExpired,
 } from "./api/client";
 import {
   browserNavigate,
@@ -101,6 +102,7 @@ import {
   reportSearch,
   useWorkspaceRoute,
   workspacePath,
+  productRouteFromPath,
   type IssueStatusFilter,
   type BrowserNavigationApproval,
   type WorkspaceView,
@@ -126,6 +128,11 @@ import {
   draftLease, draftLeaseActive, readTabDraft, removeTabDraft, verifiedFeedbackNotes, writeTabDraft,
   type DraftScope, type DraftWriteStatus, type FeedbackDraft,
 } from "./features/drafts/sessionDraftStorage";
+import {
+  classifyFeedbackReadError, feedbackReadRouteMatches, feedbackReadScopeKey, isFeedbackReadScopeCurrent, readIssueFeedback,
+  type FeedbackReadScopeParts,
+} from "./features/feedback/feedbackReadRecovery";
+import "./features/feedback/feedback-read.css";
 import RunHistoryPanel from "./features/run-history/RunHistoryPanel";
 import RunRelationsPanel from "./features/run-history/RunRelationsPanel";
 import CharacterObservationsPanel from "./features/character-observations/CharacterObservationsPanel";
@@ -158,6 +165,21 @@ type FeedbackState = {
   label: string;
   comment: string;
   created_at: string;
+};
+type FeedbackReadPhase = "idle" | "loading" | "unavailable" | "retrying" | "ready";
+type FeedbackReadBatch = {
+  key: string;
+  scope: FeedbackReadScopeParts;
+  initialProjectPath: string | null;
+  phase: FeedbackReadPhase;
+  controller: AbortController;
+  issueIds: string[];
+  missing: string[];
+  values: Record<string, FeedbackState | null>;
+  draft: {
+    memory: Record<string, string>;
+    status: DraftWriteStatus | "invalid";
+  };
 };
 type Issue = ReportChapterMembership & {
   id: string;
@@ -523,8 +545,9 @@ export default function App({ identity, onLoggedOut }: AppProps) {
   const feedbackDraftScopeRef = useRef<DraftScope | null>(null);
   const [notesDraftStatus, setNotesDraftStatus] = useState<DraftWriteStatus | "invalid">("empty");
   const [notesRestored, setNotesRestored] = useState(false);
-  const [notesReadyRun, setNotesReadyRun] = useState("");
-  const [notesLoading, setNotesLoading] = useState(false);
+  const [feedbackReadPhase, setFeedbackReadPhase] = useState<FeedbackReadPhase>("idle");
+  const feedbackReadRef = useRef<FeedbackReadBatch | null>(null);
+  const feedbackReadGeneration = useRef(0);
   const [runCatalogRefresh, setRunCatalogRefresh] = useState(0);
   const [feedbackPending, setFeedbackPending] = useState<
     Record<string, boolean>
@@ -556,6 +579,7 @@ export default function App({ identity, onLoggedOut }: AppProps) {
     projectId: string;
     runId: string | null;
     message: string;
+    feedbackReadFailure?: true;
   } | null>(null);
   const streamRef = useRef<EventSource | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -648,11 +672,17 @@ export default function App({ identity, onLoggedOut }: AppProps) {
     runInfo.review_batch?.mode !== "baseline_build" && reportChapters.length < 2 &&
     (!Array.isArray(runInfo.review_batch?.target_document_ids) || runInfo.review_batch.target_document_ids.length >= 2 ||
       runSnapshotDocuments(runInfo).length === 0 || runSnapshotDocuments(runInfo).filter(input => input.batch_role === "target").length >= 2);
+  const activeFeedbackRead = feedbackReadRef.current;
+  const feedbackReadReady = feedbackReadPhase === "ready" && activeFeedbackRead !== null &&
+    activeFeedbackRead.scope.runId === run && feedbackReadCurrent(activeFeedbackRead);
+  // Retain the desired URL filter, but never interpret an unread feedback state as
+  // "未反馈" or let a paused feedback filter hide evidence from this report.
+  const effectiveFeedbackFilter = feedbackReadReady ? issueStatusFilter : "all";
   const visibleIssues = useMemo(() => issues.filter((issue) => {
     if (filter !== "all" && issue.category !== filter) return false;
     const feedback = feedbacks[issue.id]?.label || "unreviewed";
-    return (issueStatusFilter === "all" || feedback === issueStatusFilter) && matchesReportChapter(issue, chapterFilter, chapterTargetIds);
-  }), [issues, filter, issueStatusFilter, feedbacks, chapterFilter, chapterTargetIds]);
+    return (effectiveFeedbackFilter === "all" || feedback === effectiveFeedbackFilter) && matchesReportChapter(issue, chapterFilter, chapterTargetIds);
+  }), [issues, filter, effectiveFeedbackFilter, feedbacks, chapterFilter, chapterTargetIds]);
   const visibleReviewClues = useMemo(() => reviewClues.items.filter(clue => matchesReportChapter(clue, chapterFilter, chapterTargetIds)),
     [reviewClues.items, chapterFilter, chapterTargetIds]);
   const visibleProvisionalClues = useMemo(() => provisionalClues.items.filter(clue => matchesReportChapter(clue, chapterFilter, chapterTargetIds)),
@@ -723,8 +753,9 @@ export default function App({ identity, onLoggedOut }: AppProps) {
     setNotes({});
     setNotesDraftStatus("empty");
     setNotesRestored(false);
-    setNotesReadyRun("");
-    setNotesLoading(false);
+    feedbackReadRef.current?.controller.abort();
+    feedbackReadRef.current = null;
+    setFeedbackReadPhase("idle");
   }
 
   function persistNotes(next: Record<string, string>) {
@@ -739,6 +770,8 @@ export default function App({ identity, onLoggedOut }: AppProps) {
   }
 
   function editNote(id: string, value: string) {
+    const feedback = feedbackReadRef.current;
+    if (!feedback || feedback.phase !== "ready" || !feedbackReadCurrent(feedback) || !feedback.issueIds.includes(id)) return;
     const next = { ...notesRef.current, [id]: value };
     notesRef.current = next;
     setNotes(next);
@@ -747,6 +780,8 @@ export default function App({ identity, onLoggedOut }: AppProps) {
   }
 
   function discardNotes() {
+    const feedback = feedbackReadRef.current;
+    if (!feedback || feedback.phase !== "ready" || !feedbackReadCurrent(feedback)) return;
     if (!window.confirm("丢弃本次运行中未提交的暂存备注？已提交的反馈不会改变。")) return;
     const scope = feedbackDraftScopeRef.current;
     if (!scope) return;
@@ -1003,6 +1038,9 @@ export default function App({ identity, onLoggedOut }: AppProps) {
           return false;
         }
         loadedProjectRef.current = "";
+        // A failed permission check must also clear any report preview that a
+        // same-project refresh had kept while waiting for the response.
+        clearAnalysisView();
         setRouteProblem({
           projectId: id,
           runId: requestedRunId,
@@ -1019,18 +1057,81 @@ export default function App({ identity, onLoggedOut }: AppProps) {
     }
     return epoch === viewEpochRef.current;
   }
-  async function loadFeedback(rows: Issue[], epoch: number) {
-    const pairs = await Promise.all(
-      rows.map(async (issue) => {
-        const value = await apiJson<{ latest: FeedbackState | null }>(
-          `/api/v1/issues/${issue.id}/feedback`,
-        );
-        return [issue.id, value.latest] as const;
-      }),
-    );
-    const result = Object.fromEntries(pairs);
-    if (epoch === viewEpochRef.current) setFeedbacks(result);
-    return result;
+  function feedbackReadCurrent(batch: FeedbackReadBatch) {
+    const pathname = window.location.pathname.replace(/\/+$/, "");
+    const route = productRouteFromPath(pathname);
+    return feedbackReadRouteMatches(batch.scope, route, pathname, batch.initialProjectPath) && isFeedbackReadScopeCurrent(batch.key, feedbackReadRef.current?.key) &&
+      !batch.controller.signal.aborted && viewEpochRef.current === batch.scope.epoch &&
+      currentProjectRef.current === batch.scope.projectId &&
+      draftOwner.userId === batch.scope.userId && draftOwner.workspaceId === batch.scope.workspaceId &&
+      (identity.mode !== "required" || draftLeaseActive(feedbackLease));
+  }
+
+  async function readFeedbackBatch(batch: FeedbackReadBatch, ids: string[]) {
+    const results = await Promise.all(ids.map(async (id) => {
+      try {
+        const { latest } = await readIssueFeedback(id, batch.controller.signal);
+        return { id, latest } as const;
+      } catch (error) {
+        if (classifyFeedbackReadError(error).disposition !== "degrade") throw error;
+        return { id } as const;
+      }
+    }));
+    if (!feedbackReadCurrent(batch)) return false;
+    batch.missing = [];
+    for (const item of results) {
+      if (item.latest === undefined) batch.missing.push(item.id);
+      else batch.values[item.id] = item.latest;
+    }
+    batch.phase = batch.missing.length > 0 ? "unavailable" : "ready";
+    setFeedbacks({ ...batch.values });
+    setFeedbackReadPhase(batch.phase);
+    if (batch.phase === "ready") restoreNotesAfterFeedback(batch);
+    return true;
+  }
+
+  function restoreNotesAfterFeedback(batch: FeedbackReadBatch) {
+    const { scope, draft } = batch;
+    const noteScope: DraftScope = {
+      userId: scope.userId, workspaceId: scope.workspaceId, projectId: scope.projectId, runId: scope.runId, kind: "feedback",
+    };
+    feedbackDraftScopeRef.current = noteScope;
+    if (identity.mode !== "required") return;
+    const cached = readTabDraft<FeedbackDraft>(noteScope, feedbackLease);
+    const restored = Object.fromEntries(Object.entries(verifiedFeedbackNotes(
+      { notes: { ...(cached.draft?.notes || {}), ...draft.memory } }, batch.issueIds,
+    )).filter(([id, text]) => (batch.values[id]?.comment || "") !== text));
+    notesRef.current = restored;
+    setNotes(restored);
+    setNotesRestored(Object.keys(restored).length > 0 && Object.keys(draft.memory).length === 0);
+    setNotesDraftStatus(Object.keys(draft.memory).length > 0 && ["unavailable", "too_large"].includes(draft.status) ? draft.status :
+      cached.status === "ready" ? (Object.keys(restored).length ? "saved" : "empty") :
+      cached.status === "invalid" ? "invalid" : cached.status === "unavailable" ? "unavailable" : "empty");
+  }
+
+  function blockFeedbackRead(error: unknown, batch: FeedbackReadBatch) {
+    if (!feedbackReadCurrent(batch)) return;
+    clearAnalysisView();
+    const code = error instanceof ApiError ? error.status : null;
+    const message = code === 401 ? "登录状态已失效，请重新登录后查看。" :
+      code === 403 || code === 404 ? "本次问题的访问权限或归属无法核实，未继续显示报告。" :
+      "本次反馈读取结果无法核实，未继续显示报告。请从运行历史重新打开。";
+    setRouteProblem({ projectId: batch.scope.projectId, runId: batch.scope.runId, message, feedbackReadFailure: true });
+    setMessage(message);
+    if (code === 401) dispatchSessionExpired();
+  }
+
+  async function retryFeedbackRead() {
+    const batch = feedbackReadRef.current;
+    if (!batch || batch.phase !== "unavailable" || !feedbackReadCurrent(batch) ||
+      batch.scope.runId !== run || batch.scope.projectId !== project || routeProblem) return;
+    batch.phase = "retrying";
+    setFeedbackReadPhase(batch.phase);
+    try {
+      await readFeedbackBatch(batch, [...batch.missing]);
+    } catch (error) {
+      blockFeedbackRead(error, batch);
+    }
   }
   async function loadProvisionalClues(runId: string, epoch: number) {
     if (epoch !== viewEpochRef.current) return;
@@ -1069,10 +1170,18 @@ export default function App({ identity, onLoggedOut }: AppProps) {
     }
   }
   async function loadCompleted(runId: string, epoch = viewEpochRef.current) {
-    const memoryNotes = feedbackDraftScopeRef.current?.runId === runId ? { ...notesRef.current } : {};
-    const memoryStatus = notesDraftStatus;
-    setNotesReadyRun("");
-    setNotesLoading(true);
+    const projectId = currentProjectRef.current;
+    const pathname = window.location.pathname.replace(/\/+$/, "");
+    const route = productRouteFromPath(pathname);
+    const initialProjectPath = route.kind === "workspace" && route.projectId === projectId && route.runId === null ? pathname : null;
+    const existingNotes = feedbackDraftScopeRef.current;
+    const draft = {
+      memory: existingNotes?.runId === runId && existingNotes.projectId === projectId ? { ...notesRef.current } : {},
+      status: notesDraftStatus,
+    };
+    feedbackReadRef.current?.controller.abort();
+    feedbackReadRef.current = null;
+    setFeedbackReadPhase("loading");
     void loadProvisionalClues(runId, epoch);
     void loadReviewClues(runId, epoch);
     const paths = completedResultPaths(runId);
@@ -1082,8 +1191,35 @@ export default function App({ identity, onLoggedOut }: AppProps) {
       apiJson<RunInfo>(paths.status),
       apiJson<Diagnostics>(paths.diagnostics),
       apiJson<ClarificationView[]>(paths.clarifications),
-    ]).catch((error) => { if (epoch === viewEpochRef.current) setNotesLoading(false); throw error; });
-    if (epoch !== viewEpochRef.current) return;
+    ]).catch((error) => { if (epoch === viewEpochRef.current) setFeedbackReadPhase("idle"); throw error; });
+    if (epoch !== viewEpochRef.current || currentProjectRef.current !== projectId ||
+      (identity.mode === "required" && !draftLeaseActive(feedbackLease))) return false;
+    if (status.id !== runId || status.project_id !== projectId || status.status !== "completed") {
+      setFeedbackReadPhase("idle");
+      throw new Error("报告与当前作品或运行不匹配。");
+    }
+    const issueIds = loadedIssues.map(row => row.id);
+    if (issueIds.some(id => typeof id !== "string" || !id) || new Set(issueIds).size !== issueIds.length) {
+      setFeedbackReadPhase("idle");
+      throw new Error("无法核对这份报告中的问题身份。");
+    }
+    const scope = { ...draftOwner, projectId, runId, epoch, generation: ++feedbackReadGeneration.current };
+    const batch: FeedbackReadBatch = {
+      scope, key: feedbackReadScopeKey(scope), controller: new AbortController(), issueIds, draft, initialProjectPath,
+      phase: "loading", missing: [], values: Object.create(null),
+    };
+    feedbackReadRef.current = batch;
+    if (!feedbackReadCurrent(batch)) {
+      batch.controller.abort();
+      return false;
+    }
+    try {
+      if (!await readFeedbackBatch(batch, batch.issueIds)) return false;
+    } catch (error) {
+      blockFeedbackRead(error, batch);
+      return false;
+    }
+    if (!feedbackReadCurrent(batch)) return false;
     setIssues(loadedIssues);
     setClarifications(reviewItems);
     setRecords(rec.records);
@@ -1094,25 +1230,7 @@ export default function App({ identity, onLoggedOut }: AppProps) {
     setTimeline(null);
     setVisualLoading(null);
     setVisualError("");
-    let loadedFeedback: Record<string, FeedbackState | null>;
-    try { loadedFeedback = await loadFeedback(loadedIssues, epoch); }
-    catch (error) { if (epoch === viewEpochRef.current) setNotesLoading(false); throw error; }
-    if (epoch !== viewEpochRef.current || status.project_id !== currentProjectRef.current) return;
-    const scope: DraftScope = { ...draftOwner, projectId: status.project_id, kind: "feedback", runId };
-    feedbackDraftScopeRef.current = scope;
-    if (identity.mode === "required") {
-      const cached = readTabDraft<FeedbackDraft>(scope, feedbackLease);
-      const restoredNotes = Object.fromEntries(Object.entries(verifiedFeedbackNotes({ notes: { ...(cached.draft?.notes || {}), ...memoryNotes } }, loadedIssues.map((row) => row.id)))
-        .filter(([id, text]) => (loadedFeedback[id]?.comment || "") !== text));
-      notesRef.current = restoredNotes;
-      setNotes(restoredNotes);
-      setNotesRestored(Object.keys(restoredNotes).length > 0 && Object.keys(memoryNotes).length === 0);
-      setNotesDraftStatus(Object.keys(memoryNotes).length > 0 && ["unavailable", "too_large"].includes(memoryStatus) ? memoryStatus :
-        cached.status === "ready" ? (Object.keys(restoredNotes).length ? "saved" : "empty") :
-        cached.status === "invalid" ? "invalid" : cached.status === "unavailable" ? "unavailable" : "empty");
-    }
-    setNotesReadyRun(runId);
-    setNotesLoading(false);
+    return true;
   }
   function subscribe(
     runId: string,
@@ -1153,8 +1271,7 @@ export default function App({ identity, onLoggedOut }: AppProps) {
         if (epoch !== viewEpochRef.current) return;
         setRunInfo(status);
         if (data.status === "completed") {
-          await loadCompleted(runId, epoch);
-          if (epoch !== viewEpochRef.current) return;
+          if (!await loadCompleted(runId, epoch) || epoch !== viewEpochRef.current) return;
           loadedRouteRef.current = `${projectId}:${runId}`;
           browserNavigate(terminalRunPath(data.status, projectId, runId));
         }
@@ -1241,8 +1358,9 @@ export default function App({ identity, onLoggedOut }: AppProps) {
     setVisualLoading(null);
     setVisualError("");
     setFocusedIssue(null);
-    if (info.status === "completed") await loadCompleted(info.id, epoch);
-    else if (subscribeIfActive && ["queued", "running"].includes(info.status)) {
+    if (info.status === "completed") {
+      if (!await loadCompleted(info.id, epoch)) return;
+    } else if (subscribeIfActive && ["queued", "running"].includes(info.status)) {
       setBusy(true);
       subscribe(info.id, info.project_id, epoch);
     }
@@ -1574,7 +1692,9 @@ export default function App({ identity, onLoggedOut }: AppProps) {
     }
   }
   async function submitFeedback(id: string, label: string) {
-    if (feedbackPending[id]) return;
+    const feedback = feedbackReadRef.current;
+    if (!feedback || feedback.phase !== "ready" || !feedbackReadCurrent(feedback) ||
+      !feedback.issueIds.includes(id) || feedbackPending[id]) return;
     const submittedRun = run;
     const submittedProject = project;
     const submittedEpoch = viewEpochRef.current;
@@ -1589,8 +1709,7 @@ export default function App({ identity, onLoggedOut }: AppProps) {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ label, comment }),
       });
-      if (submittedEpoch !== viewEpochRef.current || submittedRun !== run || submittedProject !== project ||
-        (identity.mode === "required" && !draftLeaseActive(feedbackLease))) return;
+      if (!feedbackReadCurrent(feedback) || submittedEpoch !== viewEpochRef.current || submittedRun !== run || submittedProject !== project) return;
       setFeedbacks((current) => ({ ...current, [id]: value }));
       // Remove only this successfully submitted comment; other drafts and newer in-flight edits survive.
       if (identity.mode === "required" && notesRef.current[id] === comment && submittedScope) {
@@ -1608,9 +1727,9 @@ export default function App({ identity, onLoggedOut }: AppProps) {
           : "反馈已记录并保留审计历史",
       );
     } catch (error) {
-      setMessage(`提交反馈失败：${String(error)}`);
+      if (feedbackReadCurrent(feedback)) setMessage(`提交反馈失败：${String(error)}`);
     } finally {
-      setFeedbackPending((current) => ({ ...current, [id]: false }));
+      if (feedbackReadCurrent(feedback)) setFeedbackPending((current) => ({ ...current, [id]: false }));
     }
   }
   async function exportMarkdownReport() {
@@ -1916,6 +2035,7 @@ export default function App({ identity, onLoggedOut }: AppProps) {
       ++selectedProjectRequestRef.current;
       provisionalClueAbortRef.current?.abort();
       reviewClueAbortRef.current?.abort();
+      feedbackReadRef.current?.controller.abort();
       if (catalogSearchTimerRef.current) clearTimeout(catalogSearchTimerRef.current);
     };
   }, []);
@@ -2129,7 +2249,7 @@ export default function App({ identity, onLoggedOut }: AppProps) {
 
           {routeProblem && (
             <section className="routeProblem workspaceView" role="status">
-              <p className="routeProblemCode">404 · 精确链接未找到</p>
+              <p className="routeProblemCode">{routeProblem.feedbackReadFailure ? "反馈读取中止" : "404 · 精确链接未找到"}</p>
               <h2>{routeProblem.runId ? "无法打开这次运行" : "无法打开这个项目"}</h2>
               <p>{routeProblem.message}</p>
               <div>
@@ -3001,11 +3121,17 @@ export default function App({ identity, onLoggedOut }: AppProps) {
                 </section>
               )}
               <section className="issues storyReportIssues" id="report-formal-issues" tabIndex={-1}>
-                {issues.length > 0 && notesReadyRun !== run && <p className="hint" role="status">
-                  {notesLoading ? "正在读取本次运行的反馈和暂存备注，读取完成后才能编辑，避免覆盖你的输入。" : "反馈状态尚未读完，备注暂不可编辑。"}
-                  {!notesLoading && <button type="button" onClick={() => void loadCompleted(run).catch((error) => setMessage(`反馈状态读取失败：${String(error)}`))}>重试读取反馈状态</button>}
-                </p>}
-                {runInfo?.status === "completed" && issues.length > 0 && <DraftNotice
+                {issues.length > 0 && !feedbackReadReady && <div className="feedbackReadNotice">
+                  <p id="feedback-read-status" role="status">
+                    {feedbackReadPhase === "unavailable" ? "反馈暂不可读。仍可核对本次原文；反馈状态筛选、备注与提交暂不可用。" :
+                      feedbackReadPhase === "retrying" ? "正在重试读取反馈，仍可核对本次原文。" :
+                      "反馈状态尚未核实；反馈筛选、备注与提交暂不可用。"}
+                  </p>
+                  {(feedbackReadPhase === "unavailable" || feedbackReadPhase === "retrying") &&
+                    <button type="button" disabled={feedbackReadPhase === "retrying"} aria-describedby="feedback-read-status"
+                      onClick={() => void retryFeedbackRead()}>重试读取反馈</button>}
+                </div>}
+                {runInfo?.status === "completed" && issues.length > 0 && feedbackReadReady && <DraftNotice
                   status={notesDraftStatus} restored={notesRestored} kind="备注"
                   hasDraft={Object.values(notes).some((text) => text.length > 0)}
                   onDiscard={discardNotes} enabled={identity.mode === "required"}
@@ -3067,6 +3193,8 @@ export default function App({ identity, onLoggedOut }: AppProps) {
                       <span>反馈状态</span>
                       <select
                         value={issueStatusFilter}
+                        disabled={!feedbackReadReady}
+                        aria-describedby={issues.length > 0 && !feedbackReadReady ? "feedback-read-status" : undefined}
                         onChange={(event) =>
                           updateReportRoute(
                             {
@@ -3113,7 +3241,7 @@ export default function App({ identity, onLoggedOut }: AppProps) {
                 )}
                 {!chapterFilterActive && issues.length > 0 && visibleIssues.length === 0 && (
                   <div className="empty">
-                    当前类别与反馈状态下没有问题，请调整筛选条件。
+                    {feedbackReadReady ? "当前类别与反馈状态下没有问题，请调整筛选条件。" : "当前类别没有可展示的问题；反馈状态筛选暂不可用。"}
                   </div>
                 )}
                 {visibleIssues.length > 1 && <label className="storyIssuePicker">当前问题
@@ -3189,7 +3317,7 @@ export default function App({ identity, onLoggedOut }: AppProps) {
                         )}
                         <div className="feedbackState">
                           当前反馈：
-                          {feedbacks[issue.id]
+                          {!feedbackReadReady ? "暂不可核实" : feedbacks[issue.id]
                             ? feedbackNames[feedbacks[issue.id]!.label] ||
                               feedbacks[issue.id]!.label
                             : "未反馈"}
@@ -3199,7 +3327,7 @@ export default function App({ identity, onLoggedOut }: AppProps) {
                           className="note"
                           aria-label={`问题备注：${issue.title}`}
                           value={notes[issue.id] || ""}
-                          disabled={feedbackPending[issue.id] || notesReadyRun !== run}
+                          disabled={feedbackPending[issue.id] || !feedbackReadReady}
                           onClick={(event) => event.stopPropagation()}
                           onChange={(event) => editNote(issue.id, event.target.value)}
                           placeholder="可选备注（会进入审计历史）"
@@ -3211,7 +3339,7 @@ export default function App({ identity, onLoggedOut }: AppProps) {
                                 key={label}
                                 disabled={
                                   feedbackPending[issue.id] ||
-                                  notesReadyRun !== run ||
+                                  !feedbackReadReady ||
                                   (feedbacks[issue.id]?.label === label &&
                                     (feedbacks[issue.id]?.comment || "") ===
                                       (notes[issue.id] || ""))

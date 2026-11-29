@@ -215,7 +215,7 @@ async function mockApi(page: Page, state: MockState) {
       const document = documents(parts[4]).find((item) => item.id === parts.at(-2));
       body = { document_id: document?.id, current: document?.narrative_context, revision_count: 1 };
     }
-    else if (path.startsWith("/api/v1/issues/") && path.endsWith("/feedback") && method === "GET") body = { latest: null };
+    else if (path.startsWith("/api/v1/issues/") && path.endsWith("/feedback") && method === "GET") body = { issue_id: path.split("/")[4], latest: null, history: [] };
     else if (path.startsWith("/api/v1/analysis-runs/")) {
       const parts = path.split("/");
       const activeRunId = parts[4];

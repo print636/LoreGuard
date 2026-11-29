@@ -48,7 +48,7 @@ async function fixture(page: Page, mode: Mode = "changed") {
     } else if ([projectId, otherProject].some(id => path === `/api/v1/projects/${id}/documents`)) body = [{ ...document, project_id: path.split("/")[4] }];
     else if ([projectId, otherProject].some(id => path === `/api/v1/projects/${id}/analysis-runs`)) body = [path.includes(otherProject) ? run(otherRun, otherProject) : run()];
     else if (path === `/api/v1/projects/${projectId}/documents/${document.id}/narrative-context` || path === `/api/v1/projects/${otherProject}/documents/${document.id}/narrative-context`) body = { document_id: document.id, current: document.narrative_context, revision_count: 1 };
-    else if (path === `/api/v1/issues/${issue.id}/feedback`) body = { latest: null };
+    else if (path === `/api/v1/issues/${issue.id}/feedback`) body = { issue_id: issue.id, latest: null, history: [] };
     else if ([runId, otherRun].some(id => path === `/api/v1/analysis-runs/${id}/material-impact`)) {
       if (state.failures) { state.failures--; await route.fulfill({ status: 503, json: { detail: "暂时不可用" } }); return; }
       const other = path.includes(otherRun);
