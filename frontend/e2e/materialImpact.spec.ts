@@ -99,7 +99,12 @@ test("未选草稿、身份变化和无变化分别表达，不能把零引用�
       await expect(panel).toContainText("branch-b");
       await expect(panel).not.toContainText("用途未记录");
     }
-    if (mode === "unchanged") await expect(panel).toContainText("未发现明确的输入变化");
+    if (mode === "unchanged") {
+      await expect(panel).toHaveClass(/\bcompactUnchangedImpact\b/);
+      await expect(panel).toContainText("本次可核对的输入未发现变化");
+    } else {
+      await expect(panel).not.toHaveClass(/\bcompactUnchangedImpact\b/);
+    }
     await expect(panel).toContainText("未找到直接引用不等于没有其他影响");
     await expect(panel.getByRole("link", { name: "准备复检", exact: true })).toHaveCount(mode === "identity" ? 1 : 0);
   }
@@ -115,7 +120,7 @@ test("读取失败可重试；跨项目迟到变化不能覆盖当前报告或�
   state.delayed = true; await panel.getByRole("button", { name: "重新核对" }).click();
   await expect.poll(() => !!state.release).toBe(true);
   await page.goto(`/app/projects/${otherProject}/runs/${otherRun}/report`);
-  await expect(panel).toContainText("未发现明确的输入变化");
+  await expect(panel).toContainText("本次可核对的输入未发现变化");
   state.release?.(); await expect(panel).not.toContainText("审查输入已有变化");
   await expect(panel.getByRole("link", { name: "准备复检" })).toHaveCount(0);
   expect(state.writes).toEqual([]); expect(state.unexpected).toEqual([]);

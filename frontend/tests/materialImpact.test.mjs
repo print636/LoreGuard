@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { normalizeMaterialImpact, materialImpactPath, canPrepareRecheck, impactHeadline, sourceLabel, sourceContext } from "../src/features/material-impact/materialImpactModel.ts";
+import { normalizeMaterialImpact, materialImpactPath, canPrepareRecheck, canCompactUnchangedImpact, impactHeadline, sourceLabel, sourceContext } from "../src/features/material-impact/materialImpactModel.ts";
 
 function result() {
   return {
@@ -78,4 +78,28 @@ test("separate source and reference pages retain server totals and encoded exact
   raw.affected_issues.offset = 60; raw.affected_issues.total = 62;
   assert.equal(normalizeMaterialImpact(raw, "project", "run", 30, 60).sources.total, 61);
   assert.equal(materialImpactPath("run / one", 30, 60), "/api/v1/analysis-runs/run%20%2F%20one/material-impact?offset=30&limit=30&issue_offset=60&issue_limit=30");
+});
+
+test("only a completed, unchanged comparison without unresolved material is compact", () => {
+  const raw = result();
+  raw.recheck = { inputs_changed: false, can_prepare: false, reason: "no_document_changes" };
+  raw.summary = { changed_sources: 0, added_sources: 0, not_included_sources: 0, affected_issues: 0, unresolved_evidence: 0, unresolved_sources: 0 };
+  raw.sources.items[0].current = { ...raw.sources.items[0].frozen };
+  raw.sources.items[0].changes = [];
+  raw.sources.items[0].content_changed = false;
+  raw.affected_issues = { ...raw.affected_issues, items: [], total: 0 };
+  assert.equal(canCompactUnchangedImpact(normalizeMaterialImpact(raw, "project", "run")), true);
+  assert.equal(canCompactUnchangedImpact(null), false);
+  for (const key of Object.keys(raw.summary)) {
+    const limited = structuredClone(raw);
+    limited.summary[key] = 1;
+    assert.equal(canCompactUnchangedImpact(limited), false, key);
+  }
+  for (const mutate of [r => { r.comparison_status = "unavailable"; }, r => { r.confirmed_traits_changed = null; },
+    r => { r.confirmed_traits_changed = true; }, r => { r.recheck.inputs_changed = null; }, r => { r.recheck.inputs_changed = true; },
+    r => { r.recheck.reason = "snapshot_unavailable"; }, r => { r.recheck.can_prepare = true; }]) {
+    const limited = structuredClone(raw);
+    mutate(limited);
+    assert.equal(canCompactUnchangedImpact(limited), false);
+  }
 });

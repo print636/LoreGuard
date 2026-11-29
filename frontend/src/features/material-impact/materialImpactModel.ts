@@ -57,6 +57,19 @@ export function materialImpactPath(runId: string, offset = 0, issueOffset = 0): 
 export function canPrepareRecheck(value: MaterialImpact | null): boolean {
   return value?.comparison_status === "complete" && value.recheck.can_prepare === true && value.recheck.inputs_changed === true;
 }
+
+/** Presentation only: the bounded comparison found no changes or unresolved sources.
+ * A compact summary is not evidence of narrative consistency or full semantic impact.
+ */
+export function canCompactUnchangedImpact(value: MaterialImpact | null): boolean {
+  if (!value || value.comparison_status !== "complete" || value.recheck.inputs_changed !== false ||
+    value.recheck.reason !== "no_document_changes" || value.recheck.can_prepare !== false ||
+    value.confirmed_traits_changed !== false) return false;
+  const { changed_sources, added_sources, not_included_sources, affected_issues, unresolved_evidence, unresolved_sources } = value.summary;
+  return changed_sources === 0 && added_sources === 0 && not_included_sources === 0 &&
+    affected_issues === 0 && unresolved_evidence === 0 && unresolved_sources === 0;
+}
+
 export const impactChangeNames: Record<string, string> = {
   content_changed: "正文变化", version_changed: "已有新版本", document_replaced: "文稿已替换", identity_changed: "资料身份或适用范围变化",
   selection_changed: "审查选材变化", inactive: "原版本已停用", missing: "当前资料中未找到", unavailable: "无法核对",
