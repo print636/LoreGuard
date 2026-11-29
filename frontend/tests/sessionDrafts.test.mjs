@@ -51,6 +51,22 @@ test("账户、工作区、项目、运行命名空间相互隔离；换账户�
   assert.equal(readTabDraft({ ...noteScope, runId: "run-2" }, current, cache).draft, null);
 });
 
+test("旧版反馈草稿的同一范围不受字段顺序影响，额外字段或错范围不接受", () => {
+  const cache = storage();
+  const lease = session();
+  const previous = { ...owner, projectId: "project-1", kind: "feedback", runId: "run-1" };
+  const current = { ...owner, projectId: "project-1", runId: "run-1", kind: "feedback" };
+  const value = { notes: { "issue-1": "同一账号这次报告的原暂存" } };
+  assert.equal(writeTabDraft(previous, lease, value, cache), "saved");
+  assert.deepEqual(readTabDraft(current, lease, cache), { draft: value, status: "ready" });
+  const key = draftStorageKey(current);
+  for (const invalid of [{ ...previous, other: "metadata" }, { ...previous, runId: "different" },
+    { ...previous, workspaceId: "different" }]) {
+    cache.setItem(key, JSON.stringify({ version: 1, scope: invalid, payload: value }));
+    assert.deepEqual(readTabDraft(current, lease, cache), { draft: null, status: "invalid" });
+  }
+});
+
 test("主动退出先撤销租约再清本账户缓存，清理后unmount不能复写", () => {
   const cache = storage(); const lease = session();
   cache.setItem("unrelated", "preserve");

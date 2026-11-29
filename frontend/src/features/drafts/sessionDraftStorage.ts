@@ -77,6 +77,15 @@ function exactKeys(value: Record<string, unknown>, allowed: string[]): boolean {
   return Object.keys(value).every((key) => allowed.includes(key));
 }
 
+function matchesStoredScope(value: unknown, scope: DraftScope): boolean {
+  if (!record(value)) return false;
+  // Stored drafts remain scoped to exactly the same identity and target even
+  // when a newer frontend constructs the object in a different key order.
+  const expected = Object.entries(scope).filter(([, item]) => item !== undefined);
+  return Object.keys(value).length === expected.length &&
+    expected.every(([key, item]) => Object.hasOwn(value, key) && value[key] === item);
+}
+
 export function isQuickDraft(value: unknown): value is QuickDraft {
   if (!record(value) || !exactKeys(value, ["world", "chapter", "mode", "role", "scope"])) return false;
   return (value.world === undefined || typeof value.world === "string") &&
@@ -114,7 +123,7 @@ export function readTabDraft<T extends QuickDraft | FeedbackDraft>(
     try { data = JSON.parse(raw); }
     catch { return { draft: null, status: "invalid" }; }
     if (!record(data) || !exactKeys(data, ["version", "scope", "payload"]) || data.version !== 1 ||
-      !record(data.scope) || JSON.stringify(data.scope) !== JSON.stringify(scope) || !validPayload(scope, data.payload)) {
+      !matchesStoredScope(data.scope, scope) || !validPayload(scope, data.payload)) {
       return { draft: null, status: "invalid" };
     }
     return { draft: data.payload as T, status: "ready" };
