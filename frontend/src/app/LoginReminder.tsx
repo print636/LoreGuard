@@ -1,6 +1,8 @@
 import { useLayoutEffect, useRef, type KeyboardEvent } from "react";
 import { browserNavigate } from "../routing";
 import { publicEntryActions, publicEntryAuthHref, publicSessionMessage, type PublicFeatureAction, type PublicSessionStatus } from "./publicEntry";
+import "./creative-workspace.css";
+import "./creative-account.css";
 
 type Props = {
   action: PublicFeatureAction;
@@ -44,7 +46,7 @@ export default function LoginReminder({ action, trigger, status, onRetry, onClos
   }, []);
 
   return (
-    <dialog className="loginReminder productPage" ref={dialog}
+    <dialog className="loginReminder productPage creativeWorkspace creativeLoginReminder" ref={dialog}
       aria-labelledby="login-reminder-title" aria-describedby="login-reminder-purpose login-reminder-status"
       onKeyDown={loopBoundaryFocus}
       onCancel={(event) => { event.preventDefault(); closeReminder(); }}
@@ -54,7 +56,7 @@ export default function LoginReminder({ action, trigger, status, onRetry, onClos
         if (event.clientX < bounds.left || event.clientX > bounds.right || event.clientY < bounds.top || event.clientY > bounds.bottom) closeReminder();
       }}>
       <div className="loginReminderTop">
-        <h2 id="login-reminder-title" ref={title} tabIndex={-1}>登录后继续</h2>
+        <div><span className="loginReminderKicker">需要账户</span><h2 id="login-reminder-title" ref={title} tabIndex={-1}>登录后继续</h2></div>
         <button type="button" className="textButton" onClick={closeReminder}>关闭登录提醒</button>
       </div>
       <p id="login-reminder-purpose">{entry.reason}</p>

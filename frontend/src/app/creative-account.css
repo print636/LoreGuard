@@ -1,0 +1,309 @@
+/* Authentication and account tools share the creative desk without changing legacy routes. */
+.creativeWorkspace.creativeAuthPage {
+  grid-template-columns: minmax(340px, .82fr) minmax(440px, 1.18fr);
+  grid-template-areas: "story panel";
+  background: var(--creative-canvas);
+  font-size: 15px;
+  line-height: 1.65;
+}
+
+.creativeAuthPage .authStory {
+  grid-area: story;
+  justify-content: space-between;
+  padding: clamp(34px, 5vw, 72px);
+  border: 0;
+  border-right: 1px solid var(--creative-line);
+  background: var(--creative-field);
+  background-image: none;
+}
+
+.creativeAuthPage .authStory::after,
+.creativeAuthPage .authSpirit { display: none; }
+
+.creativeAuthPage .authStoryCopy { max-width: 500px; }
+.creativeAuthPage .authStoryCopy h2 {
+  margin: 0 0 18px;
+  color: var(--creative-ink);
+  font: 700 clamp(36px, 4.5vw, 62px)/1.16 var(--creative-heading);
+  letter-spacing: -.025em;
+  text-wrap: balance;
+}
+.creativeAuthPage .authStoryCopy p { max-width: 34em; margin: 0; color: var(--creative-muted); font-size: 16px; line-height: 1.8; }
+
+.creativeAuthPage .authPanel {
+  grid-area: panel;
+  min-height: 100dvh;
+  padding: clamp(28px, 4vw, 64px);
+  background: var(--creative-surface);
+}
+
+.creativeAuthPage .authPanelTop {
+  display: flex;
+  justify-content: flex-end;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.creativeAuthPage .authPanelTop .textButton { min-height: 44px; color: var(--creative-action); }
+.creativeAuthPage .authFormWrap { width: min(100%, 470px); padding-block: 38px; }
+.creativeAuthPage .authFormWrap h1 {
+  margin: 0 0 8px;
+  color: var(--creative-ink);
+  font: 700 clamp(30px, 3vw, 40px)/1.25 var(--creative-heading);
+}
+.creativeAuthPage .authFormWrap > p { color: var(--creative-muted); }
+.creativeAuthPage .formField input {
+  border-color: var(--creative-control);
+  border-radius: 7px;
+  background: var(--creative-surface);
+}
+.creativeAuthPage .passwordToggle { color: var(--creative-muted); }
+.creativeAuthPage .formErrorSummary { border-radius: 7px; }
+.creativeAuthPage .authFootnote { color: var(--creative-faint) !important; }
+
+dialog.creativeLoginReminder.loginReminder {
+  width: min(570px, calc(100vw - 32px));
+  padding: 26px;
+  color: var(--creative-ink);
+  border-color: var(--creative-edge);
+  border-radius: 8px;
+  background: var(--creative-surface);
+  box-shadow: 0 24px 70px var(--color-shadow);
+}
+dialog.creativeLoginReminder.loginReminder::backdrop { background: var(--color-backdrop); }
+.creativeLoginReminder .loginReminderTop { align-items: flex-start; }
+.creativeLoginReminder .loginReminderTop > div { display: grid; gap: 3px; }
+.creativeLoginReminder .loginReminderKicker {
+  color: var(--creative-action);
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: .12em;
+}
+.creativeLoginReminder .loginReminderTop h2 { font-family: var(--creative-heading); }
+.creativeLoginReminder .loginReminderStatus {
+  border-left-color: var(--creative-action);
+  background: var(--creative-field);
+}
+.creativeLoginReminder .loginReminderNote { padding-top: 12px; border-top: 1px solid var(--creative-line); }
+.creativeLoginReminder .loginReminderActions { align-items: stretch; }
+.creativeLoginReminder .loginReminderActions button { min-height: 44px; }
+
+.creativeWorkspace.creativeSettingsPage {
+  grid-template-columns: 218px minmax(0, 1fr);
+  min-height: 100dvh;
+  background: var(--creative-canvas);
+  font-size: 15px;
+  line-height: 1.6;
+}
+
+.creativeSettingsPage .productSidebar {
+  padding: 24px 16px 20px;
+  border-color: var(--creative-line);
+  background: var(--creative-surface);
+}
+.creativeSettingsPage .productSeal { border-color: var(--creative-control); }
+.creativeSettingsPage .productSidebar nav { margin-top: 32px; }
+.creativeSettingsPage .productSidebar nav :is(a, button) { border-radius: 6px; }
+.creativeSettingsPage .productSidebar nav :is(a, button).active {
+  color: var(--creative-ink);
+  border-color: var(--creative-line);
+  background: var(--creative-tint);
+}
+.creativeSettingsPage .settingsAppearance { margin-top: 18px; }
+.creativeSettingsPage .settingsAppearance .creativeThemeToggle { width: 100%; }
+.creativeSettingsPage .sidebarAccount { border-color: var(--creative-line); }
+.creativeSettingsPage .accountAvatar { color: var(--creative-on-action); background: var(--creative-action); }
+
+.creativeSettingsPage .accountSettingsMain {
+  max-width: 1180px;
+  padding: 46px clamp(28px, 5vw, 72px) 80px;
+}
+.creativeSettingsPage .accountSettingsMain:focus,
+.creativeSettingsPage .accountSettingsMain:focus-visible { outline: none; box-shadow: none; }
+.creativeSettingsPage .accountSettingsHeader {
+  position: static;
+  display: flex;
+  height: auto;
+  padding: 0 0 24px;
+  border-color: var(--creative-line);
+  background: transparent;
+  box-shadow: none;
+}
+.creativeSettingsPage .accountSettingsHeader > div { display: block; }
+.creativeSettingsPage .accountSettingsHeader h1 { color: var(--creative-ink); font-family: var(--creative-heading); }
+.creativeSettingsPage .accountSettingsHeader p { max-width: 55em; color: var(--creative-muted); line-height: 1.7; }
+.creativeSettingsPage :is(.securityState, .modelCredentialState) {
+  border-radius: 999px;
+  white-space: normal;
+}
+.creativeSettingsPage .securityLedger { border-color: var(--creative-control); }
+.creativeSettingsPage .securitySection {
+  grid-template-columns: minmax(190px, 260px) minmax(0, 1fr);
+  gap: clamp(26px, 5vw, 64px);
+  border-color: var(--creative-line);
+}
+.creativeSettingsPage .securitySection > header {
+  position: static;
+  display: grid;
+  height: auto;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+}
+.creativeSettingsPage .securitySection > header > div { display: block; }
+.creativeSettingsPage .sectionGlyph { color: var(--creative-action); border-color: var(--creative-edge); border-radius: 6px; background: var(--creative-tint); }
+.creativeSettingsPage .securitySection h2 { color: var(--creative-ink); font-family: var(--creative-heading); }
+.creativeSettingsPage .securitySection header p { color: var(--creative-faint); }
+.creativeSettingsPage .formField input { border-color: var(--creative-control); border-radius: 6px; background: var(--creative-surface); }
+.creativeSettingsPage .formErrorSummary,
+.creativeSettingsPage :is(.revokeConfirmation, .modelDeleteConfirmation, .modelTestBoundary, .modelTestResult) { border-radius: 7px; }
+.creativeSettingsPage .sessionList,
+.creativeSettingsPage .sessionList > li,
+.creativeSettingsPage .modelConfigSummary,
+.creativeSettingsPage .modelConfigSummary > div { border-color: var(--creative-line); }
+.creativeSettingsPage .sessionList > li.currentSession::before { background: var(--creative-action); }
+.creativeSettingsPage .sessionDeviceIcon { border-color: var(--creative-line); border-radius: 7px; background: var(--creative-field); }
+.creativeSettingsPage .sessionIdentity dd,
+.creativeSettingsPage .modelConfigSummary dd,
+.creativeSettingsPage .savedKeyControl { overflow-wrap: anywhere; }
+.creativeSettingsPage .savedKeyControl,
+.creativeSettingsPage .modelTestResult,
+.creativeSettingsPage .modelTestResult dl div { border-color: var(--creative-line); border-radius: 7px; background: var(--creative-field); }
+.creativeSettingsPage .secretBoundary { border-left-color: var(--creative-action); background: var(--creative-tint); }
+.creativeSettingsPage .modelTestEmpty,
+.creativeSettingsPage .sessionsEmpty { border-color: var(--creative-edge); }
+.creativeSettingsPage .modelLoadUnknown {
+  padding: 20px;
+  color: var(--creative-muted);
+  border: 1px dashed var(--creative-edge);
+  background: var(--creative-field);
+}
+.creativeSettingsPage .modelLoadUnknown strong { color: var(--creative-ink); }
+.creativeSettingsPage .modelLoadUnknown p { margin: 6px 0 0; }
+.creativeSettingsPage .modelDangerSection .sectionGlyph { color: var(--creative-danger); }
+
+@media (max-width: 1023px) {
+  .creativeWorkspace.creativeSettingsPage { grid-template-columns: 86px minmax(0, 1fr); }
+  .creativeSettingsPage .settingsAppearance .creativeThemeToggle { min-width: 0; padding-inline: 7px; }
+  .creativeSettingsPage .settingsAppearance .creativeThemeToggle span { display: none; }
+  .creativeSettingsPage .securitySection { grid-template-columns: minmax(170px, 220px) minmax(0, 1fr); gap: 28px; }
+}
+
+@media (max-width: 767px) {
+  .creativeWorkspace.creativeAuthPage {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-areas: "panel" "story";
+  }
+  .creativeAuthPage .authPanel {
+    min-height: auto;
+    padding: 18px 20px 30px;
+    border-bottom: 1px solid var(--creative-line);
+  }
+  .creativeAuthPage .authPanelTop { order: 0; justify-content: flex-start; }
+  .creativeAuthPage .authPanelTop .creativeThemeToggle { margin-left: auto; }
+  .creativeAuthPage .authFormWrap { justify-self: stretch; padding: 30px 0 8px; }
+  .creativeAuthPage .authStory { min-height: auto; padding: 26px 20px 34px; border: 0; }
+  .creativeAuthPage .authStoryCopy { margin-top: 30px; }
+  .creativeAuthPage .authStoryCopy h2 { font-size: 27px; }
+  .creativeAuthPage .authStoryCopy p { font-size: 14px; }
+
+  dialog.creativeLoginReminder.loginReminder { width: min(100% - 24px, 570px); max-height: calc(100dvh - 24px); padding: 20px; }
+  .creativeLoginReminder .loginReminderTop { display: grid; grid-template-columns: minmax(0, 1fr) auto; }
+  .creativeLoginReminder .loginReminderTop .textButton { padding-inline: 8px; white-space: nowrap; }
+  .creativeLoginReminder .loginReminderActions { display: grid; grid-template-columns: 1fr 1fr; }
+  .creativeLoginReminder .loginReminderActions button:last-child { grid-column: 1 / -1; }
+
+  .creativeWorkspace.creativeSettingsPage { display: block; padding-top: 0; }
+  .creativeSettingsPage .productSidebar {
+    position: relative;
+    inset: auto;
+    z-index: auto;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 8px 12px;
+    width: 100%;
+    min-height: 0;
+    height: auto;
+    padding: 12px 16px;
+    border: 0;
+    border-bottom: 1px solid var(--creative-line);
+  }
+  .creativeSettingsPage .productPage .sidebarBrand,
+  .creativeSettingsPage .sidebarBrand { justify-content: flex-start; }
+  .creativeSettingsPage .sidebarBrand > span:last-child { display: grid; }
+  .creativeSettingsPage .sidebarBrand small { display: none; }
+  .creativeSettingsPage .settingsAppearance { grid-column: 2; grid-row: 1; margin: 0; align-self: center; }
+  .creativeSettingsPage .settingsAppearance .creativeThemeToggle { width: auto; min-width: 76px; padding-inline: 9px; }
+  .creativeSettingsPage .settingsAppearance .creativeThemeToggle span { display: inline; }
+  .creativeSettingsPage .productSidebar nav {
+    grid-column: 1 / -1;
+    grid-row: 2;
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(96px, 1fr));
+    gap: 6px;
+    margin: 0;
+  }
+  .creativeSettingsPage .productSidebar nav :is(a, button) {
+    grid-template-columns: 20px minmax(0, auto);
+    justify-content: center;
+    justify-items: start;
+    gap: 7px;
+    min-width: 0;
+    padding-inline: 8px;
+  }
+  .creativeSettingsPage .productSidebar nav :is(a, button) span:last-child { display: inline; }
+  .creativeSettingsPage .sidebarAccount {
+    grid-column: 1 / -1;
+    grid-row: 3;
+    display: grid;
+    grid-template-columns: 38px minmax(0, 1fr) auto;
+    gap: 10px;
+    margin: 0;
+    padding-top: 10px;
+    border-top: 1px solid var(--creative-line);
+  }
+  .creativeSettingsPage .sidebarAccount > span:nth-child(2) { display: grid; }
+  .creativeSettingsPage .sidebarAccountActions { grid-column: 3; display: flex; }
+  .creativeSettingsPage .sidebarAccount .textButton { grid-column: auto; }
+  .creativeSettingsPage .accountSettingsMain { padding: 30px 16px 56px; }
+  .creativeSettingsPage .accountSettingsHeader { align-items: flex-start; }
+  .creativeSettingsPage .securitySection { grid-template-columns: minmax(0, 1fr); gap: 22px; padding-block: 26px; }
+  .creativeSettingsPage .securitySection > header { max-width: 620px; }
+}
+
+@media (max-width: 430px) {
+  .creativeAuthPage .authPanelTop { display: grid; grid-template-columns: minmax(0, 1fr) auto; }
+  .creativeAuthPage .authPanelTop .authPublicHome { justify-self: start; }
+  .creativeAuthPage .authPanelTop > .textButton:not(.authPublicHome) { grid-column: 1 / -1; grid-row: 2; justify-self: start; }
+  .creativeAuthPage .authPanelTop .creativeThemeToggle { grid-column: 2; grid-row: 1; }
+  .creativeAuthPage .authFormWrap h1 { font-size: 30px; }
+
+  .creativeSettingsPage .productSidebar { padding-inline: 12px; }
+  .creativeSettingsPage .productSidebar nav :is(a, button) { display: flex; flex-direction: column; gap: 3px; min-height: 52px; font-size: 12px; }
+  .creativeSettingsPage .sidebarAccount { grid-template-columns: 38px minmax(0, 1fr) auto; }
+  .creativeSettingsPage .sidebarAccount small { overflow-wrap: anywhere; white-space: normal; }
+  .creativeSettingsPage .accountSettingsHeader { flex-direction: column; }
+  .creativeSettingsPage :is(.securityState, .modelCredentialState) { width: 100%; justify-content: center; }
+  .creativeSettingsPage .sessionList > li { grid-template-columns: 40px minmax(0, 1fr); }
+  .creativeSettingsPage .revokeConfirmation,
+  .creativeSettingsPage .modelDeleteConfirmation { align-items: stretch; flex-direction: column; }
+  .creativeSettingsPage .revokeConfirmation > span,
+  .creativeSettingsPage .modelDeleteConfirmation > span { display: grid; grid-template-columns: 1fr 1fr; }
+  .creativeSettingsPage .singleRevokeConfirmation { grid-column: 1 / -1; grid-template-columns: 1fr 1fr; width: 100%; }
+  .creativeSettingsPage .modelTestResult dl,
+  .creativeSettingsPage .modelConfigSummary > div { grid-template-columns: minmax(0, 1fr); }
+  .creativeSettingsPage .savedKeyControl,
+  .creativeSettingsPage .modelFormActions,
+  .creativeSettingsPage .modelTestToolbar { align-items: stretch; flex-direction: column; }
+  .creativeSettingsPage .savedKeyControl button,
+  .creativeSettingsPage .modelFormActions button,
+  .creativeSettingsPage .modelTestToolbar button { width: 100%; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .creativeAuthPage *,
+  .creativeSettingsPage *,
+  .creativeLoginReminder * { scroll-behavior: auto !important; transition-duration: .01ms !important; animation-duration: .01ms !important; animation-iteration-count: 1 !important; }
+}

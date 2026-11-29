@@ -1,6 +1,9 @@
 import { FormEvent, useEffect, useMemo, useRef, useState } from "react";
 import { ApiError, apiJson } from "../api/client";
 import { browserNavigate, safeReturnTo } from "../routing";
+import { ThemeToggle } from "./appearance/ThemeToggle";
+import "./creative-workspace.css";
+import "./creative-account.css";
 import {
   apiErrorDetail,
   emailRuleMessage,
@@ -139,22 +142,8 @@ export default function AuthPage({ mode, onAuthenticated }: AuthPageProps) {
     : switchTarget;
 
   return (
-    <main className="authPage productPage" id="main-content">
+    <main className="authPage productPage creativeWorkspace creativeAuthPage" id="main-content">
       <a className="skipLink" href="#auth-form">跳到登录表单</a>
-      <section className="authStory" aria-labelledby="auth-story-title">
-        <div className="brandLockup">
-          <span className="productSeal" aria-hidden="true"><i>LG</i></span>
-          <span><b>LoreGuard</b><small>故事剧情一致性审查</small></span>
-        </div>
-        <div className="authSpirit" aria-hidden="true">
-          <i /><i /><b>··</b><span />
-        </div>
-        <div className="authStoryCopy">
-          <h1 id="auth-story-title">让每一条判断<br />回到原文证据</h1>
-          <p>直接导入故事正文也可以开始。世界观设定不是使用前提，系统会明确标出证据、判断边界和模型降级情况。</p>
-        </div>
-      </section>
-
       <section className="authPanel" aria-labelledby="auth-title">
         <div className="authPanelTop">
           <button className="textButton authPublicHome" type="button" onClick={() => browserNavigate("/")}>
@@ -163,9 +152,10 @@ export default function AuthPage({ mode, onAuthenticated }: AuthPageProps) {
           <button className="textButton" type="button" onClick={() => browserNavigate(switchHref)}>
             {isRegister ? "已有账户？登录" : "还没有账户？创建账户"}
           </button>
+          <ThemeToggle />
         </div>
         <div className="authFormWrap">
-          <h2 id="auth-title">{isRegister ? "创建账户" : "登录"}</h2>
+          <h1 id="auth-title">{isRegister ? "创建账户" : "登录"}</h1>
           <p>{isRegister ? "建立你的个人故事工作区。" : "继续上次的故事审查工作。"}</p>
 
           {(visibleErrors.length > 1 || serverError) && (
@@ -283,6 +273,17 @@ export default function AuthPage({ mode, onAuthenticated }: AuthPageProps) {
             </button>
           </form>
           {!isRegister && <p className="authFootnote">忘记密码功能暂未开放；部署管理员可以协助恢复访问。</p>}
+        </div>
+      </section>
+
+      <section className="authStory" aria-labelledby="auth-story-title">
+        <div className="brandLockup">
+          <span className="productSeal" aria-hidden="true"><i>LG</i></span>
+          <span><b>LoreGuard</b><small>故事剧情一致性审查</small></span>
+        </div>
+        <div className="authStoryCopy">
+          <h2 id="auth-story-title">让每一条判断<br />回到原文证据</h2>
+          <p>直接导入故事正文也可以开始。世界观设定不是使用前提，系统会明确标出证据、判断边界和模型降级情况。</p>
         </div>
       </section>
     </main>

@@ -20,6 +20,9 @@ import {
   type PasswordValues,
 } from "./accountSecurity";
 import { apiErrorDetail, type SessionIdentity } from "./session";
+import { ThemeToggle } from "./appearance/ThemeToggle";
+import "./creative-workspace.css";
+import "./creative-account.css";
 
 type AccountSettingsProps = {
   identity: SessionIdentity;
@@ -251,7 +254,7 @@ export default function AccountSettings({
   }
 
   return (
-    <div className="productPage projectCenterPage accountSettingsPage">
+    <div className="productPage projectCenterPage accountSettingsPage creativeWorkspace creativeSettingsPage">
       <a className="skipLink" href="#account-settings-main">跳到账户安全设置</a>
       <aside className="productSidebar" aria-label="全局导航">
         <a className="brandLockup sidebarBrand" href="/app" onClick={followSpaLink}>
@@ -269,6 +272,7 @@ export default function AccountSettings({
             <KeyIcon /><span>模型与密钥</span>
           </a>
         </nav>
+        <div className="settingsAppearance"><ThemeToggle /></div>
         <div className="sidebarAccount">
           <span className="accountAvatar" aria-hidden="true">{identity.user.display_name.slice(0, 1)}</span>
           <span><b>{identity.user.display_name}</b><small>{identity.user.email}</small></span>
@@ -370,7 +374,7 @@ export default function AccountSettings({
             </header>
             <div className="securitySectionBody">
               <div className="sessionToolbar">
-                <p>{sessionsLoading ? "正在读取会话…" : `共 ${sessions.length} 个有效会话`}</p>
+                <p>{sessionsLoading ? "正在读取会话…" : sessionsError ? "暂时不能确认有效会话数量" : `共 ${sessions.length} 个有效会话`}</p>
                 {sessions.filter((session) => !session.current).length > 0 && (
                   <button
                     className="dangerTextAction"

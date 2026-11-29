@@ -12,6 +12,9 @@ import { ApiError, apiJson } from "../api/client";
 import { browserNavigate, registerBrowserNavigationBlocker } from "../routing";
 import type { SessionIdentity } from "./session";
 import TechnicalDetails from "../components/TechnicalDetails";
+import { ThemeToggle } from "./appearance/ThemeToggle";
+import "./creative-workspace.css";
+import "./creative-account.css";
 import {
   MODEL_TEST_DISCLAIMER,
   SAVED_API_KEY_MASK,
@@ -319,13 +322,15 @@ export default function ModelSettings({ identity, onLoggedOut }: ModelSettingsPr
 
   const statusLabel = loading
     ? "正在读取配置"
+    : !profileLoaded
+      ? "暂不能确认已保存配置"
     : profile.configured
       ? dirty ? "有未保存更改" : "账户密钥已保存"
       : "尚未设置账户密钥";
-  const statusTone = loading ? "neutral" : profile.configured ? dirty ? "warning" : "ready" : "warning";
+  const statusTone = loading || !profileLoaded ? "neutral" : profile.configured ? dirty ? "warning" : "ready" : "warning";
 
   return (
-    <div className="productPage projectCenterPage modelSettingsPage">
+    <div className="productPage projectCenterPage modelSettingsPage creativeWorkspace creativeSettingsPage">
       <a className="skipLink" href="#model-settings-main">跳到模型与密钥设置</a>
       <aside className="productSidebar" aria-label="全局导航">
         <a className="brandLockup sidebarBrand" href="/app" onClick={followSettingsLink}>
@@ -339,6 +344,7 @@ export default function ModelSettings({ identity, onLoggedOut }: ModelSettingsPr
           </a>
           {identity.mode === "required" && <a href="/app/settings/account" onClick={followSettingsLink}><ShieldIcon /><span>账户安全</span></a>}
         </nav>
+        <div className="settingsAppearance"><ThemeToggle /></div>
         <div className="sidebarAccount">
           <span className="accountAvatar" aria-hidden="true">{identity.user.display_name.slice(0, 1)}</span>
           <span><b>{identity.user.display_name}</b><small>{identity.mode === "anonymous" ? "本地体验账户" : identity.user.email}</small></span>
@@ -368,6 +374,8 @@ export default function ModelSettings({ identity, onLoggedOut }: ModelSettingsPr
             <div className="securitySectionBody">
               {loading ? (
                 <div className="modelSettingsSkeleton" aria-label="正在加载模型配置"><i /><i /><i /></div>
+              ) : !profileLoaded ? (
+                <div className="modelLoadUnknown"><strong>当前保存状态暂不能确认</strong><p>读取失败不代表尚未设置。请使用上方的重新加载操作再次确认。</p></div>
               ) : (
                 <>
                   <dl className="modelConfigSummary">
