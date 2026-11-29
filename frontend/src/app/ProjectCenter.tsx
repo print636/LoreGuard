@@ -454,7 +454,7 @@ export default function ProjectCenter({ identity, onLoggedOut }: ProjectCenterPr
             <div className="quickEntryHead">
               <div>
                 <h2 id="quick-entry-title">{entryMode === "import" ? "导入已有故事" : "新建空项目"}</h2>
-                <p>{entryMode === "import" ? "世界观设定不是必需；正文会作为故事内容导入。" : "创建后进入项目工作台添加正文、设定和版本。"}</p>
+                <p>{entryMode === "import" ? "可以直接导入正文，不必另写世界观。资料类型由你选择：待审新稿选「故事正文/章节」，导入后再手动确认草稿。" : "创建后进入项目工作台添加正文、设定和版本。"}</p>
               </div>
               <button className="textButton" type="button" onClick={() => setEntryMode(null)}>关闭</button>
             </div>
