@@ -625,7 +625,12 @@ test("当前问题嵌入冻结原文，切换双方和问题保留各自阅读�
   await article.evaluate(element => element.scrollIntoView({ block: "start", behavior: "instant" }));
   await page.screenshot({ path: `${screenshotFolder}/story-report-desktop-1440.png` });
   await page.setViewportSize({ width: 375, height: 812 });
-  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+  // The responsive navigation settles after viewport resize; persistent
+  // overflow must still fail with the measured width difference.
+  await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth), {
+    timeout: 2_000,
+    message: "375px evidence workspace settles without horizontal overflow",
+  }).toBeLessThanOrEqual(0);
   await desk.getByRole("button", { name: "单独阅读这份原文" }).click();
   await expect(page.getByRole("dialog", { name: "分析时原文" })).toBeVisible();
   await page.keyboard.press("Escape");
