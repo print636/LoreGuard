@@ -5,6 +5,8 @@ import { registerBrowserNavigationBlocker, type BrowserNavigationApproval } from
 import {
   contextDraft,
   contextDraftsEqual,
+  contextAuthorityChangeNotice,
+  contextConfirmationConsequence,
   contextNavigationLocked,
   contextRevision,
   contextStatus,
@@ -662,6 +664,13 @@ export default function NarrativeContextWorkbench({
     !writeNeedsReview &&
     !editorDisabled,
   );
+  const authorityChangeNotice = dirty && !editorDisabled && !writeNeedsReview
+    ? contextAuthorityChangeNotice(
+        selected.document_role,
+        remoteContext,
+        draft,
+      )
+    : null;
 
   return (
     <section className="contextWorkbench" aria-labelledby="context-workbench-title">
@@ -856,9 +865,15 @@ export default function NarrativeContextWorkbench({
                 />
                 <span>
                   <b>我已核对这份资料的身份与故事位置</b>
-                  <small>勾选后才会成为可用于角色基线或新稿审查的正式上下文。</small>
+                  <small>{contextConfirmationConsequence(draft)}</small>
                 </span>
               </label>
+
+              {authorityChangeNotice && (
+                <p className="contextDraftNotice contextAuthorityChangeNotice" role="status">
+                  {authorityChangeNotice}
+                </p>
+              )}
 
               <div className="contextActions">
                 <button className="quietPrimary" type="button" disabled={editorDisabled || writeNeedsReview} onClick={() => void save()}>

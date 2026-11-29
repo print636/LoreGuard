@@ -8,6 +8,8 @@ import {
   contextDraft,
   canPreserveProjectRefresh,
   contextDraftsEqual,
+  contextAuthorityChangeNotice,
+  contextConfirmationConsequence,
   contextStatus,
   draftIdentityReviewTasks,
   exactDraftIdentityReviewTask,
@@ -24,6 +26,49 @@ import {
   resolveDraftIdentityHandoffTarget,
   selectedDraftsStillCurrent,
 } from "../src/features/workflow/guidedReview.ts";
+
+test("confirmation copy distinguishes formal background, selected draft, reference and retired material", () => {
+  assert.match(contextConfirmationConsequence({ documentRole: "chapter", publicationStatus: "draft", confirmed: true }), /手动选作待审稿/);
+  assert.match(contextConfirmationConsequence({ documentRole: "canon", publicationStatus: "unknown", confirmed: true }), /适用故事范围内的正式依据/);
+  assert.match(contextConfirmationConsequence({ documentRole: "reference", publicationStatus: "published", confirmed: true }), /准备审查中不作正式背景或待审稿/);
+  assert.match(contextConfirmationConsequence({ documentRole: "character_profile", publicationStatus: "retired", confirmed: true }), /归档资料保留记录/);
+  assert.match(contextConfirmationConsequence({ documentRole: "chapter", publicationStatus: "unknown", confirmed: true }), /准备审查中不作正式背景或待审稿/);
+  assert.match(contextConfirmationConsequence({ documentRole: "chapter", publicationStatus: "draft", confirmed: false }), /只保存待确认身份/);
+});
+
+test("only a confirmed formal source moving to reference or retired gets a consequence notice", () => {
+  const formal = {
+    context_revision: 2,
+    resolution_state: "confirmed",
+    origin: "explicit",
+    publication_status: "published",
+    scope: { schema_version: 1, timeline_key: "main" },
+  };
+  assert.match(
+    contextAuthorityChangeNotice("canon", formal, { documentRole: "reference", publicationStatus: "published" }),
+    /不再作为后续审查的直接正式背景.*不会自动撤销.*旧报告仍读取分析时冻结的原文/,
+  );
+  assert.match(
+    contextAuthorityChangeNotice("chapter", formal, { documentRole: "chapter", publicationStatus: "retired" }),
+    /拟改为已归档，尚未保存/,
+  );
+  assert.equal(
+    contextAuthorityChangeNotice("chapter", formal, { documentRole: "chapter", publicationStatus: "draft" }),
+    null,
+  );
+  assert.equal(
+    contextAuthorityChangeNotice("reference", formal, { documentRole: "reference", publicationStatus: "retired" }),
+    null,
+  );
+  assert.equal(
+    contextAuthorityChangeNotice("canon", { ...formal, resolution_state: "unresolved" }, { documentRole: "reference", publicationStatus: "published" }),
+    null,
+  );
+  assert.equal(
+    contextAuthorityChangeNotice("canon", { ...formal, document_role: "chapter" }, { documentRole: "reference", publicationStatus: "published" }),
+    null,
+  );
+});
 
 test("draft identity handoff lists only exact active explicit unresolved chapters", () => {
   const context = {

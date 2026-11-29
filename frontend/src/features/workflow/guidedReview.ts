@@ -399,6 +399,57 @@ export function contextStatus(context?: NarrativeContext): {
   };
 }
 
+export function contextConfirmationConsequence(
+  draft: Pick<NarrativeContextDraft, "documentRole" | "publicationStatus" | "confirmed">,
+): string {
+  if (!draft.confirmed) {
+    return "未勾选时只保存待确认身份；在准备审查中不作正式背景或待审稿。";
+  }
+  if (draft.publicationStatus === "retired") {
+    return "保存后会记录归档状态；归档资料保留记录，在准备审查中不作正式背景或待审稿。";
+  }
+  if (draft.documentRole === "reference") {
+    return "保存并确认后会记录“参考材料”的用途；在准备审查中不作正式背景或待审稿。";
+  }
+  if (
+    draft.documentRole === "chapter" &&
+    (draft.publicationStatus === "draft" || draft.publicationStatus === "in_review")
+  ) {
+    return "保存并确认后，可在准备审查时手动选作待审稿；不作为正式背景，也不会自动选稿或开始审查。";
+  }
+  if (
+    (draft.documentRole === "chapter" && draft.publicationStatus === "published") ||
+    ((draft.documentRole === "canon" || draft.documentRole === "character_profile") &&
+      (draft.publicationStatus === "published" || draft.publicationStatus === "unknown"))
+  ) {
+    return "保存并确认后，可作为适用故事范围内的正式依据；是否进入某次审查，以本次用稿为准。";
+  }
+  return "保存并确认后会记录当前资料身份；这组类型与发布状态在准备审查中不作正式背景或待审稿。";
+}
+
+export function contextAuthorityChangeNotice(
+  currentRole: DocumentRole,
+  currentContext: NarrativeContext | null | undefined,
+  draft: Pick<NarrativeContextDraft, "documentRole" | "publicationStatus">,
+): string | null {
+  const responseRole = (currentContext as (NarrativeContext & { document_role?: unknown }) | null | undefined)?.document_role;
+  if (responseRole !== undefined && responseRole !== currentRole) return null;
+  const currentFormal = currentContext?.resolution_state === "confirmed" && (
+    (currentRole === "chapter" && currentContext.publication_status === "published") ||
+    ((currentRole === "canon" || currentRole === "character_profile") &&
+      (currentContext.publication_status === "published" || currentContext.publication_status === "unknown"))
+  );
+  if (!currentFormal || (draft.documentRole !== "reference" && draft.publicationStatus !== "retired")) {
+    return null;
+  }
+  const destination = draft.documentRole === "reference" && draft.publicationStatus === "retired"
+    ? "参考材料并标为已归档"
+    : draft.documentRole === "reference"
+      ? "参考材料"
+      : "已归档";
+  return `拟改为${destination}，尚未保存。保存后，这份原文不再作为后续审查的直接正式背景。若曾据此确认角色特征，改动不会自动撤销；须在角色档案中另行撤销或替换。旧报告仍读取分析时冻结的原文。`;
+}
+
 function splitBranchPath(value: string): string[] {
   return value
     .split(/[/,，>＞]+/u)
