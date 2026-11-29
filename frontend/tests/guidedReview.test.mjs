@@ -9,6 +9,8 @@ import {
   canPreserveProjectRefresh,
   contextDraftsEqual,
   contextStatus,
+  draftIdentityReviewTasks,
+  exactDraftIdentityReviewTask,
   findCurrentBaselineRun,
   formalBackgroundStillCurrent,
   guidedDocumentState,
@@ -19,8 +21,98 @@ import {
   readableNarrativeContext,
   responseBelongsToSelectedDocument,
   requiresDedicatedChapterPublish,
+  resolveDraftIdentityHandoffTarget,
   selectedDraftsStillCurrent,
 } from "../src/features/workflow/guidedReview.ts";
+
+test("draft identity handoff lists only exact active explicit unresolved chapters", () => {
+  const context = {
+    context_revision: 2,
+    resolution_state: "unresolved",
+    origin: "explicit",
+    publication_status: "unknown",
+    scope: { schema_version: 1, timeline_key: "main" },
+  };
+  const candidates = [
+    document({ id: "unknown", name: "长篇正文-原案.md", version: 3, document_role: "chapter", narrative_context: context }),
+    document({ id: "draft", name: "第二章.md", version: 1, document_role: "chapter", narrative_context: { ...context, publication_status: "draft" } }),
+    document({ id: "review", name: "第三章.md", version: 4, document_role: "chapter", narrative_context: { ...context, publication_status: "in_review" } }),
+  ];
+  const excluded = [
+    document({ id: "confirmed", document_role: "chapter", narrative_context: { ...context, resolution_state: "confirmed", publication_status: "draft" } }),
+    document({ id: "inferred", document_role: "chapter", narrative_context: { ...context, resolution_state: "inferred", origin: "model_inferred", publication_status: "draft" } }),
+    document({ id: "published", document_role: "chapter", narrative_context: { ...context, publication_status: "published" } }),
+    document({ id: "retired", document_role: "chapter", narrative_context: { ...context, publication_status: "retired" } }),
+    document({ id: "reference", document_role: "reference", narrative_context: context }),
+    document({ id: "inactive", active: false, document_role: "chapter", narrative_context: context }),
+    document({ id: "legacy", document_role: "chapter", narrative_context: { ...context, origin: "legacy" } }),
+    document({ id: "missing", document_role: "chapter", narrative_context: undefined }),
+    document({ id: "bad-version", version: 0, document_role: "chapter", narrative_context: context }),
+  ];
+
+  assert.deepEqual(draftIdentityReviewTasks([...candidates, ...excluded]), [
+    { id: "unknown", name: "长篇正文-原案.md", version: 3, publicationStatus: "unknown" },
+    { id: "draft", name: "第二章.md", version: 1, publicationStatus: "draft" },
+    { id: "review", name: "第三章.md", version: 4, publicationStatus: "in_review" },
+  ]);
+});
+
+test("draft identity handoff refuses a stale id or version instead of matching a similar name", () => {
+  const current = document({
+    id: "chapter-current",
+    name: "南塔旁章-最终稿.md",
+    version: 6,
+    document_role: "chapter",
+    narrative_context: {
+      context_revision: 1,
+      resolution_state: "unresolved",
+      origin: "explicit",
+      publication_status: "unknown",
+      scope: { schema_version: 1, timeline_key: "main" },
+    },
+  });
+  assert.equal(exactDraftIdentityReviewTask([current], current.id, current.version)?.id, current.id);
+  assert.equal(exactDraftIdentityReviewTask([current], current.id, 5), null);
+  assert.equal(exactDraftIdentityReviewTask([{ ...current, id: "similar-name" }], current.id, current.version), null);
+});
+
+test("draft identity handoff retains the proven old form read-only without selecting a replacement", () => {
+  const verified = document({
+    project_id: "project-1",
+    id: "chapter-v1",
+    name: "同名正文.md",
+    version: 1,
+    document_role: "chapter",
+    narrative_context: {
+      context_revision: 2,
+      resolution_state: "unresolved",
+      origin: "explicit",
+      publication_status: "draft",
+      scope: { schema_version: 1, timeline_key: "main" },
+    },
+  });
+  const identity = { projectId: "project-1", documentId: verified.id, documentVersion: 1 };
+  assert.equal(resolveDraftIdentityHandoffTarget(verified, [verified], identity, { saved: false, invalidated: false }).writable, true);
+
+  const inactive = { ...verified, active: false };
+  const retired = resolveDraftIdentityHandoffTarget(verified, [inactive], identity, { saved: false, invalidated: false });
+  assert.equal(retired.document, inactive);
+  assert.equal(retired.writable, false);
+  assert.equal(retired.latchReadOnly, true);
+
+  const replacement = { ...verified, id: "chapter-v2", version: 2 };
+  const omitted = resolveDraftIdentityHandoffTarget(verified, [replacement], identity, { saved: false, invalidated: false });
+  assert.deepEqual(
+    { id: omitted.document.id, version: omitted.document.version, active: omitted.document.active, writable: omitted.writable },
+    { id: "chapter-v1", version: 1, active: false, writable: false },
+  );
+  assert.equal(omitted.latchReadOnly, true);
+  const latched = resolveDraftIdentityHandoffTarget(verified, [verified], identity, { saved: false, invalidated: true });
+  assert.equal(latched.writable, false, "a stale old directory response cannot unlock a stopped handoff");
+  assert.equal(latched.latchReadOnly, false);
+  assert.equal(resolveDraftIdentityHandoffTarget(null, [verified], identity, { saved: false, invalidated: false }), null);
+  assert.equal(resolveDraftIdentityHandoffTarget({ ...verified, project_id: "other" }, [verified], identity, { saved: false, invalidated: false }), null);
+});
 
 test("context editor dirty comparison covers each of the nine author fields without mutating its accepted baseline", () => {
   const baseline = contextDraft(document());

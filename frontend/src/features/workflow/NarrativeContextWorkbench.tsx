@@ -30,14 +30,17 @@ type Props = {
   projectId: string;
   documents: GuidedDocument[];
   disabled?: boolean;
+  readOnly?: boolean;
   fixedDocument?: { id: string; version: number };
   importReview?: { onInactive: () => void };
+  requireActive?: { onInactive: () => void };
   onSaved: (
     documentId: string,
     documentRole: GuidedDocument["document_role"],
     context: NarrativeContext,
   ) => void;
   onOpenProvider: () => void;
+  onAccessLost?: () => void;
   onLeaveGuardChange?: (guard: (() => BrowserNavigationApproval | null) | null) => void;
 };
 
@@ -125,6 +128,12 @@ function hasConflictCode(reason: unknown, code: string): boolean {
   return detail?.code === code;
 }
 
+function accessLostError(reason: unknown): boolean {
+  if (!(reason instanceof ApiError)) return false;
+  if (reason.status === 404) return true;
+  return reason.status === 403 && reason.message !== "CSRF 校验失败";
+}
+
 function inferenceFailure(error: unknown): InferenceFailure {
   if (error instanceof ApiError) {
     if (error.status === 409) {
@@ -194,10 +203,13 @@ export default function NarrativeContextWorkbench({
   projectId,
   documents,
   disabled = false,
+  readOnly = false,
   fixedDocument,
   importReview,
+  requireActive,
   onSaved,
   onOpenProvider,
+  onAccessLost,
   onLeaveGuardChange,
 }: Props) {
   const activeDocuments = useMemo(
@@ -304,8 +316,19 @@ export default function NarrativeContextWorkbench({
   }
 
   function reread() {
-    if (!selected || selectedObsolete || busyRef.current || !confirmReplacement("重新读取并采纳服务器最新内容")) return;
+    if (readOnly || !selected || selectedObsolete || busyRef.current || !confirmReplacement("重新读取并采纳服务器最新内容")) return;
     void loadContext(selected);
+  }
+
+  function clearPrivateContextAfterAccessLoss() {
+    setAcceptedDocument(null);
+    setRemoteContext(null);
+    setDraft(null);
+    setBaseline(null);
+    setLoadedDocumentId(null);
+    setWriteNeedsReview(false);
+    editRef.current += 1;
+    onAccessLost?.();
   }
 
   useEffect(() => {
@@ -348,6 +371,10 @@ export default function NarrativeContextWorkbench({
     } catch (reason) {
       if (reason instanceof DOMException && reason.name === "AbortError") return;
       if (!requestCurrent(targetProject, document.id, generation)) return;
+      if (onAccessLost && accessLostError(reason)) {
+        clearPrivateContextAfterAccessLoss();
+        return;
+      }
       setError("无法读取最新资料身份。当前修改和已读取基准保持不变，请重试读取；不会以旧列表内容冒充最新结果。");
     } finally {
       if (
@@ -376,6 +403,7 @@ export default function NarrativeContextWorkbench({
     key: K,
     value: NarrativeContextDraft[K],
   ) {
+    if (readOnly) return;
     setDraft((current) => (current ? { ...current, [key]: value } : current));
     editRef.current += 1;
     if (!writeNeedsReview) {
@@ -390,7 +418,7 @@ export default function NarrativeContextWorkbench({
       !selected ||
       !draft ||
       loadedDocumentId !== selected.id ||
-      selectedObsolete || disabled || loading || writeNeedsReview ||
+      selectedObsolete || disabled || readOnly || loading || writeNeedsReview ||
       saving ||
       inferring ||
       publishing
@@ -424,7 +452,7 @@ export default function NarrativeContextWorkbench({
         {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(importReview ? { ...body, require_active: true } : body),
+          body: JSON.stringify(importReview || requireActive ? { ...body, require_active: true } : body),
         },
       );
       if (!context || !["unresolved", "inferred", "confirmed"].includes(context.resolution_state) || !context.scope || contextRevision(context) <= contextRevision(remoteContext || document.narrative_context)) {
@@ -446,9 +474,15 @@ export default function NarrativeContextWorkbench({
       );
     } catch (reason) {
       if (!requestCurrent(targetProject, document.id, generation)) return;
-      if (importReview && hasConflictCode(reason, "document_revision_inactive")) {
-        importReview.onInactive();
-        setError("没有保存资料身份。本次导入版已被后续版本替代，只能阅读；你的输入没有套到新版。");
+      if (onAccessLost && accessLostError(reason)) {
+        clearPrivateContextAfterAccessLoss();
+        return;
+      }
+      if ((importReview || requireActive) && hasConflictCode(reason, "document_revision_inactive")) {
+        (importReview || requireActive)?.onInactive();
+        setError(importReview
+          ? "没有保存资料身份。本次导入版已被后续版本替代，只能阅读；你的输入没有套到新版。"
+          : "没有保存资料身份。这份正文已被后续版本替代；你的输入没有套到新版，请返回准备审查后重新核对当前版本。");
         return;
       }
       const unknown = dispatched && writeResultUnknown(reason);
@@ -464,7 +498,7 @@ export default function NarrativeContextWorkbench({
 
   async function inferContext() {
     if (importReview) return;
-    if (!selected || loadedDocumentId !== selected.id || selectedObsolete || disabled || loading || writeNeedsReview || inferring || saving || publishing) return;
+    if (!selected || loadedDocumentId !== selected.id || selectedObsolete || disabled || readOnly || loading || writeNeedsReview || inferring || saving || publishing) return;
     if (!confirmReplacement("AI 识别会保存一条待确认建议，并替换本页字段；此操作")) return;
     const document = selected;
     const targetProject = projectId;
@@ -498,6 +532,10 @@ export default function NarrativeContextWorkbench({
       setAnnouncement(`已生成“${document.name}”的 AI 资料建议，请核对依据后另行保存并确认。`);
     } catch (reason) {
       if (!requestCurrent(targetProject, document.id, generation)) return;
+      if (onAccessLost && accessLostError(reason)) {
+        clearPrivateContextAfterAccessLoss();
+        return;
+      }
       if (writeResultUnknown(reason)) {
         setWriteNeedsReview(true);
         setInferenceError({ message: "AI 识别写入结果待核对。当前输入仍保留，但服务器可能已有待确认修订；请重新读取后核对，不要直接重复识别。", recovery: "reload" });
@@ -517,7 +555,7 @@ export default function NarrativeContextWorkbench({
       contextRevision(remoteContext) < 1 ||
       selected.version < 1 ||
       !contextDraftsEqual(draft, baseline) || selectedObsolete || writeNeedsReview || loading ||
-      disabled || saving || inferring || publishing ||
+      disabled || readOnly || saving || inferring || publishing ||
       loadedDocumentId !== selected.id
     ) return;
     setPublishError("");
@@ -539,7 +577,8 @@ export default function NarrativeContextWorkbench({
   async function publishChapter() {
     if (!publishTarget || publishInFlightRef.current) return;
     const target = publishTarget;
-    if (importReview && (disabled || selectedObsolete || selected?.id !== target.documentId || selected.version !== target.documentVersion)) return;
+    if ((importReview || requireActive) &&
+      (disabled || readOnly || selectedObsolete || selected?.id !== target.documentId || selected.version !== target.documentVersion)) return;
     const generation = ++requestRef.current;
     publishInFlightRef.current = true;
     setPublishing(true);
@@ -577,10 +616,17 @@ export default function NarrativeContextWorkbench({
       publishDialogRef.current?.close();
     } catch (reason) {
       if (!requestCurrent(target.projectId, target.documentId, generation)) return;
-      if (importReview && hasConflictCode(reason, "document_not_active")) {
-        importReview.onInactive();
+      if (onAccessLost && accessLostError(reason)) {
         publishDialogRef.current?.close();
-        setError("没有发布。本次导入版已被后续版本替代，只能阅读；没有切换到新版。");
+        clearPrivateContextAfterAccessLoss();
+        return;
+      }
+      if ((importReview || requireActive) && hasConflictCode(reason, "document_not_active")) {
+        (importReview || requireActive)?.onInactive();
+        publishDialogRef.current?.close();
+        setError(importReview
+          ? "没有发布。本次导入版已被后续版本替代，只能阅读；没有切换到新版。"
+          : "没有发布。这份正文已被后续版本替代；本页输入仍保留，且没有切换到新版。");
         return;
       }
       if (writeResultUnknown(reason)) setWriteNeedsReview(true);
@@ -598,7 +644,8 @@ export default function NarrativeContextWorkbench({
   const status = contextStatus(remoteContext || selected?.narrative_context);
   const inference = remoteContext?.inference || null;
   const selectedContextReady = isLoadedContextForDocument(loadedDocumentId, selected?.id);
-  const editorDisabled = disabled || loading || saving || inferring || publishing || selectedObsolete || !selectedContextReady;
+  const editorDisabled = disabled || readOnly || loading || saving || inferring || publishing || selectedObsolete || !selectedContextReady;
+  const textFieldDisabled = editorDisabled && !readOnly;
   const navigationLocked = contextNavigationLocked(saving || publishing, inferring);
   const unsavedContextChanges = dirty;
   const showPublishAction = Boolean(
@@ -669,16 +716,16 @@ export default function NarrativeContextWorkbench({
             <div ref={errorRef} className="contextError" role="alert" tabIndex={-1}>
               <b>{writeNeedsReview ? "保存结果待核对" : "资料身份操作未完成"}</b>
               <p>{error}</p>
-              <button type="button" disabled={navigationLocked || loading || selectedObsolete} onClick={reread}>重新读取</button>
+              <button type="button" disabled={readOnly || navigationLocked || loading || selectedObsolete} onClick={reread}>重新读取</button>
             </div>
           )}
           {inferenceError && (
             <div ref={errorRef} className="contextError" role="alert" tabIndex={-1}>
               <b>AI 资料识别未完成</b>
               <p>{inferenceError.message}</p>
-              {inferenceError.recovery === "reload" && <button type="button" disabled={navigationLocked || loading || selectedObsolete} onClick={reread}>重新读取</button>}
+              {inferenceError.recovery === "reload" && <button type="button" disabled={readOnly || navigationLocked || loading || selectedObsolete} onClick={reread}>重新读取</button>}
               {inferenceError.recovery === "provider" && <button type="button" onClick={onOpenProvider}>前往模型连接</button>}
-              {inferenceError.recovery === "retry" && <button type="button" onClick={() => void inferContext()}>重新识别</button>}
+              {inferenceError.recovery === "retry" && <button type="button" disabled={editorDisabled} onClick={() => void inferContext()}>重新识别</button>}
             </div>
           )}
           {loading || !draft || !selected || !selectedContextReady ? (
@@ -774,29 +821,29 @@ export default function NarrativeContextWorkbench({
                 </label>
                 <label>
                   <span>时间线</span>
-                  <input value={draft.timelineKey} maxLength={80} disabled={editorDisabled} onChange={(event) => update("timelineKey", event.target.value)} />
+                  <input value={draft.timelineKey} maxLength={80} disabled={textFieldDisabled} readOnly={readOnly} onChange={(event) => update("timelineKey", event.target.value)} />
                   <small>主线通常填写 main；平行世界使用不同标识。</small>
                 </label>
                 <label>
                   <span>活动 / 篇章标识（可选）</span>
-                  <input value={draft.activityKey} maxLength={80} disabled={editorDisabled} onChange={(event) => update("activityKey", event.target.value)} placeholder="例如 summer_event" />
+                  <input value={draft.activityKey} maxLength={80} disabled={textFieldDisabled} readOnly={readOnly} onChange={(event) => update("activityKey", event.target.value)} placeholder="例如 summer_event" />
                 </label>
                 <label>
                   <span>版本标签（可选）</span>
-                  <input value={draft.releaseKey} maxLength={80} disabled={editorDisabled} onChange={(event) => update("releaseKey", event.target.value)} placeholder="例如 2.1" />
+                  <input value={draft.releaseKey} maxLength={80} disabled={textFieldDisabled} readOnly={readOnly} onChange={(event) => update("releaseKey", event.target.value)} placeholder="例如 2.1" />
                 </label>
                 <label>
                   <span>版本顺序（与标签同时填写）</span>
-                  <input type="number" inputMode="numeric" min={0} step={1} value={draft.releaseOrdinal} disabled={editorDisabled} onChange={(event) => update("releaseOrdinal", event.target.value)} placeholder="例如 21" />
+                  <input type="number" inputMode="numeric" min={0} step={1} value={draft.releaseOrdinal} disabled={textFieldDisabled} readOnly={readOnly} onChange={(event) => update("releaseOrdinal", event.target.value)} placeholder="例如 21" />
                 </label>
                 <label className="contextWideField">
                   <span>分支路径（可选）</span>
-                  <input value={draft.branchPath} disabled={editorDisabled} onChange={(event) => update("branchPath", event.target.value)} placeholder="例如 主线 / 北港分支" />
+                  <input value={draft.branchPath} disabled={textFieldDisabled} readOnly={readOnly} onChange={(event) => update("branchPath", event.target.value)} placeholder="例如 主线 / 北港分支" />
                   <small>使用斜杠或逗号分隔层级；公开分支信息可以在这里明确标注。</small>
                 </label>
                 <label>
                   <span>互斥分支组（可选）</span>
-                  <input value={draft.exclusiveGroup} maxLength={80} disabled={editorDisabled} onChange={(event) => update("exclusiveGroup", event.target.value)} placeholder="例如 chapter_8_choice" />
+                  <input value={draft.exclusiveGroup} maxLength={80} disabled={textFieldDisabled} readOnly={readOnly} onChange={(event) => update("exclusiveGroup", event.target.value)} placeholder="例如 chapter_8_choice" />
                 </label>
               </div>
 
@@ -862,7 +909,7 @@ export default function NarrativeContextWorkbench({
                   <div ref={publishErrorRef} className="contextError" role="alert" tabIndex={-1}>
                     <b>发布状态未确认</b>
                     <p>{publishError}</p>
-                    <button type="button" disabled={publishing} onClick={() => {
+                    <button type="button" disabled={readOnly || publishing} onClick={() => {
                       closePublishDialog();
                       reread();
                     }}>关闭并重新读取</button>
@@ -870,7 +917,7 @@ export default function NarrativeContextWorkbench({
                 )}
                 <div className="contextPublishDialogActions">
                   <button type="button" disabled={publishing} onClick={closePublishDialog}>继续修改</button>
-                  <button type="button" disabled={publishing || Boolean(publishError)} onClick={() => void publishChapter()}>
+                  <button type="button" disabled={publishing || Boolean(publishError) || !canPublish} onClick={() => void publishChapter()}>
                     {publishing ? "发布中…" : "确认发布此章节"}
                   </button>
                 </div>

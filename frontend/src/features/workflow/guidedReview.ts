@@ -71,6 +71,21 @@ export type GuidedDocument = {
   narrative_context?: NarrativeContext;
 };
 
+export type DraftIdentityReviewTask = {
+  id: string;
+  name: string;
+  version: number;
+  publicationStatus: "unknown" | "draft" | "in_review";
+};
+
+export type ScopedGuidedDocument = GuidedDocument & { project_id: string };
+
+export type DraftIdentityHandoffTarget = {
+  document: ScopedGuidedDocument;
+  writable: boolean;
+  latchReadOnly: boolean;
+};
+
 export type NarrativeContextDraft = {
   documentRole: DocumentRole;
   publicationStatus: PublicationStatus;
@@ -445,6 +460,80 @@ export function narrativeContextPayload(
 
 export function isConfirmed(document: GuidedDocument): boolean {
   return document.narrative_context?.resolution_state === "confirmed";
+}
+
+/**
+ * Surface only a document whose current server projection already proves it is
+ * an active chapter with an explicit but unresolved author context. Missing or
+ * inferred context stays out of this handoff: the preparation view must not
+ * guess a document's role from its name or content.
+ */
+export function draftIdentityReviewTasks(documents: GuidedDocument[]): DraftIdentityReviewTask[] {
+  const tasks: DraftIdentityReviewTask[] = [];
+  for (const document of documents) {
+    const context = document.narrative_context;
+    if (
+      !document.active ||
+      document.document_role !== "chapter" ||
+      typeof document.id !== "string" || !document.id || document.id.length > 200 ||
+      typeof document.name !== "string" || !document.name.trim() ||
+      !Number.isSafeInteger(document.version) || document.version < 1 ||
+      !context || !readableNarrativeContext(context) ||
+      context.origin !== "explicit" ||
+      context.resolution_state !== "unresolved" ||
+      !["unknown", "draft", "in_review"].includes(context.publication_status)
+    ) continue;
+    tasks.push({
+      id: document.id,
+      name: document.name,
+      version: document.version,
+      publicationStatus: context.publication_status as DraftIdentityReviewTask["publicationStatus"],
+    });
+  }
+  return tasks;
+}
+
+export function exactDraftIdentityReviewTask(
+  documents: GuidedDocument[],
+  documentId: string,
+  documentVersion: number,
+): DraftIdentityReviewTask | null {
+  return draftIdentityReviewTasks(documents).find(task =>
+    task.id === documentId && task.version === documentVersion,
+  ) || null;
+}
+
+/**
+ * Keep the exact document originally proven by the preparation view mounted
+ * when a later directory refresh retires or omits it. The retained copy is
+ * forced inactive, so it can preserve unsaved form state without authorizing
+ * a write or falling through to another version.
+ */
+export function resolveDraftIdentityHandoffTarget(
+  verified: ScopedGuidedDocument | null,
+  documents: ScopedGuidedDocument[],
+  expected: { projectId: string; documentId: string; documentVersion: number },
+  state: { saved: boolean; invalidated: boolean },
+): DraftIdentityHandoffTarget | null {
+  if (
+    !verified || !verified.active ||
+    verified.project_id !== expected.projectId ||
+    verified.id !== expected.documentId ||
+    verified.version !== expected.documentVersion
+  ) return null;
+  const current = documents.find(document =>
+    document.project_id === expected.projectId &&
+    document.id === expected.documentId &&
+    document.version === expected.documentVersion,
+  );
+  if (!current) return { document: { ...verified, active: false }, writable: false, latchReadOnly: true };
+  const eligible = exactDraftIdentityReviewTask([current], expected.documentId, expected.documentVersion);
+  const currentWritable = current.active && Boolean(eligible || state.saved);
+  return {
+    document: current,
+    writable: !state.invalidated && currentWritable,
+    latchReadOnly: !state.invalidated && !currentWritable,
+  };
 }
 
 /**

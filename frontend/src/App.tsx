@@ -115,8 +115,10 @@ import ReviewPreparationRail from "./features/workflow/ReviewPreparationRail";
 import { ThemeToggle } from "./app/appearance/ThemeToggle";
 import "./app/creative-workspace.css";
 import {
+  exactDraftIdentityReviewTask,
   guidedDocumentState,
   canPreserveProjectRefresh,
+  resolveDraftIdentityHandoffTarget,
   type AnalysisRunRequest,
   type NarrativeContext,
 } from "./features/workflow/guidedReview";
@@ -463,6 +465,17 @@ type AppProps = {
   onLoggedOut: () => void;
 };
 
+type DraftIdentityHandoff = {
+  owner: string;
+  projectId: string;
+  documentId: string;
+  documentName: string;
+  documentVersion: number;
+  verifiedDocument: Doc;
+  saved: boolean;
+  invalidated: boolean;
+};
+
 export default function App({ identity, onLoggedOut }: AppProps) {
   const [activeView, setActiveView, routedProjectId, routedRunId, routeSearch] =
     useWorkspaceRoute();
@@ -503,6 +516,22 @@ export default function App({ identity, onLoggedOut }: AppProps) {
   const currentImportReviewRef = useRef(currentImportReview);
   currentImportReviewRef.current = currentImportReview;
   const [metadataEditor, setMetadataEditor] = useState<{ projectId: string; trigger: HTMLButtonElement } | null>(null);
+  const [draftIdentityHandoff, setDraftIdentityHandoff] = useState<DraftIdentityHandoff | null>(null);
+  const currentDraftIdentityHandoff = draftIdentityHandoff?.owner === sourceSearchOwner &&
+    draftIdentityHandoff.projectId === project && routedProjectId === project && activeView === "projects"
+    ? draftIdentityHandoff : null;
+  const draftIdentityHandoffTarget = currentDraftIdentityHandoff
+    ? resolveDraftIdentityHandoffTarget(
+      currentDraftIdentityHandoff.verifiedDocument,
+      docs,
+      {
+        projectId: currentDraftIdentityHandoff.projectId,
+        documentId: currentDraftIdentityHandoff.documentId,
+        documentVersion: currentDraftIdentityHandoff.documentVersion,
+      },
+      currentDraftIdentityHandoff,
+    )
+    : null;
   const [diffFrom, setDiffFrom] = useState("");
   const [diffTo, setDiffTo] = useState("");
   const [documentDiff, setDocumentDiff] = useState<DocumentDiff | null>(null);
@@ -2036,6 +2065,79 @@ export default function App({ identity, onLoggedOut }: AppProps) {
     });
   }
 
+  function openDraftIdentityHandoff(documentId: string, documentVersion: number) {
+    if (!project || routedProjectId !== project || activeView !== "check" || projectLoading) return;
+    const task = exactDraftIdentityReviewTask(docs, documentId, documentVersion);
+    const source = docs.find(document => document.id === documentId && document.version === documentVersion && document.active);
+    if (!task || !source || source.project_id !== project) {
+      setMessage("这份正文的版本或身份状态已经变化。没有按文件名改选其他文稿，请重新核对当前资料。");
+      return;
+    }
+    const handoff: DraftIdentityHandoff = {
+      owner: sourceSearchOwner,
+      projectId: project,
+      documentId: task.id,
+      documentName: task.name,
+      documentVersion: task.version,
+      verifiedDocument: source,
+      saved: false,
+      invalidated: false,
+    };
+    const destination = workspacePath("projects", project);
+    const previousFocus = document.activeElement;
+    setDraftIdentityHandoff(handoff);
+    if (!browserNavigate(destination)) {
+      setDraftIdentityHandoff(current => current === handoff ? null : current);
+      return;
+    }
+    if (materialFocusFrame.current !== null) cancelAnimationFrame(materialFocusFrame.current);
+    materialFocusFrame.current = requestAnimationFrame(() => {
+      materialFocusFrame.current = null;
+      if (window.location.pathname !== destination || sourceSearchOwnerRef.current !== handoff.owner ||
+        currentProjectRef.current !== handoff.projectId) return;
+      if (document.activeElement !== previousFocus && document.activeElement !== document.body) return;
+      materialToolsRef.current?.setAttribute("open", "");
+      const heading = document.getElementById("draft-identity-handoff-title");
+      revealWorkbenchTarget(heading);
+      heading?.focus({ preventScroll: true });
+    });
+  }
+
+  function returnFromDraftIdentityHandoff() {
+    const handoff = currentDraftIdentityHandoff;
+    if (!handoff) return;
+    const approval = contextLeaveGuardRef.current?.();
+    if (approval === null) return;
+    const destination = workspacePath("check", handoff.projectId);
+    const previousFocus = document.activeElement;
+    if (!browserNavigate(destination, { approval })) return;
+    setDraftIdentityHandoff(null);
+    requestAnimationFrame(() => {
+      if (window.location.pathname !== destination || sourceSearchOwnerRef.current !== handoff.owner ||
+        currentProjectRef.current !== handoff.projectId) return;
+      if (document.activeElement !== previousFocus && document.activeElement !== document.body) return;
+      const target = document.getElementById("review-identity-tasks-title") || document.getElementById("guided-review-heading");
+      revealWorkbenchTarget(target);
+      target?.focus({ preventScroll: true });
+    });
+  }
+
+  function closeDraftIdentityHandoffAfterAccessLoss(handoff: DraftIdentityHandoff) {
+    if (sourceSearchOwnerRef.current !== handoff.owner || currentProjectRef.current !== handoff.projectId) return;
+    setDraftIdentityHandoff(current => current?.owner === handoff.owner &&
+      current.documentId === handoff.documentId && current.documentVersion === handoff.documentVersion
+      ? null : current);
+    setDocs([]);
+    setSourceSearchMemory(null);
+    setImportReviewWrites(null);
+    setRouteProblem({
+      projectId: handoff.projectId,
+      runId: null,
+      message: "当前账户已无法核实这个项目或正文的访问权限。定向核对和本页私有输入已关闭；请返回项目中心重新确认访问范围。",
+    });
+    setMessage("正文访问权限无法核实，已关闭定向核对");
+  }
+
   function openUserGuide(topic: UserGuideTopicId, trigger: HTMLButtonElement) {
     setUserGuideSelection({ topic, trigger, scope: evidenceReaderScope });
   }
@@ -2089,10 +2191,26 @@ export default function App({ identity, onLoggedOut }: AppProps) {
   useEffect(() => {
     setSourceSearchMemory(previous => previous?.owner !== sourceSearchOwner ? null : previous);
     setImportReviewWrites(previous => previous?.owner !== sourceSearchOwner ? null : previous);
+    setDraftIdentityHandoff(previous => previous?.owner !== sourceSearchOwner ? null : previous);
   }, [sourceSearchOwner]);
   useEffect(() => {
     setImportReviewSelection(previous => previous?.scope === importReviewScope ? previous : null);
   }, [importReviewScope]);
+  useEffect(() => {
+    if (draftIdentityHandoff && activeView !== "projects" &&
+      window.location.pathname !== workspacePath("projects", draftIdentityHandoff.projectId)) {
+      setDraftIdentityHandoff(null);
+    }
+  }, [activeView, draftIdentityHandoff]);
+  useEffect(() => {
+    if (projectLoading || !currentDraftIdentityHandoff || !draftIdentityHandoffTarget?.latchReadOnly) return;
+    setDraftIdentityHandoff(current => current?.owner === currentDraftIdentityHandoff.owner &&
+      current.documentId === currentDraftIdentityHandoff.documentId &&
+      current.documentVersion === currentDraftIdentityHandoff.documentVersion
+      ? { ...current, invalidated: true } : current);
+  }, [projectLoading, draftIdentityHandoffTarget?.latchReadOnly,
+    currentDraftIdentityHandoff?.owner, currentDraftIdentityHandoff?.documentId,
+    currentDraftIdentityHandoff?.documentVersion]);
 
   useEffect(() => {
     setChapterSelection(current => current && current.scope !== chapterScope ? null : current);
@@ -2358,7 +2476,7 @@ export default function App({ identity, onLoggedOut }: AppProps) {
                 onIdentity={() => openMaterialTools()} onReview={() => navigateWorkspace("check")} />}
               {activeView === "projects" && !projectLoading && project && <MaterialImpactCatalog key={project} projectId={project} refreshKey={docs} />}
               {activeView === "projects" && (
-                <details className="projectSetup storyMaterialTools" ref={materialToolsRef} open={!project || docs.length === 0 || importQueue.entries.length > 0 || Boolean(currentImportReview)}>
+                <details className="projectSetup storyMaterialTools" ref={materialToolsRef} open={!project || docs.length === 0 || importQueue.entries.length > 0 || Boolean(currentImportReview) || Boolean(currentDraftIdentityHandoff)}>
                   <summary>导入与资料身份 <span>添加文稿、核对用途和发布状态</span></summary>
                   <div className="sectionHead">
                     <div>
@@ -2538,7 +2656,59 @@ export default function App({ identity, onLoggedOut }: AppProps) {
                     onContextSaved={applyImportedNarrativeContext}
                     onOpenProvider={() => navigateWorkspace("provider")}
                     onLeaveGuardChange={(guard) => { contextLeaveGuardRef.current = guard; }}
-                  /> : project && (
+                  /> : currentDraftIdentityHandoff ? (
+                    <section className="draftIdentityHandoff" aria-labelledby="draft-identity-handoff-title">
+                      <div className="draftIdentityHandoffHead">
+                        <div>
+                          <p className="eyebrow">准备审查 · 正文身份核对</p>
+                          <h3 id="draft-identity-handoff-title" tabIndex={-1}>{currentDraftIdentityHandoff.documentName}</h3>
+                          <p>精确目标：v{currentDraftIdentityHandoff.documentVersion}。这里只核对这份正文的身份与发布状态，不会按近似文件名改选、自动勾选或开始审查。</p>
+                        </div>
+                        <button type="button" onClick={returnFromDraftIdentityHandoff}>返回准备审查</button>
+                      </div>
+                      {draftIdentityHandoffTarget ? (
+                        <>
+                          {!draftIdentityHandoffTarget.writable && (
+                            <div className="draftIdentityHandoffStale" role="status">
+                              <h4>这份正文已变化，当前核对已锁定</h4>
+                              <p>仍保留“{currentDraftIdentityHandoff.documentName}”v{currentDraftIdentityHandoff.documentVersion} 的本页输入，便于查看或复制；不能保存、AI 识别或发布，也不会套到其他版本。离开前如有未保存修改，仍会按原规则请你确认。</p>
+                            </div>
+                          )}
+                        <NarrativeContextWorkbench
+                          key={JSON.stringify([currentDraftIdentityHandoff.owner, currentDraftIdentityHandoff.documentId, currentDraftIdentityHandoff.documentVersion])}
+                          projectId={project}
+                          documents={[draftIdentityHandoffTarget.document]}
+                          disabled={projectLoading || importQueue.busy}
+                          readOnly={!draftIdentityHandoffTarget.writable}
+                          fixedDocument={{ id: currentDraftIdentityHandoff.documentId, version: currentDraftIdentityHandoff.documentVersion }}
+                          requireActive={{ onInactive: () => setDraftIdentityHandoff(current => current?.owner === currentDraftIdentityHandoff.owner &&
+                            current.documentId === currentDraftIdentityHandoff.documentId && current.documentVersion === currentDraftIdentityHandoff.documentVersion
+                            ? { ...current, invalidated: true } : current) }}
+                          onSaved={(id, role, context) => {
+                            if (id !== currentDraftIdentityHandoff.documentId) return;
+                            applyNarrativeContext(id, role, context);
+                            setDraftIdentityHandoff(current => current?.owner === currentDraftIdentityHandoff.owner &&
+                              current.documentId === id && current.documentVersion === currentDraftIdentityHandoff.documentVersion
+                              ? { ...current, saved: true, verifiedDocument: {
+                                ...current.verifiedDocument,
+                                document_role: role,
+                                narrative_context: context,
+                              } } : current);
+                          }}
+                          onOpenProvider={() => navigateWorkspace("provider")}
+                          onAccessLost={() => closeDraftIdentityHandoffAfterAccessLoss(currentDraftIdentityHandoff)}
+                          onLeaveGuardChange={(guard) => { contextLeaveGuardRef.current = guard; }}
+                        />
+                        </>
+                      ) : (
+                        <div className="draftIdentityHandoffStale" role="status">
+                          <h4>这份正文已变化，当前核对已停止</h4>
+                          <p>无法再证明“{currentDraftIdentityHandoff.documentName}”v{currentDraftIdentityHandoff.documentVersion} 是刚才那份活动正文。已停止对这份正文的核对，本页输入不会按文件名套到其他版本。</p>
+                          <button type="button" onClick={returnFromDraftIdentityHandoff}>返回准备审查并重新核对</button>
+                        </div>
+                      )}
+                    </section>
+                  ) : project && (
                     <NarrativeContextWorkbench
                       key={project}
                       projectId={project}
@@ -2658,6 +2828,7 @@ export default function App({ identity, onLoggedOut }: AppProps) {
                   activeBaselineId={activeBaseline?.id}
                   onOpenRun={(id) => browserNavigate(workspacePath("audit", project, id))}
                   onNavigate={navigateWorkspace}
+                  onConfirmDocumentIdentity={openDraftIdentityHandoff}
                 />
               ) : (
                 <div className="legacyQuickReview">

@@ -12,6 +12,7 @@ import {
 import {
   analysisRunRequest,
   blocksDraftOnlyReview,
+  draftIdentityReviewTasks,
   findCurrentBaselineRun,
   guidedDocumentState,
   hasCompletedBaselineRun,
@@ -43,6 +44,7 @@ type Props = {
   activeBaselineId?: string;
   onOpenRun: (id: string) => void;
   onNavigate: (view: WorkspaceView) => void;
+  onConfirmDocumentIdentity: (documentId: string, documentVersion: number) => void;
 };
 
 type ProfileState = {
@@ -104,6 +106,7 @@ export default function GuidedReviewLaunch({
   activeBaselineId,
   onOpenRun,
   onNavigate,
+  onConfirmDocumentIdentity,
 }: Props) {
   const storageKey = selectionStorageKey(selectionUserId, selectionWorkspaceId, projectId);
   const documentState = useMemo(() => guidedDocumentState(documents), [documents]);
@@ -208,8 +211,13 @@ export default function GuidedReviewLaunch({
   const draftOnlyAvailable = !projectLoading &&
     documentState.active.length > 0 &&
     !documentState.active.some(blocksDraftOnlyReview);
+  const identityReviewTasks = projectLoading ? [] : draftIdentityReviewTasks(documents);
+  const identityReviewTaskIds = new Set(identityReviewTasks.map(task => task.id));
   const excludedDraftOnlyDocuments = documentState.active.filter((document) =>
     !documentState.confirmedDrafts.some((draft) => draft.id === document.id),
+  );
+  const otherExcludedDraftOnlyDocuments = excludedDraftOnlyDocuments.filter(document =>
+    !identityReviewTaskIds.has(document.id),
   );
   const contextsReady =
     documentState.baseline.length > 0 &&
@@ -462,7 +470,7 @@ export default function GuidedReviewLaunch({
       <header className="guidedReviewHead">
         <div>
           <p className="guidedReviewKicker">本次核稿单</p>
-          <h2>{draftOnlyAvailable ? "从新稿开始故事自检" : "从正式资料到新稿审查"}</h2>
+          <h2 id="guided-review-heading" tabIndex={-1}>{draftOnlyAvailable ? "从新稿开始故事自检" : "从正式资料到新稿审查"}</h2>
         </div>
       </header>
 
@@ -484,13 +492,36 @@ export default function GuidedReviewLaunch({
             {draftOnlyAvailable && (
               <div className="stageBaselineSummary">
                 <p className="stageNotice warning">本次没有正式世界观或已发布剧情背景，草稿不会升格为设定。已有的已确认角色特征仍可能用于 OOC；若当前没有已确认特征，角色 OOC 将弃权。实际覆盖以运行诊断为准。</p>
-                {excludedDraftOnlyDocuments.length > 0 && (
-                  <p className="stageNotice">另有 {excludedDraftOnlyDocuments.length} 份资料不作正式依据（如参考、退役或未确认文档）；如需纳入，请先核对用途。</p>
+                {otherExcludedDraftOnlyDocuments.length > 0 && (
+                  <p className="stageNotice">另有 {otherExcludedDraftOnlyDocuments.length} 份资料不作正式依据（如参考、退役或其它类型的未确认文档）；如需纳入，请先核对用途。</p>
                 )}
               </div>
             )}
             {formalFallbackAvailable && (
               <p className="stageNotice warning">正式背景已确认，但角色基线尚未达到完整可核对状态。本次仍可检查新稿的其他一致性问题；已确认角色特征可能参与 OOC，未覆盖角色不会被判为“通过”。实际背景与角色覆盖请以冻结输入和运行诊断为准。</p>
+            )}
+            {identityReviewTasks.length > 0 && (
+              <section className="reviewIdentityTasks" aria-labelledby="review-identity-tasks-title">
+                <div>
+                  <h4 id="review-identity-tasks-title" tabIndex={-1}>以下正文还不能选：身份未确认</h4>
+                  <p>这些是当前活动版本，仍需由作者核对正文身份与发布状态；核对后也不会自动勾选或开始审查。</p>
+                </div>
+                <ul>
+                  {identityReviewTasks.map(task => (
+                    <li key={`${task.id}:${task.version}`}>
+                      <span>
+                        <b>{task.name}</b>
+                        <small>v{task.version} · {task.publicationStatus === "unknown"
+                          ? "发布状态未确认"
+                          : task.publicationStatus === "draft"
+                            ? "草稿身份未确认"
+                            : "审阅中身份未确认"}</small>
+                      </span>
+                      <button type="button" onClick={() => onConfirmDocumentIdentity(task.id, task.version)}>核对这份正文</button>
+                    </li>
+                  ))}
+                </ul>
+              </section>
             )}
             {!profilesReady && !draftOnlyAvailable && !formalFallbackAvailable ? (
               <p className="stageNotice">完成角色基线确认后，才能用它审查新稿中的性格、偏好与行为漂移。</p>
