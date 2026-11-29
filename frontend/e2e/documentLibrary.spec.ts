@@ -210,8 +210,10 @@ test("游戏剧情策划：同名文稿聚合、筛选历史稿，比较准确�
   await expect(page).toHaveURL(new RegExp(`/app/projects/${projectId}/compare(?:\\?|$)`));
   await expect(page.locator(".diffControls select").nth(0)).toHaveValue("chapter-old");
   await expect(page.locator(".diffControls select").nth(1)).toHaveValue("chapter-current");
-  await expect(page.locator(".diffResult")).toContainText("v1 → v2");
-  await expect(page.getByRole("complementary", { name: "运行与冲突报告" })).toBeVisible();
+  const comparison = page.locator(".diffPanel .diffResult");
+  await expect(comparison).toContainText("v1 → v2");
+  await expect(page.getByRole("complementary", { name: "运行与冲突报告" })).toHaveCount(0);
+  expect((await comparison.boundingBox())?.width, "1440px版本对比应为正文保留阅读宽度").toBeGreaterThanOrEqual(600);
   expect(state.diffs.at(-1)?.searchParams.get("from_document_id")).toBe("chapter-old");
   expect(state.diffs.at(-1)?.searchParams.get("to_document_id")).toBe("chapter-current");
   await page.goBack();

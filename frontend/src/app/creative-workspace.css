@@ -474,6 +474,149 @@ html[data-creative-theme="dark"] .creativeWorkspace {
 .creativeReviewWorkspace .preparationRailEmpty { border-color: var(--creative-edge); border-radius: 7px; }
 .creativeReviewWorkspace .preparationRailEmpty span { display: none; }
 
+/* Author trace tools: a manuscript comparison sheet and a factual run ledger. */
+.appShell.creativeTraceWorkspace {
+  grid-template-columns: 204px minmax(0, 1fr);
+  gap: 28px;
+  width: min(1540px, 100%);
+  margin-inline: auto;
+  padding: 24px 28px 42px;
+  background: var(--creative-canvas);
+}
+.creativeTraceWorkspace .sideNav {
+  padding: 3px 18px 12px 0;
+  border: 0;
+  border-right: 1px solid var(--creative-line);
+  border-radius: 0;
+  background: transparent;
+}
+.creativeTraceWorkspace .sideNavTitle { padding: 7px 0 12px; border-color: var(--creative-line); }
+.creativeTraceWorkspace .storyNavGroup > button { color: var(--creative-muted); border-radius: 6px; }
+.creativeTraceWorkspace .storyNavGroup > button:hover:not(:disabled),
+.creativeTraceWorkspace .storyNavGroup > button.active { color: var(--creative-ink); border-color: transparent; background: var(--creative-tint); }
+.creativeTraceWorkspace .storyNavGroup > button.active { box-shadow: inset 2px 0 var(--creative-action); }
+.creativeTraceWorkspace .storyNavGroup small { color: var(--creative-action); }
+.creativeTraceWorkspace .navProvider,
+.creativeTraceWorkspace .sampleShelf { border-color: var(--creative-line); background: transparent; }
+.creativeTraceWorkspace .mainCanvas { min-width: 0; padding: 0; border-radius: 0; background: transparent; }
+.creativeTraceWorkspace .storyOperationMessage { position: static; margin-bottom: 10px; border-color: var(--creative-line); background: var(--creative-tint); }
+.creativeTraceWorkspace button {
+  color: var(--creative-muted);
+  border-color: var(--creative-control);
+  border-radius: 7px;
+  background: var(--creative-surface);
+  box-shadow: none;
+  text-shadow: none;
+}
+.creativeTraceWorkspace button:hover:not(:disabled) { color: var(--creative-ink); border-color: var(--creative-action); background: var(--creative-tint); transform: none; }
+.creativeTraceWorkspace :is(input, select, textarea) { color: var(--creative-ink); border-color: var(--creative-control); background: var(--creative-surface); }
+.creativeTraceWorkspace .projectPanel.workspaceView { min-width: 0; margin: 0; border-color: var(--creative-line); border-radius: 9px; background: var(--creative-surface); box-shadow: none; }
+
+.creativeDiffWorkspace .projectPanel.workspaceView { padding: 0; overflow: hidden; }
+.creativeDiffWorkspace .diffPanel { margin: 0; padding: 24px 26px 30px; border: 0; background: var(--creative-surface); }
+.creativeDiffWorkspace .diffPanel .sectionHead { align-items: flex-start; padding-bottom: 18px; border-bottom: 1px solid var(--creative-line); }
+.creativeDiffWorkspace .diffPanel .sectionHead > div:first-child { min-width: 0; }
+.creativeDiffWorkspace .diffPanel .sectionHead .eyebrow { margin: 0 0 5px; color: var(--creative-action); font-family: inherit; letter-spacing: 0; }
+.creativeDiffWorkspace .diffPanel .sectionHead h3 { margin: 0; font-family: var(--creative-heading); font-size: clamp(28px, 3.2vw, 40px); line-height: 1.25; letter-spacing: -.02em; }
+.creativeDiffWorkspace .diffPanel .sectionHead p:last-child { max-width: 64ch; margin: 7px 0 0; color: var(--creative-muted); line-height: 1.65; }
+.creativeDiffWorkspace .creativeTraceActions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
+.creativeDiffWorkspace .diffControls { grid-template-columns: minmax(220px, 1fr) auto minmax(220px, 1fr) auto; margin-top: 20px; }
+.creativeDiffWorkspace .diffControls label { display: grid; min-width: 0; gap: 7px; color: var(--creative-muted); font-size: 13px; }
+.creativeDiffWorkspace .diffControls select { width: 100%; min-height: 44px; color: var(--creative-ink); border-color: var(--creative-control); border-radius: 7px; background: var(--creative-surface); }
+.creativeDiffWorkspace .diffDirection { align-self: end; min-width: 28px; min-height: 44px; color: var(--creative-action); font-size: 20px; line-height: 44px; text-align: center; }
+.creativeDiffWorkspace .diffControls > button { align-self: end; min-height: 44px; color: var(--creative-on-action); border-color: var(--creative-action); background: var(--creative-action); }
+.creativeDiffWorkspace .diffControls > button:hover:not(:disabled) { color: var(--creative-on-action); background: color-mix(in srgb, var(--creative-action), var(--creative-on-action) 9%); }
+.creativeDiffWorkspace .diffBoundary { margin: 15px 0 0; padding: 11px 13px; color: var(--creative-muted); border-left: 3px solid var(--creative-action); background: var(--creative-tint); line-height: 1.65; }
+.creativeDiffWorkspace .diffAwaiting { margin-top: 18px; padding: 44px 20px; color: var(--creative-muted); border: 1px dashed var(--creative-control); text-align: center; line-height: 1.65; }
+.creativeDiffWorkspace .standaloneDiffResult { margin-top: 20px; }
+.creativeDiffWorkspace .diffDocumentPair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); border: 1px solid var(--creative-line); background: var(--creative-field); }
+.creativeDiffWorkspace .diffDocumentPair > div { display: grid; min-width: 0; gap: 4px; padding: 14px 16px; }
+.creativeDiffWorkspace .diffDocumentPair > div + div { border-left: 1px solid var(--creative-line); }
+.creativeDiffWorkspace .diffDocumentPair small { color: var(--creative-action); }
+.creativeDiffWorkspace .diffDocumentPair b { overflow-wrap: anywhere; }
+.creativeDiffWorkspace .diffSummary { color: var(--creative-muted); border: 1px solid var(--creative-line); border-top: 0; background: var(--creative-surface); }
+.creativeDiffWorkspace .diffSummary > b { color: var(--creative-ink); font-family: var(--creative-heading); font-size: 18px; }
+.creativeDiffWorkspace .diffAdded { color: var(--creative-action); }
+.creativeDiffWorkspace .diffRemoved { color: var(--creative-danger); }
+.creativeDiffWorkspace .diffCoverage { margin: 12px 0; padding: 11px 13px; color: var(--creative-muted); border-left: 3px solid var(--creative-action); background: var(--creative-tint); line-height: 1.65; }
+.creativeDiffWorkspace .diffCoverage.limited { border-left-color: var(--creative-caution); background: color-mix(in srgb, var(--creative-caution) 7%, transparent); }
+.creativeDiffWorkspace .diffHunks { max-height: min(66dvh, 760px); border-color: var(--creative-line); background: var(--creative-surface); }
+.creativeDiffWorkspace .diffHunk + .diffHunk { border-top-color: var(--creative-canvas); }
+.creativeDiffWorkspace .diffHeader { color: var(--creative-action); background: var(--creative-field); }
+.creativeDiffWorkspace .standaloneDiffResult .diffLine { grid-template-columns: 52px 52px 72px minmax(0, 1fr); min-height: 36px; border-top: 1px solid var(--creative-line); font-size: 13px; }
+.creativeDiffWorkspace .standaloneDiffResult .diffLine code { color: var(--creative-faint); border-color: var(--creative-line); }
+.creativeDiffWorkspace .standaloneDiffResult .diffLine b { align-self: stretch; color: var(--creative-muted); border-right: 1px solid var(--creative-line); font-family: inherit; font-size: 12px; white-space: nowrap; }
+.creativeDiffWorkspace .standaloneDiffResult .diffLine pre { color: var(--creative-ink); font: 14px/1.65 "Noto Sans SC", "Microsoft YaHei", sans-serif; }
+.creativeDiffWorkspace .standaloneDiffResult .diffLine.added { border-left: 3px solid var(--creative-action); background: var(--creative-tint); }
+.creativeDiffWorkspace .standaloneDiffResult .diffLine.removed { border-left: 3px dashed var(--creative-danger); background: color-mix(in srgb, var(--creative-danger) 7%, transparent); }
+.creativeDiffWorkspace .standaloneDiffResult .diffLine.added b { color: var(--creative-action); }
+.creativeDiffWorkspace .standaloneDiffResult .diffLine.removed b { color: var(--creative-danger); }
+
+.creativeAuditWorkspace .mainCanvas { display: grid; grid-template-columns: clamp(340px, 28vw, 430px) minmax(0, 1fr); gap: 14px 22px; align-items: start; }
+.creativeAuditWorkspace .mainCanvas > :is(.storyOperationMessage, .mobileRunStrip, .routeMismatch, .contextDraftNotice) { grid-column: 1 / -1; }
+.creativeAuditWorkspace .projectPanel { grid-column: 1; align-self: start; padding: 18px; }
+.creativeAuditWorkspace .creativeAuditDetail { display: grid; grid-column: 2; min-width: 0; gap: 14px; }
+.creativeAuditWorkspace .creativeAuditDetail > :is(.status, .technicalDetails, .runRelationsPanel, .runSnapshot, .reviewCoverage, .summary, .records) { min-width: 0; margin: 0; }
+.creativeAuditWorkspace .creativeTraceHeading { position: static; height: auto; margin: 0 0 18px; padding: 0 0 15px; border: 0; border-bottom: 1px solid var(--creative-line); background: transparent; box-shadow: none; letter-spacing: normal; }
+.creativeAuditWorkspace .creativeTraceHeading .eyebrow { margin: 0 0 4px; color: var(--creative-action); font-family: inherit; letter-spacing: 0; }
+.creativeAuditWorkspace .creativeTraceHeading h1 { margin: 0; font-family: var(--creative-heading); font-size: 30px; line-height: 1.25; }
+.creativeAuditWorkspace .creativeTraceHeading p:last-child { margin: 7px 0 0; color: var(--creative-muted); line-height: 1.6; }
+.creativeAuditWorkspace .runHistoryPanel { min-width: 0; }
+.creativeAuditWorkspace .runHistoryHeader { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: end; gap: 10px; }
+.creativeAuditWorkspace .runHistoryHeader > div { grid-column: 1 / -1; }
+.creativeAuditWorkspace .runHistoryHeader h3 { font-family: var(--creative-heading); font-size: 19px; }
+.creativeAuditWorkspace .runHistoryHeader label { min-width: 0; }
+.creativeAuditWorkspace .runHistoryHeader select { min-width: 0; width: 100%; }
+.creativeAuditWorkspace .runHistoryBoundary { padding: 10px 11px; border-left: 3px solid var(--creative-caution); background: color-mix(in srgb, var(--creative-caution) 7%, transparent); }
+.creativeAuditWorkspace .runHistoryTable,
+.creativeAuditWorkspace .runHistoryTable tbody { display: block; width: 100%; }
+.creativeAuditWorkspace .runHistoryTable thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.creativeAuditWorkspace .runHistoryTable tr { display: grid; grid-template-columns: minmax(0, 1fr); padding: 12px 0; border-top: 1px solid var(--creative-line); }
+.creativeAuditWorkspace .runHistoryTable th[scope="row"],
+.creativeAuditWorkspace .runHistoryTable td { display: grid; grid-template-columns: 94px minmax(0, 1fr); gap: 5px 8px; width: auto; padding: 5px 8px; border: 0; color: var(--creative-ink); }
+.creativeAuditWorkspace .runHistoryTable th[scope="row"] { display: block; padding-bottom: 8px; font-family: var(--creative-heading); }
+.creativeAuditWorkspace .runHistoryTable td::before { content: attr(data-label); color: var(--creative-faint); }
+.creativeAuditWorkspace .runHistoryTable td > small { grid-column: 2; margin: 0; }
+.creativeAuditWorkspace .runHistoryTable td > .badge { justify-self: start; }
+.creativeAuditWorkspace .runHistoryTable .runHistorySelected { background: var(--creative-tint); box-shadow: inset 3px 0 var(--creative-action); }
+.creativeAuditWorkspace .runHistorySelectedNotice,
+.creativeAuditWorkspace .runHistoryCurrent { color: var(--creative-action); }
+.creativeAuditWorkspace .runHistoryPager { border-color: var(--creative-line); }
+.creativeAuditWorkspace .runHistoryPager > div { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.creativeAuditWorkspace .runHistoryPager button { width: 100%; }
+.creativeAuditWorkspace .status { grid-template-columns: minmax(150px, 1fr) minmax(130px, .75fr) minmax(150px, 1.1fr); gap: 12px; margin: 0; padding: 17px 18px; border: 1px solid var(--creative-line); border-radius: 7px; background: var(--creative-surface); }
+.creativeAuditWorkspace .status > .meter { grid-column: 1 / 3; background: var(--creative-field); }
+.creativeAuditWorkspace .status > strong { color: var(--creative-muted); overflow-wrap: anywhere; }
+.creativeAuditWorkspace .status .runActions { grid-column: 3; grid-row: 1 / 3; align-content: center; flex-wrap: wrap; justify-content: flex-end; }
+.creativeAuditWorkspace .status .runActions button { min-height: 44px; }
+.creativeAuditWorkspace .creativeAuditDetail > .technicalDetails { border-color: var(--creative-line); background: var(--creative-field); }
+.creativeAuditWorkspace .runSnapshot { padding: 18px; border-color: var(--creative-line); border-radius: 7px; background: var(--creative-surface); }
+.creativeAuditWorkspace .runSnapshot.unknown { border-left: 3px solid var(--creative-caution); background: color-mix(in srgb, var(--creative-caution) 7%, var(--creative-surface)); }
+.creativeAuditWorkspace .runSnapshot .sectionHead h2 { font-family: var(--creative-heading); }
+.creativeAuditWorkspace .snapshotCards { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.creativeAuditWorkspace .snapshotCards article { grid-template-columns: minmax(0, 1fr); padding: 14px; border-color: var(--creative-line); background: var(--creative-field); }
+.creativeAuditWorkspace .snapshotCards :is(span, small, code) { color: var(--creative-muted); overflow-wrap: anywhere; }
+.creativeAuditWorkspace .runRelationsPanel { padding-inline: 14px; border-color: var(--creative-line); border-radius: 7px; background: var(--creative-field); }
+.creativeAuditWorkspace .runRelationsBody,
+.creativeAuditWorkspace .runRelationGroup,
+.creativeAuditWorkspace .runRelationEdge + .runRelationEdge { border-color: var(--creative-line); }
+.creativeAuditWorkspace .reviewCoverage { padding: 15px 17px; border-color: var(--creative-line); border-left-color: var(--creative-action); border-radius: 7px; background: var(--creative-surface); }
+.creativeAuditWorkspace .reviewCoverage :is(span, small) { color: var(--creative-muted); }
+.creativeAuditWorkspace .reviewCoverage:is(.partial, .limited, .unknown) { border-left-color: var(--creative-caution); background: color-mix(in srgb, var(--creative-caution) 7%, transparent); }
+.creativeAuditWorkspace .summary { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 9px; padding: 0; }
+.creativeAuditWorkspace .summary > div { min-width: 0; padding: 14px; border: 1px solid var(--creative-line); border-left: 3px solid var(--creative-action); border-radius: 7px; background: var(--creative-surface); }
+.creativeAuditWorkspace .summary > div:nth-child(3),
+.creativeAuditWorkspace .summary > div:nth-child(4) { border-left-color: var(--creative-caution); }
+.creativeAuditWorkspace .summary b { color: var(--creative-ink); font-family: var(--creative-heading); }
+.creativeAuditWorkspace .summary small { color: var(--creative-muted); }
+.creativeAuditWorkspace .records > details { padding: 16px; border-color: var(--creative-line); border-radius: 7px; background: var(--creative-surface); }
+.creativeAuditWorkspace .records > details > summary { min-height: 44px; color: var(--creative-ink); font-family: var(--creative-heading); }
+.creativeAuditWorkspace .recordGrid { grid-template-columns: minmax(0, 1fr); }
+.creativeAuditWorkspace .recordGrid > div { padding: 13px; border: 1px solid var(--creative-line); background: var(--creative-field); }
+.creativeAuditWorkspace .recordGrid :is(code, small) { color: var(--creative-muted); overflow-wrap: anywhere; }
+.creativeAuditWorkspace .recordGrid span { color: var(--creative-action); font-family: inherit; }
+.creativeAuditWorkspace .records details.developerFields { border-color: var(--creative-line); background: var(--creative-surface); }
+
 /* Revision desk: one proof ledger from the frozen report to an explicit recheck. */
 .appShell.revisionMode.creativeRevisionWorkspace {
   grid-template-columns: 204px minmax(0, 1fr);
@@ -1201,6 +1344,8 @@ html[data-creative-theme="dark"] .creativeWorkspace {
 .creativeEvidenceDialogScope .evidenceReaderLines li.referenced p { border-color: var(--creative-action); background: var(--creative-tint); }
 
 @media (max-width: 1279px) {
+  .appShell.creativeTraceWorkspace { grid-template-columns: 184px minmax(0, 1fr); gap: 18px; padding-inline: 20px; }
+  .creativeAuditWorkspace .mainCanvas { grid-template-columns: minmax(300px, 36vw) minmax(0, 1fr); gap: 14px 18px; }
   .creativeWorkspace.creativeReviewWorkspace { grid-template-columns: 184px minmax(0, 1fr); gap: 18px; padding-inline: 20px; }
   .creativeReviewWorkspace .sideNav { grid-row: 1 / 3; }
   .creativeReviewWorkspace .mainCanvas { grid-column: 2; grid-row: 1; }
@@ -1224,6 +1369,11 @@ html[data-creative-theme="dark"] .creativeWorkspace {
   .creativePublicHome .publicHomeWelcome { grid-template-columns: minmax(0, 1fr); }
   .creativePublicHome .publicHomeWelcomeCopy { max-width: 720px; }
   .creativeProjectCenter .storyStartSurface { grid-template-columns: minmax(0, 1fr); }
+  .appShell.creativeTraceWorkspace { display: block; width: 100%; height: auto; padding: 12px 16px 30px; }
+  .creativeTraceWorkspace .sideNav { padding: 7px; border: 1px solid var(--creative-line); border-radius: 7px; background: var(--creative-surface); }
+  .creativeTraceWorkspace .mainCanvas { display: block; margin-top: 12px; }
+  .creativeAuditWorkspace .creativeAuditDetail { display: grid; margin-top: 12px; }
+  .creativeAuditWorkspace .projectPanel { padding: 18px; }
   .creativeWorkspace.creativeReviewWorkspace { display: block; width: 100%; height: auto; padding: 12px 16px 28px; }
   .creativeReviewWorkspace .sideNav { padding: 7px; border: 1px solid var(--creative-line); border-radius: 7px; background: var(--creative-surface); }
   .creativeReviewWorkspace .mainCanvas { margin-top: 12px; }
@@ -1251,6 +1401,37 @@ html[data-creative-theme="dark"] .creativeWorkspace {
 
 @media (max-width: 767px) {
   .creativeWorkspace .creativeThemeToggle { min-width: 76px; padding-inline: 9px; }
+  .creativeDiffWorkspace .diffPanel { padding: 19px 16px 24px; }
+  .creativeDiffWorkspace .diffPanel .sectionHead { display: grid; gap: 12px; }
+  .creativeDiffWorkspace .creativeTraceActions { justify-content: stretch; }
+  .creativeDiffWorkspace .creativeTraceActions button { flex: 1 1 145px; min-height: 44px; }
+  .creativeDiffWorkspace .diffControls { grid-template-columns: minmax(0, 1fr); gap: 9px; }
+  .creativeDiffWorkspace .diffDirection { min-height: auto; font-size: 0; line-height: 1; }
+  .creativeDiffWorkspace .diffDirection::after { color: var(--creative-muted); font-size: 13px; content: "与"; }
+  .creativeDiffWorkspace .diffControls > button { width: 100%; }
+  .creativeDiffWorkspace .diffDocumentPair { grid-template-columns: minmax(0, 1fr); }
+  .creativeDiffWorkspace .diffDocumentPair > div + div { border-top: 1px solid var(--creative-line); border-left: 0; }
+  .creativeDiffWorkspace .diffSummary { align-items: flex-start; }
+  .creativeDiffWorkspace .diffHunks { max-height: none; overflow: visible; }
+  .creativeDiffWorkspace .standaloneDiffResult .diffLine { grid-template-columns: 46px 46px minmax(0, 1fr); }
+  .creativeDiffWorkspace .standaloneDiffResult .diffLine b { grid-column: 3; grid-row: 1; justify-self: start; width: auto; min-width: 70px; padding-inline: 9px; border-right: 0; border-bottom: 1px solid var(--creative-line); }
+  .creativeDiffWorkspace .standaloneDiffResult .diffLine pre { grid-column: 1 / -1; grid-row: 2; min-width: 0; padding: 9px 11px 12px; white-space: pre-wrap; overflow-wrap: anywhere; }
+
+  .creativeAuditWorkspace .creativeTraceHeading h1 { font-size: 28px; }
+  .creativeAuditWorkspace .projectPanel { padding: 15px; }
+  .creativeAuditWorkspace .runHistoryHeader { grid-template-columns: minmax(0, 1fr); }
+  .creativeAuditWorkspace .runHistoryHeader > div { grid-column: 1; }
+  .creativeAuditWorkspace .runHistoryHeader :is(label, button) { width: 100%; }
+  .creativeAuditWorkspace .runHistoryTable th[scope="row"],
+  .creativeAuditWorkspace .runHistoryTable td { grid-template-columns: 82px minmax(0, 1fr); padding-inline: 5px; }
+  .creativeAuditWorkspace .status { grid-template-columns: minmax(0, 1fr); padding: 15px; }
+  .creativeAuditWorkspace .status > .meter,
+  .creativeAuditWorkspace .status .runActions { grid-column: 1; grid-row: auto; }
+  .creativeAuditWorkspace .status .runActions { display: grid; grid-template-columns: minmax(0, 1fr); justify-content: stretch; }
+  .creativeAuditWorkspace .status .runActions button { width: 100%; }
+  .creativeAuditWorkspace .snapshotCards,
+  .creativeAuditWorkspace .summary { grid-template-columns: minmax(0, 1fr); }
+  .creativeAuditWorkspace .runHistoryPager > div { grid-template-columns: minmax(0, 1fr); }
   .creativePublicHome .publicHomeHeader { align-items: center; gap: 8px; }
   .creativePublicHome .publicHomeHeader nav { width: 100%; justify-content: flex-end; margin-left: auto; }
   .creativePublicHome .publicHomeHeader nav a { display: none; }
