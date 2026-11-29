@@ -76,7 +76,7 @@ import {
   parseAccountModelProvider,
 } from "./app/modelProviderSettings";
 import IssueEvidenceReview from "./components/IssueEvidenceReview";
-import { revisionSearch } from "./revisionWorkflow";
+import { revisionRouteStateFromSearch, revisionSearch } from "./revisionWorkflow";
 import {
   describeIssueEvidenceReview,
   describeIssueEvidenceReviewDiagnostic,
@@ -764,6 +764,10 @@ export default function App({ identity, onLoggedOut }: AppProps) {
   const guidedState = useMemo(() => guidedDocumentState(docs), [docs]);
   const activeBaseline = runs.find(row => row.project_id === project &&
     (row.review_batch?.mode ?? row.mode) === "baseline_build" && ["queued", "running"].includes(row.status));
+  const revisionRoute = activeView === "revision" ? revisionRouteStateFromSearch(routeSearch) : null;
+  const revisionRecheckRun = revisionRoute?.recheckRunId
+    ? runs.find(row => row.project_id === project && row.id === revisionRoute.recheckRunId) || null
+    : null;
 
   function clearNotesView() {
     notesRef.current = {};
@@ -2115,13 +2119,13 @@ export default function App({ identity, onLoggedOut }: AppProps) {
 
   return (
     <>
-      {activeView !== "check" && activeView !== "report" && activeView !== "projects" && activeView !== "characters" && <div className="ambientDecor" aria-hidden="true">
+      {activeView !== "check" && activeView !== "report" && activeView !== "projects" && activeView !== "characters" && activeView !== "revision" && <div className="ambientDecor" aria-hidden="true">
         <i />
         <i />
         <i />
         <span>✦</span>
       </div>}
-      <header className={`topBar storyTopBar${activeView === "check" || activeView === "report" || activeView === "projects" || activeView === "characters" ? " creativeWorkspace creativeWorkbenchTop" : ""}`}>
+      <header className={`topBar storyTopBar${activeView === "check" || activeView === "report" || activeView === "projects" || activeView === "characters" || activeView === "revision" ? " creativeWorkspace creativeWorkbenchTop" : ""}`}>
         <button
           className="brand"
           onClick={() => navigateWorkspace("check")}
@@ -2154,7 +2158,7 @@ export default function App({ identity, onLoggedOut }: AppProps) {
           </button>
         </div>
         <div className="topActions">
-          {(activeView === "check" || activeView === "report" || activeView === "projects" || activeView === "characters") && <ThemeToggle />}
+          {(activeView === "check" || activeView === "report" || activeView === "projects" || activeView === "characters" || activeView === "revision") && <ThemeToggle />}
           <button
             className="projectCenterAction"
             onClick={() => browserNavigate("/app")}
@@ -2203,7 +2207,7 @@ export default function App({ identity, onLoggedOut }: AppProps) {
           </button>
         </div>
       </header>
-      <main className={`appShell storyWorkbench ${activeView === "characters" ? "characterMode creativeWorkspace creativeCharacterWorkspace" : activeView === "projects" ? "documentMode creativeWorkspace creativeDocumentsWorkspace" : activeView === "report" ? "storyReportMode creativeWorkspace creativeReportWorkspace" : activeView === "check" ? "reviewPreparationMode creativeWorkspace creativeReviewWorkspace" : ""}`}>
+      <main className={`appShell storyWorkbench ${activeView === "characters" ? "characterMode creativeWorkspace creativeCharacterWorkspace" : activeView === "projects" ? "documentMode creativeWorkspace creativeDocumentsWorkspace" : activeView === "report" ? "storyReportMode creativeWorkspace creativeReportWorkspace" : activeView === "check" ? "reviewPreparationMode creativeWorkspace creativeReviewWorkspace" : activeView === "revision" ? "revisionMode creativeWorkspace creativeRevisionWorkspace" : ""}`}>
         <aside className="sideNav" aria-label="创作工作台导航">
           <div className="sideNavTitle">
             <span>当前作品</span>
@@ -3043,6 +3047,7 @@ export default function App({ identity, onLoggedOut }: AppProps) {
                 projectId={project}
                 projectName={selectedProject?.name || ""}
                 baselineRun={runInfo}
+                recheckRun={revisionRecheckRun}
                 documents={docs}
                 baselineIssues={issues}
                 routeSearch={routeSearch}
@@ -3677,7 +3682,7 @@ export default function App({ identity, onLoggedOut }: AppProps) {
             onOpenReport={() => navigateWorkspace("report")}
           />
         )}
-        {activeView !== "check" && activeView !== "characters" && activeView !== "projects" && (
+        {activeView !== "check" && activeView !== "characters" && activeView !== "projects" && activeView !== "revision" && (
         <aside className="resultRail" aria-label="运行与冲突报告">
           <div className="resultRailHead">
             <div>
@@ -3827,7 +3832,7 @@ export default function App({ identity, onLoggedOut }: AppProps) {
         )}
       </main>
       {evidenceReaderSelection && evidenceReaderSelection.scope === evidenceReaderScope && !projectLoading && !routeProblem && (
-        <div className={activeView === "report" ? "creativeWorkspace creativeEvidenceDialogScope" : undefined}>
+        <div className={activeView === "report" || activeView === "revision" ? "creativeWorkspace creativeEvidenceDialogScope" : undefined}>
           <EvidenceReader
             key={`${evidenceReaderSelection.selection.runId}:${evidenceReaderSelection.selection.kind}:${evidenceReaderSelection.selection.itemId}:${evidenceReaderSelection.selection.evidenceIndex}`}
             selection={evidenceReaderSelection.selection}
@@ -3837,7 +3842,7 @@ export default function App({ identity, onLoggedOut }: AppProps) {
         </div>
       )}
       {userGuideSelection && userGuideSelection.scope === evidenceReaderScope && (
-        <div className={activeView === "check" || activeView === "report" || activeView === "projects" || activeView === "characters" ? "creativeWorkspace creativeDialogScope" : undefined}>
+        <div className={activeView === "check" || activeView === "report" || activeView === "projects" || activeView === "characters" || activeView === "revision" ? "creativeWorkspace creativeDialogScope" : undefined}>
           <UserGuide
             key={`${userGuideSelection.scope}:${userGuideSelection.topic}`}
             initialTopic={userGuideSelection.topic}
@@ -3849,7 +3854,7 @@ export default function App({ identity, onLoggedOut }: AppProps) {
       {metadataEditor && metadataEditor.projectId === project && <div className={activeView === "projects" ? "creativeWorkspace creativeDialogScope" : undefined}>
         <ProjectMetadataEditor key={`${identity.user.id}:${identity.workspace.id}:${metadataEditor.projectId}`} projectId={metadataEditor.projectId} trigger={metadataEditor.trigger} onClose={() => setMetadataEditor(null)} onSaved={metadataSaved} />
       </div>}
-      <footer className={activeView === "check" || activeView === "report" || activeView === "projects" || activeView === "characters" ? "creativeWorkspace creativeWorkbenchFooter" : undefined}>
+      <footer className={activeView === "check" || activeView === "report" || activeView === "projects" || activeView === "characters" || activeView === "revision" ? "creativeWorkspace creativeWorkbenchFooter" : undefined}>
         原创演示文本 · 本地项目/版本/运行历史 · Provider 异常时安全降级
       </footer>
     </>

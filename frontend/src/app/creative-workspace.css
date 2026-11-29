@@ -474,6 +474,133 @@ html[data-creative-theme="dark"] .creativeWorkspace {
 .creativeReviewWorkspace .preparationRailEmpty { border-color: var(--creative-edge); border-radius: 7px; }
 .creativeReviewWorkspace .preparationRailEmpty span { display: none; }
 
+/* Revision desk: one proof ledger from the frozen report to an explicit recheck. */
+.appShell.revisionMode.creativeRevisionWorkspace {
+  grid-template-columns: 204px minmax(0, 1fr);
+  gap: 28px;
+  width: min(1540px, 100%);
+  margin-inline: auto;
+  padding: 24px 28px 42px;
+  background: var(--creative-canvas);
+}
+.creativeRevisionWorkspace .sideNav {
+  padding: 3px 18px 12px 0;
+  border: 0;
+  border-right: 1px solid var(--creative-line);
+  border-radius: 0;
+  background: transparent;
+}
+.creativeRevisionWorkspace .sideNavTitle { padding: 7px 0 12px; border-color: var(--creative-line); }
+.creativeRevisionWorkspace .storyNavGroup > button { color: var(--creative-muted); border-radius: 6px; }
+.creativeRevisionWorkspace .storyNavGroup > button:hover:not(:disabled),
+.creativeRevisionWorkspace .storyNavGroup > button.active { color: var(--creative-ink); border-color: transparent; background: var(--creative-tint); }
+.creativeRevisionWorkspace .storyNavGroup > button.active { box-shadow: inset 2px 0 var(--creative-action); }
+.creativeRevisionWorkspace .storyNavGroup small { color: var(--creative-action); }
+.creativeRevisionWorkspace .navProvider,
+.creativeRevisionWorkspace .sampleShelf { border-color: var(--creative-line); background: transparent; }
+.creativeRevisionWorkspace .mainCanvas { padding: 0; border-radius: 0; background: transparent; }
+.creativeRevisionWorkspace .storyOperationMessage { position: static; margin-bottom: 10px; border-color: var(--creative-line); background: var(--creative-tint); }
+.creativeRevisionWorkspace .revisionReview {
+  color: var(--creative-ink);
+  border-color: var(--creative-line);
+  border-radius: 9px;
+  background: var(--creative-surface);
+  box-shadow: none;
+}
+.creativeRevisionWorkspace .revisionReview :is(button, input, select) {
+  color: var(--creative-muted);
+  border-color: var(--creative-control);
+  border-radius: 7px;
+  background: var(--creative-surface);
+  box-shadow: none;
+  text-shadow: none;
+}
+.creativeRevisionWorkspace .revisionReview button:hover:not(:disabled) { color: var(--creative-ink); border-color: var(--creative-action); background: var(--creative-tint); transform: none; }
+.creativeRevisionWorkspace .revisionHeader { padding: 24px 26px 20px; border-color: var(--creative-line); }
+.creativeRevisionWorkspace .revisionHeader h1 { max-inline-size: none; font-family: var(--creative-heading); font-size: clamp(30px, 3.2vw, 42px); letter-spacing: -.02em; }
+.creativeRevisionWorkspace .revisionHeader p:last-child { color: var(--creative-muted); }
+.creativeRevisionWorkspace .revisionHeader > a,
+.creativeRevisionWorkspace :is(.revisionEntry, .issueRevisionLink, .comparisonReportLink, .comparisonActions a, .recheckProgress a) { color: var(--creative-action); border-color: var(--creative-control); border-radius: 7px; background: var(--creative-surface); }
+.creativeRevisionWorkspace .revisionSteps { border-color: var(--creative-line); background: var(--creative-field); }
+.creativeRevisionWorkspace .revisionSteps button { color: var(--creative-muted); border-radius: 0; background: transparent; }
+.creativeRevisionWorkspace .revisionSteps button + button { border-color: var(--creative-line); }
+.creativeRevisionWorkspace .revisionSteps button.active { color: var(--creative-ink); background: var(--creative-surface); box-shadow: inset 0 -3px var(--creative-action); }
+.creativeRevisionWorkspace .revisionSteps button span { color: var(--creative-action); border-color: var(--creative-control); background: var(--creative-surface); }
+.creativeRevisionWorkspace .revisionSteps button.active span { color: var(--creative-on-action); border-color: var(--creative-action); background: var(--creative-action); }
+.creativeRevisionWorkspace .revisionContext { border-color: var(--creative-line); background: var(--creative-surface); }
+.creativeRevisionWorkspace .revisionContext > span + span { border-color: var(--creative-line); }
+.creativeRevisionWorkspace .revisionContext small { color: var(--creative-faint); }
+.creativeRevisionWorkspace .revisionContext b { color: var(--creative-ink); }
+.creativeRevisionWorkspace .technicalDetails { margin: 0; border-color: var(--creative-line); border-radius: 0; background: var(--creative-field); }
+.creativeRevisionWorkspace .technicalDetails > summary { color: var(--creative-muted); }
+.creativeRevisionWorkspace .revisionStage { padding: 24px 26px 30px; }
+.creativeRevisionWorkspace .revisionStageHead { border-color: var(--creative-line); }
+.creativeRevisionWorkspace .revisionStageHead h2,
+.creativeRevisionWorkspace .revisionEmpty h3,
+.creativeRevisionWorkspace .revisionRunLedger h3,
+.creativeRevisionWorkspace .revisionCurrentPreparation b { font-family: var(--creative-heading); }
+.creativeRevisionWorkspace .revisionStageHead h2 { font-size: 24px; }
+.creativeRevisionWorkspace .revisionStageHead > b { color: var(--creative-action); }
+.creativeRevisionWorkspace :is(.revisionIssueList, .revisionIssueList > article, .comparisonList, .comparisonList > article, .comparisonSummary, .comparisonPagination) { border-color: var(--creative-line); }
+.creativeRevisionWorkspace .revisionIssueList > article.selected { background: var(--creative-tint); box-shadow: inset 3px 0 var(--creative-action); }
+.creativeRevisionWorkspace .revisionIssueList > article > button { border-radius: 0; background: transparent; }
+.creativeRevisionWorkspace .revisionIssueList > article > button small { color: var(--creative-action); }
+.creativeRevisionWorkspace :is(.revisionTarget, .revisionDelta) { border-left-color: var(--creative-caution); background: color-mix(in srgb, var(--creative-caution) 7%, transparent); }
+.creativeRevisionWorkspace .revisionDelta.changed { border-left-color: var(--creative-action); background: var(--creative-tint); }
+.creativeRevisionWorkspace .revisionNotice { border-left-color: var(--creative-action); background: var(--creative-tint); }
+.creativeRevisionWorkspace .revisionNotice.error { color: var(--creative-danger); border-left-color: var(--creative-danger); background: color-mix(in srgb, var(--creative-danger) 7%, transparent); }
+.creativeRevisionWorkspace :is(.revisionUpload fieldset, .revisionVisualOptions, .comparisonEvidence) { border-color: var(--creative-line); border-radius: 7px; }
+.creativeRevisionWorkspace .revisionField :is(input, select) { color: var(--creative-ink); border-color: var(--creative-control); background: var(--creative-surface); }
+.creativeRevisionWorkspace .revisionPrimaryAction { color: var(--creative-on-action) !important; border-color: var(--creative-action) !important; background: var(--creative-action) !important; }
+.creativeRevisionWorkspace .revisionPrimaryAction:hover:not(:disabled) { color: var(--creative-on-action) !important; background: color-mix(in srgb, var(--creative-action), var(--creative-on-action) 9%) !important; filter: none; }
+.creativeRevisionWorkspace .recheckMeter { background: var(--creative-field); }
+.creativeRevisionWorkspace .recheckMeter i { background: var(--creative-action); }
+.creativeRevisionWorkspace .materialImpact { border-color: var(--creative-line); border-radius: 7px; background: var(--creative-field); }
+.creativeRevisionWorkspace .materialImpact details { border-color: var(--creative-line); background: var(--creative-surface); }
+.creativeRevisionWorkspace .revisionInspection .documentLibraryReaderOnly { border-color: var(--creative-line); background: var(--creative-surface); }
+.creativeRevisionWorkspace .revisionInspection .documentLibraryCatalog { border-color: var(--creative-line); background: var(--creative-field); }
+.creativeRevisionWorkspace .revisionInspection .documentLibraryReader { background: var(--creative-surface); }
+
+.creativeRevisionWorkspace .revisionRunLedger,
+.creativeRevisionWorkspace .revisionCurrentPreparation {
+  margin: 18px 0;
+  border: 1px solid var(--creative-line);
+  border-radius: 7px;
+  background: var(--creative-surface);
+}
+.creativeRevisionWorkspace .revisionRunLedger > header { position: static; display: flex; align-items: center; justify-content: space-between; gap: 16px; height: auto; padding: 14px 16px; border: 0; border-bottom: 1px solid var(--creative-line); background: transparent; box-shadow: none; letter-spacing: normal; }
+.creativeRevisionWorkspace .revisionRunLedger > header small,
+.creativeRevisionWorkspace .revisionRunLedger article > small,
+.creativeRevisionWorkspace .revisionCurrentPreparation small { color: var(--creative-action); font-weight: 720; }
+.creativeRevisionWorkspace .revisionRunLedger h3 { margin: 2px 0 0; font-size: 18px; }
+.creativeRevisionWorkspace .revisionRunLedger > header a,
+.creativeRevisionWorkspace .revisionRunLinks a,
+.creativeRevisionWorkspace .revisionComparisonRuns article > a { display: inline-flex; align-items: center; justify-content: center; min-height: 40px; padding: 8px 12px; color: var(--creative-action); border: 1px solid var(--creative-control); border-radius: 7px; background: var(--creative-surface); text-decoration: none; }
+.creativeRevisionWorkspace .revisionRunLedger > p { margin: 13px 16px 8px; color: var(--creative-muted); }
+.creativeRevisionWorkspace .revisionFrozenInputs { display: grid; gap: 0; margin: 0; padding: 6px 16px 15px; list-style: none; }
+.creativeRevisionWorkspace .revisionFrozenInputs li { display: grid; grid-template-columns: minmax(92px, auto) minmax(0, 1fr); gap: 12px; padding: 9px 0; border-top: 1px solid var(--creative-line); }
+.creativeRevisionWorkspace .revisionFrozenInputs li:first-child { border-top: 0; }
+.creativeRevisionWorkspace .revisionFrozenInputs span { color: var(--creative-faint); }
+.creativeRevisionWorkspace .revisionFrozenInputs b { min-width: 0; color: var(--creative-ink); overflow-wrap: anywhere; }
+.creativeRevisionWorkspace .revisionCurrentPreparation { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); background: var(--creative-field); }
+.creativeRevisionWorkspace .revisionCurrentPreparation > div { display: grid; align-content: start; gap: 5px; min-width: 0; padding: 15px 16px; }
+.creativeRevisionWorkspace .revisionCurrentPreparation > div + div { border-left: 1px solid var(--creative-line); }
+.creativeRevisionWorkspace .revisionCurrentPreparation b { color: var(--creative-ink); font-size: 16px; overflow-wrap: anywhere; }
+.creativeRevisionWorkspace .revisionCurrentPreparation span { color: var(--creative-muted); line-height: 1.55; }
+.creativeRevisionWorkspace .revisionComparisonRuns { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); overflow: hidden; }
+.creativeRevisionWorkspace .revisionComparisonRuns > article { min-width: 0; padding: 17px 18px; }
+.creativeRevisionWorkspace .revisionComparisonRuns > article + article { border-left: 1px solid var(--creative-line); }
+.creativeRevisionWorkspace .revisionComparisonRuns h3 { margin-block: 3px 6px; }
+.creativeRevisionWorkspace .revisionComparisonRuns code { display: block; color: var(--creative-muted); overflow-wrap: anywhere; }
+.creativeRevisionWorkspace .revisionComparisonRuns article > p { color: var(--creative-muted); line-height: 1.6; }
+.creativeRevisionWorkspace .revisionComparisonRuns .revisionFrozenInputs { padding-inline: 0; }
+.creativeRevisionWorkspace .revisionRunLinks { display: flex; flex-wrap: wrap; gap: 8px; }
+.creativeRevisionWorkspace .revisionComparisonBoundary { margin: 18px 0 0; padding: 13px 15px; color: var(--creative-muted); border-left: 3px solid var(--creative-caution); background: color-mix(in srgb, var(--creative-caution) 7%, transparent); line-height: 1.65; }
+.creativeRevisionWorkspace .comparisonSummary button.active { background: var(--creative-tint); box-shadow: inset 0 -3px var(--creative-action); }
+.creativeRevisionWorkspace .comparisonSummary button b { color: var(--creative-action); }
+.creativeRevisionWorkspace .comparisonEvidence > section + section { border-color: var(--creative-line); }
+.creativeRevisionWorkspace .comparisonFeedback { color: var(--creative-caution); background: color-mix(in srgb, var(--creative-caution) 7%, transparent); }
+
 /* Character archive: an index of people beside one evidence-backed folio. */
 .appShell.characterMode.creativeCharacterWorkspace {
   grid-template-columns: 204px minmax(0, 1fr);
@@ -1084,6 +1211,7 @@ html[data-creative-theme="dark"] .creativeWorkspace {
   .creativeWorkspace.creativeDocumentsWorkspace { grid-template-columns: 184px minmax(0, 1fr); gap: 18px; padding-inline: 20px; }
   .creativeDocumentsWorkspace .storyDocumentActions { max-width: 100%; justify-content: flex-start; }
   .appShell.characterMode.creativeCharacterWorkspace { grid-template-columns: 184px minmax(0, 1fr); gap: 18px; padding-inline: 20px; }
+  .appShell.revisionMode.creativeRevisionWorkspace { grid-template-columns: 184px minmax(0, 1fr); gap: 18px; padding-inline: 20px; }
 }
 
 @media (max-width: 1199px) {
@@ -1111,6 +1239,9 @@ html[data-creative-theme="dark"] .creativeWorkspace {
   .creativeCharacterWorkspace .sideNav { padding: 7px; border: 1px solid var(--creative-line); border-radius: 7px; background: var(--creative-surface); }
   .creativeCharacterWorkspace .mainCanvas { margin-top: 12px; }
   .creativeCharacterWorkspace .characterLayout { grid-template-columns: 190px minmax(0, 1fr); }
+  .appShell.revisionMode.creativeRevisionWorkspace { display: block; width: 100%; height: auto; padding: 12px 16px 30px; }
+  .creativeRevisionWorkspace .sideNav { padding: 7px; border: 1px solid var(--creative-line); border-radius: 7px; background: var(--creative-surface); }
+  .creativeRevisionWorkspace .mainCanvas { margin-top: 12px; }
   .creativeReportWorkspace .storyReportIssues .storyCurrentIssue:not([hidden]) {
     grid-template-columns: minmax(0, 1fr);
     grid-template-areas: "brief" "reader" "feedback";
@@ -1179,6 +1310,19 @@ html[data-creative-theme="dark"] .creativeWorkspace {
 
   .creativeCharacterWorkspace .characterWorkspaceHead { padding: 19px 16px 16px; }
   .creativeCharacterWorkspace .characterWorkspaceHead h1 { font-size: 30px; }
+
+  .creativeRevisionWorkspace .revisionHeader { padding: 18px 16px 16px; }
+  .creativeRevisionWorkspace .revisionHeader h1 { font-size: 30px; }
+  .creativeRevisionWorkspace .revisionStage { padding: 18px 16px 24px; }
+  .creativeRevisionWorkspace .revisionRunLedger > header { align-items: stretch; flex-direction: column; }
+  .creativeRevisionWorkspace .revisionRunLedger > header a { width: 100%; min-height: 44px; }
+  .creativeRevisionWorkspace .revisionCurrentPreparation,
+  .creativeRevisionWorkspace .revisionComparisonRuns { grid-template-columns: minmax(0, 1fr); }
+  .creativeRevisionWorkspace .revisionCurrentPreparation > div + div,
+  .creativeRevisionWorkspace .revisionComparisonRuns > article + article { border-top: 1px solid var(--creative-line); border-left: 0; }
+  .creativeRevisionWorkspace .revisionFrozenInputs li { grid-template-columns: minmax(0, 1fr); gap: 3px; }
+  .creativeRevisionWorkspace .revisionRunLinks { display: grid; grid-template-columns: minmax(0, 1fr); }
+  .creativeRevisionWorkspace .revisionRunLinks a { width: 100%; min-height: 44px; }
 
   .creativeReportWorkspace .reportHelpHeading { grid-template-columns: minmax(0, 1fr); gap: 12px; }
   .creativeReportWorkspace .creativeReportTitle h1 { font-size: 30px; }

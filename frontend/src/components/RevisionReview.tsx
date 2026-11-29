@@ -139,6 +139,7 @@ type RevisionReviewProps = {
   projectId: string;
   projectName: string;
   baselineRun: RevisionRun | null;
+  recheckRun?: RevisionRun | null;
   characterReview?: ProviderConnectionView["characterReview"];
   documents: InspectionDocument[];
   baselineIssues: RevisionIssue[];
@@ -178,6 +179,29 @@ const severityLabels: Record<string, string> = {
   medium: "中等",
   low: "轻微",
 };
+
+function frozenInputRole(document: RunInputSnapshot): string {
+  if (document.batch_role === "target") return "待审稿";
+  if (document.batch_role === "background") return "背景资料";
+  return "本次冻结资料";
+}
+
+function FrozenInputList({ documents }: { documents: RunInputSnapshot[] }) {
+  return <ul className="revisionFrozenInputs">
+    {documents.map((document, index) => {
+      const name = typeof document.document_name === "string" && document.document_name.trim()
+        ? document.document_name.trim()
+        : "文稿名称未知";
+      const version = Number.isInteger(document.document_version) && document.document_version > 0
+        ? `v${document.document_version}`
+        : "版本未知";
+      return <li key={`${document.document_id || "unknown"}:${document.document_version}:${index}`}>
+        <span>{frozenInputRole(document)}</span>
+        <b>{name} · {version}</b>
+      </li>;
+    })}
+  </ul>;
+}
 
 function errorCopy(error: unknown): string {
   if (error instanceof ApiError) return error.message;
@@ -273,6 +297,7 @@ export default function RevisionReview({
   projectId,
   projectName,
   baselineRun,
+  recheckRun,
   characterReview,
   documents,
   baselineIssues,
@@ -336,6 +361,8 @@ export default function RevisionReview({
     })
       ? comparison
       : null;
+  const recheckDocuments = safeComparison?.status === "ready" && recheckRun?.project_id === projectId &&
+    recheckRun.id === route.recheckRunId ? runSnapshotDocuments(recheckRun) : [];
 
   function updateRoute(next: Partial<RevisionRouteState>, replace = false) {
     onRouteChange(revisionSearch(mergeRevisionRouteState(route, next)), replace);
@@ -846,13 +873,18 @@ export default function RevisionReview({
             <div><h2>选择要处理的问题</h2><p>选择只用于定位与记录修订目标，不会改变原报告或自动改写正文。</p></div>
             <b>{baselineIssues.length} 项</b>
           </div>
+          {baselineReady && <section className="revisionRunLedger revisionBaselineLedger" aria-label="原报告与冻结用稿">
+            <header><div><small>固定比较起点</small><h3>原报告与当次用稿</h3></div></header>
+            <p>下列版本来自原报告的冻结记录，不会用当前文稿替代。</p>
+            <FrozenInputList documents={baselineDocuments} />
+          </section>}
           {!baselineReady ? (
             <div className="revisionEmpty">
               <h3>这个运行不能作为复检基线</h3>
               <p>复检需要一条已完成且包含冻结输入的运行，页面不会拿当前文档冒充历史输入。</p>
             </div>
           ) : baselineIssues.length === 0 ? (
-            <div className="revisionEmpty"><h3>基线报告没有确认问题</h3><p>可以返回报告查看待澄清项，或在文稿变化后重新开始普通校验。</p></div>
+            <div className="revisionEmpty"><h3>基线报告没有确认问题</h3><p>这里的零不代表故事没有问题或问题已经解决。可以返回报告查看待澄清项，或在文稿变化后重新开始普通校验。</p></div>
           ) : (
             <div className="revisionIssueList">
               {baselineIssues.map((issue) => (
@@ -1004,6 +1036,11 @@ export default function RevisionReview({
       {route.step === "run" && (
         <div className="revisionStage">
           <div className="revisionStageHead"><div><h2>确认变化并启动复检</h2><p>复检会冻结当前符合范围的资料，并与上方原报告逐项比较。</p></div></div>
+          <section className="revisionCurrentPreparation" aria-label="本次复检准备状态">
+            <div><small>原报告</small><b>{baselineReady ? `${baselineDocuments.length} 份冻结用稿` : "冻结用稿暂不可核对"}</b><span>{baselineReady ? "比较起点已固定，不随当前资料变化。" : "不能用当前资料补成原报告输入。"}</span></div>
+            <div><small>作者回传</small><b>{route.inspection ? `已选 v${route.inspection.savedVersion}，启动前重新核对` : "未从本次上传收据指定版本"}</b><span>{route.inspection ? (inspectionCurrent ? "当前仍是活动版本，提交时还会按选材签名校验。" : "所选版本已失效，不会自动改用其他新版。") : "不会猜测哪一份当前稿是本次回传。"}</span></div>
+            <div><small>本次准备</small><b>当前选材尚未冻结</b><span>只有手动点击“开始复检”并成功创建任务后，才形成新的冻结输入。</span></div>
+          </section>
           {route.inspection && <div className="revisionTarget">
             <p>{inspectionCurrent ? `已选择核对 v${route.inspection.savedVersion}；启动前还会核对当前选材。` : "所选版本已不可用或不再是活动稿。本旅程不能改用其他新版继续复检，请明确另选文稿。"}</p>
             <button type="button" onClick={() => updateRoute({ step: "inspect" })}>返回所选版本原文与身份</button>
@@ -1077,8 +1114,24 @@ export default function RevisionReview({
             <div><h2>基线与复检结果</h2><p>“本次未再检出、仍存在、新增、无法确认”来自两次冻结报告的匹配，不等于对故事质量的最终裁决。</p></div>
             {route.recheckRunId && <button type="button" disabled={comparisonLoading} onClick={requestComparisonRefresh}>{comparisonLoading ? "刷新中…" : "刷新比较"}</button>}
           </div>
+          <section className="revisionRunLedger revisionComparisonRuns" aria-label="两次审查与冻结用稿">
+            <article>
+              <small>比较起点</small><h3>原报告</h3>
+              <code>{baselineRun?.id || "未加载"}</code>
+              {baselineDocuments.length ? <FrozenInputList documents={baselineDocuments} /> : <p>原报告冻结用稿暂不可核对。</p>}
+            </article>
+            <article>
+              <small>{safeComparison ? "本次复检" : "身份待核"}</small><h3>{safeComparison ? "复检运行" : "链接中的运行"}</h3>
+              <code>{route.recheckRunId || "未创建"}</code>
+              {recheckDocuments.length
+                ? <FrozenInputList documents={recheckDocuments} />
+                : <p>此处暂不能核对复检运行的完整冻结清单。本页没有拿当前资料补写版本；请到精确运行或完整报告核对。</p>}
+              {safeComparison && route.recheckRunId && <div className="revisionRunLinks"><a href={`/app/projects/${encodeURIComponent(projectId)}/runs/${encodeURIComponent(route.recheckRunId)}`}>查看精确运行</a></div>}
+            </article>
+          </section>
           {safeComparison?.status === "ready" && safeComparison.summary ? (
             <>
+              <p className="revisionComparisonBoundary">可比性：{compatibilityCopy(safeComparison)}。以下数字只表示两次冻结运行的匹配结果。“本次未再检出”不是机器确认已修复，“无法确认”也不是没有问题；历史人工反馈不会替代本次证据。</p>
               <div className="comparisonSummary" aria-label="复检差异摘要">
                 {(["no_longer_detected", "persisting", "new", "unverifiable"] as const).map((outcome) => (
                   <button key={outcome} type="button" className={`${outcome} ${route.outcome === outcome ? "active" : ""}`} aria-pressed={route.outcome === outcome} onClick={() => updateRoute({ outcome, page: 1 }, true)}>
@@ -1089,7 +1142,6 @@ export default function RevisionReview({
               </div>
               <div className="comparisonMeta">
                 <span>基线 {safeComparison.summary.total_baseline} 项</span><span>复检 {safeComparison.summary.total_target} 项</span>
-                <span>可比性：{compatibilityCopy(safeComparison)}</span>
                 {typeof safeComparison.summary.actionable_no_longer_detected === "number" && <span>本次未再检出中，可行动项 {safeComparison.summary.actionable_no_longer_detected}</span>}
                 {!!safeComparison.summary.baseline_false_positive && <span>基线含 {safeComparison.summary.baseline_false_positive} 项历史误报反馈</span>}
                 {visualState === "generating" && <span>正在生成所选视图…</span>}
@@ -1117,7 +1169,7 @@ export default function RevisionReview({
                       <h3>{issue?.title || "问题记录不可用"}</h3>
                       {feedbackCopy(item) && <p className="comparisonFeedback">{feedbackCopy(item)}</p>}
                       <div className="comparisonEvidence">
-                        <section><b>基线证据</b>{item.baseline_issue?.evidence?.length ? item.baseline_issue.evidence.map((evidence, evidenceIndex) => <blockquote key={`before:${evidenceIndex}`}><b>{evidence.document_name}:{evidence.line_start}</b>{evidence.text}</blockquote>) : <p>基线中没有对应问题。</p>}</section>
+                        <section><b>原报告证据</b>{item.baseline_issue?.evidence?.length ? item.baseline_issue.evidence.map((evidence, evidenceIndex) => <blockquote key={`before:${evidenceIndex}`}><b>{evidence.document_name}:{evidence.line_start}</b>{evidence.text}</blockquote>) : <p>原报告中没有对应问题。</p>}</section>
                         <section><b>复检证据</b>{item.target_issue?.evidence?.length ? item.target_issue.evidence.map((evidence, evidenceIndex) => <blockquote key={`after:${evidenceIndex}`}><b>{evidence.document_name}:{evidence.line_start}</b>{evidence.text}</blockquote>) : <p>{item.outcome === "no_longer_detected" ? "本次复检未再次检出；这不等同于机器确认问题已修复。" : "没有足够证据确认结果。"}</p>}</section>
                       </div>
                       {item.target_issue && <a className="comparisonReportLink" href={reportHref(projectId, route.recheckRunId!, item.target_issue.id)}>在复检报告中打开</a>}
