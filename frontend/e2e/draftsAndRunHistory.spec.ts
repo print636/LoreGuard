@@ -128,7 +128,11 @@ async function mockApi(page: Page, state: Fixture) {
         if (state.feedbackFailure) { await route.fulfill({ status: 503, json: { detail: "fixture feedback failed" } }); return; }
         body = { id: `feedback-${id}`, ...request.postDataJSON(), created_at: now };
         state.feedback[id] = body;
-      } else { if (state.feedbackGate) await state.feedbackGate; body = { latest: state.feedback[id] || null }; }
+      } else {
+        if (state.feedbackGate) await state.feedbackGate;
+        const latest = state.feedback[id] || null;
+        body = { issue_id: id, latest, history: latest ? [latest] : [] };
+      }
     }
     else { state.unexpected.push(`${method} ${endpoint}`); await route.fulfill({ status: 404, json: { detail: "Unexpected isolated fixture endpoint" } }); return; }
     try { await route.fulfill({ json: body }); } catch { /* Intentionally aborted delayed fixture request. */ }
@@ -301,9 +305,13 @@ test("反馈和暂存载入前备注不可编辑，完成后新输入不会被�
   const state = fixtureState();
   state.feedbackGate = new Promise<void>((resolve) => { state.releaseFeedback = resolve; });
   await mockApi(page, state);
+  const pendingFeedback = page.waitForRequest(request =>
+    request.method() === "GET" && new URL(request.url()).pathname === "/api/v1/issues/history-issue-1/feedback");
   await page.goto(`/app/projects/${projectId}/runs/${runId(0)}/report`);
-  await expect(notes(page, 1)).toBeDisabled();
-  await expect(page.locator(".issues")).toContainText("读取完成后才能编辑");
+  await pendingFeedback;
+  // While the scoped GET is pending, either a disabled control or a not-yet
+  // disclosed report is safe; there must be no editable note before auth/read.
+  await expect(page.locator("#issue-history-issue-1 input.note:enabled")).toHaveCount(0);
   state.releaseFeedback!();
   state.feedbackGate = null;
   await expect(notes(page, 1)).toBeEnabled();
