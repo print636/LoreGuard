@@ -3,6 +3,7 @@ import { documentDiffPath, documentDiffMatches, type DocumentDiff } from "./feat
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import {
   describeCombinedReviewStatus,
+  describeModelStatus,
   describeRepairStatus,
   describeReviewAgentStatus,
   type ModelDiagnostics,
@@ -614,6 +615,7 @@ export default function App({ identity, onLoggedOut }: AppProps) {
     ),
     [diagnostics.model, diagnostics.character_consistency, runInfo?.review_batch],
   );
+  const reportModelExecution = useMemo(() => describeModelStatus(diagnostics.model), [diagnostics.model]);
   const currentProvisionalClueCount = provisionalClues.status === "ready" && provisionalClues.runId === run
     ? provisionalClues.items.length
     : null;
@@ -662,6 +664,12 @@ export default function App({ identity, onLoggedOut }: AppProps) {
   const characterStageStatus = modelStatus.character;
   const reportSelectionCurrent = !projectLoading && !routeProblem && runInfo?.id === run &&
     runInfo?.project_id === project && routedProjectId === project && routedRunId === run;
+  const reportIssueCountLabel = reportSelectionCurrent && runInfo?.status === "completed" ? String(issues.length) : "—";
+  const reportFormalIssueEmptyText = reportSelectionCurrent && runInfo?.status !== "completed"
+    ? runInfo?.status === "failed"
+      ? "本次审查未完成，正式问题数量无法核实。请先查看任务与记录中的失败原因。"
+      : "任务尚未完成，正式问题数量暂不可核实。"
+    : formalIssueEmptyText;
   const completedBaselineSelected = reportSelectionCurrent && runInfo?.status === "completed" &&
     (runInfo.review_batch?.mode ?? runInfo.mode) === "baseline_build";
   const runRelationScope = JSON.stringify([identity.user.id, identity.workspace.id, project, run]);
@@ -686,6 +694,7 @@ export default function App({ identity, onLoggedOut }: AppProps) {
     const feedback = feedbacks[issue.id]?.label || "unreviewed";
     return (effectiveFeedbackFilter === "all" || feedback === effectiveFeedbackFilter) && matchesReportChapter(issue, chapterFilter, chapterTargetIds);
   }), [issues, filter, effectiveFeedbackFilter, feedbacks, chapterFilter, chapterTargetIds]);
+  const visibleIssueCountLabel = reportSelectionCurrent && runInfo?.status === "completed" ? String(visibleIssues.length) : "—";
   const visibleReviewClues = useMemo(() => reviewClues.items.filter(clue => matchesReportChapter(clue, chapterFilter, chapterTargetIds)),
     [reviewClues.items, chapterFilter, chapterTargetIds]);
   const visibleProvisionalClues = useMemo(() => provisionalClues.items.filter(clue => matchesReportChapter(clue, chapterFilter, chapterTargetIds)),
@@ -695,6 +704,12 @@ export default function App({ identity, onLoggedOut }: AppProps) {
     observationScope(identity, project, run, reportSelectionCurrent) !== null;
   const sampleGuideAvailable = Boolean(project && project === routedProjectId && !projectLoading && !routeProblem &&
     showStorySampleGuide({ userId: identity.user.id, workspaceId: identity.workspace.id }, project, routeSearch));
+  const reportFrozenInputs = reportSelectionCurrent && runInfo ? runSnapshotDocuments(runInfo) : [];
+  const reportFrozenInputsVerified = reportFrozenInputs.length > 0 && reportFrozenInputs.every(input =>
+    typeof input.document_id === "string" && input.document_id.length > 0 &&
+    typeof input.document_name === "string" && input.document_name.trim().length > 0 &&
+    Number.isSafeInteger(input.document_version) && input.document_version > 0,
+  );
   const reportInputById = useMemo(() => new Map(
     (reportSelectionCurrent && runInfo?.status === "completed" ? runSnapshotDocuments(runInfo) : [])
       .map(input => [input.document_id, input] as const),
@@ -2100,13 +2115,13 @@ export default function App({ identity, onLoggedOut }: AppProps) {
 
   return (
     <>
-      {activeView !== "check" && <div className="ambientDecor" aria-hidden="true">
+      {activeView !== "check" && activeView !== "report" && <div className="ambientDecor" aria-hidden="true">
         <i />
         <i />
         <i />
         <span>✦</span>
       </div>}
-      <header className={`topBar storyTopBar${activeView === "check" ? " creativeWorkspace creativeWorkbenchTop" : ""}`}>
+      <header className={`topBar storyTopBar${activeView === "check" || activeView === "report" ? " creativeWorkspace creativeWorkbenchTop" : ""}`}>
         <button
           className="brand"
           onClick={() => navigateWorkspace("check")}
@@ -2139,7 +2154,7 @@ export default function App({ identity, onLoggedOut }: AppProps) {
           </button>
         </div>
         <div className="topActions">
-          {activeView === "check" && <ThemeToggle />}
+          {(activeView === "check" || activeView === "report") && <ThemeToggle />}
           <button
             className="projectCenterAction"
             onClick={() => browserNavigate("/app")}
@@ -2188,7 +2203,7 @@ export default function App({ identity, onLoggedOut }: AppProps) {
           </button>
         </div>
       </header>
-      <main className={`appShell storyWorkbench ${activeView === "characters" ? "characterMode" : activeView === "projects" ? "documentMode" : activeView === "report" ? "storyReportMode" : activeView === "check" ? "reviewPreparationMode creativeWorkspace creativeReviewWorkspace" : ""}`}>
+      <main className={`appShell storyWorkbench ${activeView === "characters" ? "characterMode" : activeView === "projects" ? "documentMode" : activeView === "report" ? "storyReportMode creativeWorkspace creativeReportWorkspace" : activeView === "check" ? "reviewPreparationMode creativeWorkspace creativeReviewWorkspace" : ""}`}>
         <aside className="sideNav" aria-label="创作工作台导航">
           <div className="sideNavTitle">
             <span>当前作品</span>
@@ -2224,7 +2239,8 @@ export default function App({ identity, onLoggedOut }: AppProps) {
         </aside>
 
         <div className="mainCanvas">
-          <OperationMessage message={message} />
+          <OperationMessage message={activeView === "report" && reportSelectionCurrent && runInfo?.status === "completed" &&
+            message === `历史审查：${reviewStatusLabel("completed")}` ? "" : message} />
           {busy && (
             <section className="mobileRunStrip" aria-live="polite">
               <span><i aria-hidden="true" />校验中 · {progress}%</span>
@@ -3045,55 +3061,48 @@ export default function App({ identity, onLoggedOut }: AppProps) {
           {!routeProblem && activeView === "report" && (
             <>
               <div className="reportHelpHeading" id="report-coverage" tabIndex={-1}>
-                <h1>审查报告</h1>
-                <div>
+                <div className="creativeReportTitle">
+                  <p className="eyebrow">本次冻结审查</p>
+                  <h1>审查报告</h1>
+                  <p>先确认审查用稿与覆盖边界，再逐条对照分析时原文。</p>
+                </div>
+                <div className="creativeReportHelpActions">
                   <button className="userGuideTrigger" type="button" onClick={(event) => openUserGuide("report", event.currentTarget)}>阅读报告帮助</button>
                   <button className="userGuideTrigger" type="button" onClick={(event) => openUserGuide("coverage", event.currentTarget)}>理解覆盖范围</button>
                   {sampleGuideAvailable && <button className="userGuideTrigger" type="button" onClick={() => navigateWorkspace("projects")}>查看样例步骤与修订稿</button>}
                 </div>
               </div>
               <div className="storyReportSummary" aria-label="本次报告摘要">
-                <span><small>任务状态</small><b>{runInfo ? reviewStatusLabel(runInfo.status) : "尚未选择运行"}</b></span>
-                <span><small>正式问题</small><b>{issues.length}</b></span>
+                <span><small>任务状态</small><b>{reportSelectionCurrent && runInfo ? reviewStatusLabel(runInfo.status) : projectLoading ? "正在读取" : "尚未核实"}</b></span>
+                <span><small>正式问题</small><b>{reportIssueCountLabel}</b></span>
                 <span><small>待复核线索</small><b>{pendingClueCountLabel}</b></span>
-                <span><small>模型用量</small><b>{selectedRunUsage.tokens}</b><small>{selectedRunUsage.cost}</small></span>
+                <span className="reportUsageStat"><small>模型用量</small><b>{reportSelectionCurrent ? selectedRunUsage.tokens : "—"}</b><small>{reportSelectionCurrent ? selectedRunUsage.cost : "尚未核实"}</small></span>
                 <button type="button" onClick={() => navigateWorkspace("audit")}>查看任务与记录</button>
               </div>
-              {reportSelectionCurrent && <RunRelationsPanel key={runRelationScope} scope={runRelationScope}
-                projectId={project} runId={run} onOpen={openCatalogRun} />}
-              {reportChapters.length >= 2 ? <section className="reportChapterFilter" aria-label="按章节核对报告">
-                <label>
-                  <span>涉及章节</span>
-                  <select value={chapterFilter} aria-label="涉及章节" onChange={event => {
-                    const next = reportChapterFilter(event.target.value, chapterTargetIds);
-                    setChapterSelection({ scope: chapterScope, filter: next });
-                    setReadingClue(null);
-                    setEvidenceReaderSelection(null);
-                  }}>
-                    <option value="all">全部章节</option>
-                    {reportChapters.map((chapter, index) => <option key={chapter.id} value={`chapter:${chapter.id}`}>
-                      {chapter.name} · v{chapter.version}{reportChapters.some(other => other.id !== chapter.id &&
-                        other.name === chapter.name && other.version === chapter.version) ? `（第 ${index + 1} 份）` : ""}
-                    </option>)}
-                    <option value="unlocated">未能定位到章节</option>
-                  </select>
-                </label>
-                <p>按本次冻结的章节及核实过的出处筛选。跨章结果可在各涉及章查看；“全部章节”也包含未能定位的条目。摘要、下载和辅助记录仍属于整份报告。</p>
-                {chapterFilterActive && <p className="reportChapterStatus" role="status" aria-atomic="true">
-                  当前显示 {visibleIssues.length} 项正式问题；{visiblePendingClueCount === null ? "待复核线索数量尚未确定。" : `已加载的待复核线索中有 ${visiblePendingClueCount} 条符合章节筛选。`}
-                </p>}
-              </section> : chapterFilterUnavailable && <p className="reportChapterUnavailable">
-                这份报告没有可核对的多章冻结清单，仍可查看整份报告。不会改用当前文稿来推断章节。
-              </p>}
-              {!projectLoading && runInfo?.project_id === project && runInfo.id === run && <MaterialImpactPanel key={`${project}:${run}`} projectId={project} runId={run} refreshKey={docs} />}
-              {runInfo && (runInfo.status === "completed" || runInfo.review_batch?.mode === "draft_review") && (
+              {reportSelectionCurrent && runInfo && (
                 <section
-                  className={`reviewCoverage ${runInfo.review_batch?.no_formal_context_expected ? "limited" : modelStatus.coverage}`}
+                  className={`reviewCoverage ${runInfo.review_batch?.no_formal_context_expected ? "limited" : modelStatus.coverage}${runInfo.status === "failed" ? " failed" : ""}`}
                   aria-label="本次审查范围"
                 >
                   <strong>{runInfo.review_batch?.mode === "draft_review"
                     ? runInfo.review_batch.no_formal_context_expected ? "仅新稿自检" : "新稿审查"
                     : "本次审查范围"}</strong>
+                  {runInfo.status === "completed" && <div className="reviewCoverageCharacterGroup reportModelExecution" data-coverage={reportModelExecution.coverage}>
+                    <b>{reportModelExecution.label}</b>
+                    <span>{reportModelExecution.detail}</span>
+                  </div>}
+                  <div className="reportFrozenInputs">
+                    {reportFrozenInputsVerified ? <details open={reportFrozenInputs.length <= 3}>
+                      <summary>本次冻结用稿（{reportFrozenInputs.length} 份）</summary>
+                      <ul>
+                        {reportFrozenInputs.map((input, index) => <li key={`${input.document_id}:${input.ordinal ?? index}`}>
+                          <span>{input.batch_role === "target" ? "待审稿" : input.batch_role === "background" ? "正式背景" : "本次冻结资料"}</span>
+                          <b>{input.document_name}</b>
+                          <small>v{input.document_version}</small>
+                        </li>)}
+                      </ul>
+                    </details> : <p>冻结用稿明细暂不可核对；页面不会用当前项目文稿补齐这份历史报告。</p>}
+                  </div>
                   {runInfo.review_batch?.mode === "draft_review" && (
                     <span>
                       {Array.isArray(runInfo.review_batch.target_document_ids) && Array.isArray(runInfo.review_batch.background_document_ids)
@@ -3124,6 +3133,38 @@ export default function App({ identity, onLoggedOut }: AppProps) {
                   </>}
                 </section>
               )}
+              <nav className="creativeReportJumpLinks" aria-label="报告结果分层">
+                <a href="#report-formal-issues"><span>需要处理</span><b>正式问题 {reportIssueCountLabel}</b></a>
+                <a href="#report-pending"><span>需要复核</span><b>问题线索 {pendingClueCountLabel}</b></a>
+                <a href="#report-questions"><span>需要补充</span><b>作者确认 {reportSelectionCurrent && runInfo?.status === "completed" ? clarifications.length : "—"}</b></a>
+              </nav>
+              {reportSelectionCurrent && <RunRelationsPanel key={runRelationScope} scope={runRelationScope}
+                projectId={project} runId={run} onOpen={openCatalogRun} />}
+              {reportChapters.length >= 2 ? <section className="reportChapterFilter" aria-label="按章节核对报告">
+                <label>
+                  <span>涉及章节</span>
+                  <select value={chapterFilter} aria-label="涉及章节" onChange={event => {
+                    const next = reportChapterFilter(event.target.value, chapterTargetIds);
+                    setChapterSelection({ scope: chapterScope, filter: next });
+                    setReadingClue(null);
+                    setEvidenceReaderSelection(null);
+                  }}>
+                    <option value="all">全部章节</option>
+                    {reportChapters.map((chapter, index) => <option key={chapter.id} value={`chapter:${chapter.id}`}>
+                      {chapter.name} · v{chapter.version}{reportChapters.some(other => other.id !== chapter.id &&
+                        other.name === chapter.name && other.version === chapter.version) ? `（第 ${index + 1} 份）` : ""}
+                    </option>)}
+                    <option value="unlocated">未能定位到章节</option>
+                  </select>
+                </label>
+                <p>按本次冻结的章节及核实过的出处筛选。跨章结果可在各涉及章查看；“全部章节”也包含未能定位的条目。摘要、下载和辅助记录仍属于整份报告。</p>
+                {chapterFilterActive && <p className="reportChapterStatus" role="status" aria-atomic="true">
+                  当前显示 {visibleIssues.length} 项正式问题；{visiblePendingClueCount === null ? "待复核线索数量尚未确定。" : `已加载的待复核线索中有 ${visiblePendingClueCount} 条符合章节筛选。`}
+                </p>}
+              </section> : chapterFilterUnavailable && <p className="reportChapterUnavailable">
+                这份报告没有可核对的多章冻结清单，仍可查看整份报告。不会改用当前文稿来推断章节。
+              </p>}
+              {!projectLoading && runInfo?.project_id === project && runInfo.id === run && <MaterialImpactPanel key={`${project}:${run}`} projectId={project} runId={run} refreshKey={docs} compactUnchanged />}
               <section className="issues storyReportIssues" id="report-formal-issues" tabIndex={-1}>
                 {issues.length > 0 && !feedbackReadReady && <div className="feedbackReadNotice">
                   <p id="feedback-read-status" role="status">
@@ -3144,7 +3185,7 @@ export default function App({ identity, onLoggedOut }: AppProps) {
                   <div>
                     <p className="eyebrow">对照原文逐条核对</p>
                     <h2>
-                      正式一致性问题 <em>{visibleIssues.length}</em>
+                      正式一致性问题 <em>{visibleIssueCountLabel}</em>
                     </h2>
                   </div>
                   <div className="reportFilters" aria-label="报告筛选">
@@ -3240,7 +3281,7 @@ export default function App({ identity, onLoggedOut }: AppProps) {
                   <div className="empty">当前章节筛选没有可展示的正式问题，不代表审查通过。可调整筛选；要单独核对章节正文，可在“导出本次资料”中勾选对应冻结版本。</div>
                 ) : issues.length === 0 && !busy && (
                   <div className="empty">
-                    {formalIssueEmptyText || "选择项目运行，或从历史任务恢复报告。"}
+                    {reportFormalIssueEmptyText || "选择项目运行，或从历史任务恢复报告。"}
                   </div>
                 )}
                 {!chapterFilterActive && issues.length > 0 && visibleIssues.length === 0 && (
@@ -3270,7 +3311,7 @@ export default function App({ identity, onLoggedOut }: AppProps) {
                       <div className="rank">
                         {String(index + 1).padStart(2, "0")}
                       </div>
-                      <div>
+                      <div className="storyIssueBrief">
                         <p className="tag">
                           {issueCategoryLabel(issue)} ·{" "}
                           {issueSeverityLabel(issue.severity)} ·{" "}
@@ -3302,23 +3343,39 @@ export default function App({ identity, onLoggedOut }: AppProps) {
                           修订此问题
                         </a>
                         <p>{issue.explanation}</p>
-                        <div className="evidence">
+                        <div className="storyIssueSources" aria-label="问题引用出处">
                           {issue.evidence.map((evidence, index) => (
-                            <blockquote key={index}>
+                            <div key={index}>
                               <b>
-                                {evidence.document_name}:{evidence.line_start}
+                                依据 {index + 1} · {evidence.document_name}
                               </b>
-                              {evidence.text}
+                              <span>第 {evidence.line_start}{evidence.line_end === evidence.line_start ? "" : `–${evidence.line_end}`} 行</span>
                               <button className="evidenceReaderTrigger" type="button" onClick={(event) => openEvidenceReader("issue", issue.id, index, evidence, event.currentTarget)}>
                                 查看分析时原文
                               </button>
-                            </blockquote>
+                            </div>
                           ))}
                         </div>
+                        <details className="storyReportExcerpts">
+                          <summary>展开报告保留的原文摘录（{issue.evidence.length} 处）</summary>
+                          <div className="evidence">
+                            {issue.evidence.map((evidence, index) => (
+                              <blockquote key={index}>
+                                <b>{evidence.document_name}:{evidence.line_start}</b>
+                                {evidence.text}
+                              </blockquote>
+                            ))}
+                          </div>
+                        </details>
                         <p className="suggestion">建议：{issue.suggestion}</p>
                         {evidenceReview && (
                           <IssueEvidenceReview review={evidenceReview} />
                         )}
+                      </div>
+                      {visitedEvidenceIssues.includes(`${run}:${issue.id}`) && !projectLoading && runInfo?.id === run && runInfo.project_id === project && runInfo.status === "completed" && <EvidenceWorkspace
+                        projectId={project} runId={run} kind="issue" itemId={issue.id} evidence={issue.evidence}
+                        onOpen={(index, trigger) => openEvidenceReader("issue", issue.id, index, issue.evidence[index], trigger)} />}
+                      <div className="storyIssueFeedback" aria-label={`问题反馈：${issue.title}`}>
                         <div className="feedbackState">
                           当前反馈：
                           {!feedbackReadReady ? "暂不可核实" : feedbacks[issue.id]
@@ -3359,9 +3416,6 @@ export default function App({ identity, onLoggedOut }: AppProps) {
                           )}
                         </div>
                       </div>
-                      {visitedEvidenceIssues.includes(`${run}:${issue.id}`) && !projectLoading && runInfo?.id === run && runInfo.project_id === project && runInfo.status === "completed" && <EvidenceWorkspace
-                        projectId={project} runId={run} kind="issue" itemId={issue.id} evidence={issue.evidence}
-                        onOpen={(index, trigger) => openEvidenceReader("issue", issue.id, index, issue.evidence[index], trigger)} />}
                     </article>
                   );
                 })}
@@ -3773,15 +3827,17 @@ export default function App({ identity, onLoggedOut }: AppProps) {
         )}
       </main>
       {evidenceReaderSelection && evidenceReaderSelection.scope === evidenceReaderScope && !projectLoading && !routeProblem && (
-        <EvidenceReader
-          key={`${evidenceReaderSelection.selection.runId}:${evidenceReaderSelection.selection.kind}:${evidenceReaderSelection.selection.itemId}:${evidenceReaderSelection.selection.evidenceIndex}`}
-          selection={evidenceReaderSelection.selection}
-          trigger={evidenceReaderSelection.trigger}
-          onClose={() => setEvidenceReaderSelection(null)}
-        />
+        <div className={activeView === "report" ? "creativeWorkspace creativeEvidenceDialogScope" : undefined}>
+          <EvidenceReader
+            key={`${evidenceReaderSelection.selection.runId}:${evidenceReaderSelection.selection.kind}:${evidenceReaderSelection.selection.itemId}:${evidenceReaderSelection.selection.evidenceIndex}`}
+            selection={evidenceReaderSelection.selection}
+            trigger={evidenceReaderSelection.trigger}
+            onClose={() => setEvidenceReaderSelection(null)}
+          />
+        </div>
       )}
       {userGuideSelection && userGuideSelection.scope === evidenceReaderScope && (
-        <div className={activeView === "check" ? "creativeWorkspace creativeDialogScope" : undefined}>
+        <div className={activeView === "check" || activeView === "report" ? "creativeWorkspace creativeDialogScope" : undefined}>
           <UserGuide
             key={`${userGuideSelection.scope}:${userGuideSelection.topic}`}
             initialTopic={userGuideSelection.topic}
@@ -3791,7 +3847,7 @@ export default function App({ identity, onLoggedOut }: AppProps) {
         </div>
       )}
       {metadataEditor && metadataEditor.projectId === project && <ProjectMetadataEditor key={`${identity.user.id}:${identity.workspace.id}:${metadataEditor.projectId}`} projectId={metadataEditor.projectId} trigger={metadataEditor.trigger} onClose={() => setMetadataEditor(null)} onSaved={metadataSaved} />}
-      <footer className={activeView === "check" ? "creativeWorkspace creativeWorkbenchFooter" : undefined}>
+      <footer className={activeView === "check" || activeView === "report" ? "creativeWorkspace creativeWorkbenchFooter" : undefined}>
         原创演示文本 · 本地项目/版本/运行历史 · Provider 异常时安全降级
       </footer>
     </>

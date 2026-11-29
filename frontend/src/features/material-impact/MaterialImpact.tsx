@@ -3,7 +3,7 @@ import { apiJson } from "../../api/client";
 import { browserNavigate, workspacePath } from "../../routing";
 import { revisionSearch } from "../../revisionWorkflow";
 import { catalogMatchesRequest, runCatalogPath, runItemStatusNames, type RunCatalog } from "../run-history/runHistoryModel";
-import { canPrepareRecheck, impactChangeNames, impactHeadline, sourceLabel, sourceContext, IMPACT_PAGE_SIZE, type ImpactPage } from "./materialImpactModel";
+import { canCompactUnchangedImpact, canPrepareRecheck, impactChangeNames, impactHeadline, sourceLabel, sourceContext, IMPACT_PAGE_SIZE, type ImpactPage } from "./materialImpactModel";
 import { useMaterialImpact } from "./useMaterialImpact";
 import { revealWorkbenchTarget } from "../workbench/revealTarget";
 import "./material-impact.css";
@@ -36,17 +36,18 @@ function Pagination({ page, label, onOffset }: { page: ImpactPage<unknown>; labe
     <button type="button" disabled={!page.has_more} onClick={() => onOffset(page.offset + IMPACT_PAGE_SIZE)}>下一页</button>
   </nav>;
 }
-export function MaterialImpactView({ model, showPrepare = true, expanded = false }: {
-  model: ReturnType<typeof useMaterialImpact>; showPrepare?: boolean; expanded?: boolean;
+export function MaterialImpactView({ model, showPrepare = true, expanded = false, compactUnchanged = false }: {
+  model: ReturnType<typeof useMaterialImpact>; showPrepare?: boolean; expanded?: boolean; compactUnchanged?: boolean;
 }) {
   const [detailsOpen, setDetailsOpen] = useState(expanded);
   const value = model.value;
-  return <section className="materialImpact" aria-label="资料变化提示" aria-busy={model.loading}>
+  const compact = compactUnchanged && canCompactUnchangedImpact(value);
+  return <section className={`materialImpact${compact ? " compactUnchangedImpact" : ""}`} aria-label="资料变化提示" aria-busy={model.loading}>
     <div className="materialImpactHeading"><h2>资料变化提示</h2><button type="button" disabled={model.loading} onClick={model.refresh}>重新核对</button></div>
     {model.loading ? <p role="status">正在对照这份报告的原输入与当前资料…</p>
       : model.error ? <p role="alert">{model.error}</p> : value && <>
-        <p className="materialImpactHeadline">{impactHeadline(value)}</p>
-        <p>这里按明确版本和原文引用提示可能影响，不代表原结论已错或问题已修复。旧报告、原文和反馈继续保留，已确认的角色特征不会自动撤销。</p>
+        <p className="materialImpactHeadline">{compact ? "本次可核对的输入未发现变化" : impactHeadline(value)}</p>
+        <p className="materialImpactExplanation">这里按明确版本和原文引用提示可能影响，不代表原结论已错或问题已修复。旧报告、原文和反馈继续保留，已确认的角色特征不会自动撤销。</p>
         {value.confirmed_traits_changed === true && <p>已确认的角色设定与原报告使用的档案有变化，复检会重新核对当前档案。</p>}
         {value.summary.unresolved_evidence > 0 && <p className="materialImpactWarning">有 {value.summary.unresolved_evidence} 处旧引用未能建立可靠对应，影响范围尚未确定。</p>}
         {value.summary.unresolved_sources > 0 && <p className="materialImpactWarning">部分来源身份无法完整比较（{value.summary.unresolved_sources} 份），不能据此判断适用范围没有变化。</p>}
@@ -89,8 +90,8 @@ export function MaterialImpactView({ model, showPrepare = true, expanded = false
       </>}
   </section>;
 }
-export function MaterialImpactPanel({ projectId, runId, refreshKey }: { projectId: string; runId: string; refreshKey: unknown }) {
-  return <MaterialImpactView model={useMaterialImpact(projectId, runId, refreshKey)} />;
+export function MaterialImpactPanel({ projectId, runId, refreshKey, compactUnchanged = false }: { projectId: string; runId: string; refreshKey: unknown; compactUnchanged?: boolean }) {
+  return <MaterialImpactView model={useMaterialImpact(projectId, runId, refreshKey)} compactUnchanged={compactUnchanged} />;
 }
 
 /** Only the selected report is queried; the catalog is not an impact total. */
