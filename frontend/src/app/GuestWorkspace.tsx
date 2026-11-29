@@ -4,8 +4,10 @@ import UserGuide from "../features/help/UserGuide";
 import { GuestGuidedStorySample } from "../features/projects/GuidedStorySample";
 import TideLanternTrial from "../features/projects/TideLanternTrial";
 import LoginReminder from "./LoginReminder";
+import { ThemeToggle } from "./appearance/ThemeToggle";
 import { guestWorkspaceViews, type GuestWorkspaceView } from "./guestWorkspaceViews";
 import { publicEntryActions, publicSessionMessage, type PublicFeatureAction, type PublicSessionStatus } from "./publicEntry";
+import "./creative-workspace.css";
 import "./guest-workspace.css";
 
 type Props = {
@@ -62,7 +64,7 @@ export default function GuestWorkspace({ view, status, onRetry, draftLogoutWarni
   }
 
   return (
-    <div className="productPage projectCenterPage guestWorkspace">
+    <div className={`productPage projectCenterPage guestWorkspace${view === "center" ? " creativeWorkspace creativeGuestCenter" : ""}`}>
       <a className="skipLink" href="#guest-workspace-main">跳到工作区内容</a>
       <aside className="productSidebar" aria-label="全局导航">
         <button className="brandLockup sidebarBrand" type="button" onClick={() => browserNavigate("/app")}>
@@ -95,7 +97,8 @@ export default function GuestWorkspace({ view, status, onRetry, draftLogoutWarni
           <div className="projectHelpActions">
             <button type="button" onClick={() => browserNavigate("/")}>返回公开首页</button>
             <button type="button" onClick={(event) => setHelpTrigger(event.currentTarget)}>使用指南</button>
-            {featureButton("create", "新建项目", view === "center" ? "quietPrimary compactPrimary" : undefined)}
+            {featureButton("create", "新建项目", view === "center" ? "compactPrimary" : undefined)}
+            {view === "center" && <ThemeToggle />}
           </div>
         </header>
 
@@ -109,7 +112,7 @@ export default function GuestWorkspace({ view, status, onRetry, draftLogoutWarni
         </div>
 
         {view === "center" && <><section className="projectEntryActions" aria-label="开始方式">
-          <button type="button" aria-label="导入已有故事" aria-describedby="guest-import-description" onClick={(event) => setSelection({ action: "import", trigger: event.currentTarget })}>
+          <button className="creativePrimaryEntry" type="button" aria-label="导入已有故事" aria-describedby="guest-import-description" onClick={(event) => setSelection({ action: "import", trigger: event.currentTarget })}>
             <strong>导入已有故事</strong><span id="guest-import-description">支持 DOCX、Markdown、TXT、JSON</span>
           </button>
           <button type="button" aria-label="新建空项目" aria-describedby="guest-create-description" onClick={(event) => setSelection({ action: "create", trigger: event.currentTarget })}>

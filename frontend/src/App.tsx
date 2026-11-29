@@ -111,6 +111,8 @@ import type { SessionIdentity } from "./app/session";
 import NarrativeContextWorkbench from "./features/workflow/NarrativeContextWorkbench";
 import GuidedReviewLaunch from "./features/workflow/GuidedReviewLaunch";
 import ReviewPreparationRail from "./features/workflow/ReviewPreparationRail";
+import { ThemeToggle } from "./app/appearance/ThemeToggle";
+import "./app/creative-workspace.css";
 import {
   guidedDocumentState,
   canPreserveProjectRefresh,
@@ -2098,13 +2100,13 @@ export default function App({ identity, onLoggedOut }: AppProps) {
 
   return (
     <>
-      <div className="ambientDecor" aria-hidden="true">
+      {activeView !== "check" && <div className="ambientDecor" aria-hidden="true">
         <i />
         <i />
         <i />
         <span>✦</span>
-      </div>
-      <header className="topBar storyTopBar">
+      </div>}
+      <header className={`topBar storyTopBar${activeView === "check" ? " creativeWorkspace creativeWorkbenchTop" : ""}`}>
         <button
           className="brand"
           onClick={() => navigateWorkspace("check")}
@@ -2137,6 +2139,7 @@ export default function App({ identity, onLoggedOut }: AppProps) {
           </button>
         </div>
         <div className="topActions">
+          {activeView === "check" && <ThemeToggle />}
           <button
             className="projectCenterAction"
             onClick={() => browserNavigate("/app")}
@@ -2185,7 +2188,7 @@ export default function App({ identity, onLoggedOut }: AppProps) {
           </button>
         </div>
       </header>
-      <main className={`appShell storyWorkbench ${activeView === "characters" ? "characterMode" : activeView === "projects" ? "documentMode" : activeView === "report" ? "storyReportMode" : activeView === "check" ? "reviewPreparationMode" : ""}`}>
+      <main className={`appShell storyWorkbench ${activeView === "characters" ? "characterMode" : activeView === "projects" ? "documentMode" : activeView === "report" ? "storyReportMode" : activeView === "check" ? "reviewPreparationMode creativeWorkspace creativeReviewWorkspace" : ""}`}>
         <aside className="sideNav" aria-label="创作工作台导航">
           <div className="sideNavTitle">
             <span>当前作品</span>
@@ -3778,15 +3781,17 @@ export default function App({ identity, onLoggedOut }: AppProps) {
         />
       )}
       {userGuideSelection && userGuideSelection.scope === evidenceReaderScope && (
-        <UserGuide
-          key={`${userGuideSelection.scope}:${userGuideSelection.topic}`}
-          initialTopic={userGuideSelection.topic}
-          trigger={userGuideSelection.trigger}
-          onClose={() => setUserGuideSelection(null)}
-        />
+        <div className={activeView === "check" ? "creativeWorkspace creativeDialogScope" : undefined}>
+          <UserGuide
+            key={`${userGuideSelection.scope}:${userGuideSelection.topic}`}
+            initialTopic={userGuideSelection.topic}
+            trigger={userGuideSelection.trigger}
+            onClose={() => setUserGuideSelection(null)}
+          />
+        </div>
       )}
       {metadataEditor && metadataEditor.projectId === project && <ProjectMetadataEditor key={`${identity.user.id}:${identity.workspace.id}:${metadataEditor.projectId}`} projectId={metadataEditor.projectId} trigger={metadataEditor.trigger} onClose={() => setMetadataEditor(null)} onSaved={metadataSaved} />}
-      <footer>
+      <footer className={activeView === "check" ? "creativeWorkspace creativeWorkbenchFooter" : undefined}>
         原创演示文本 · 本地项目/版本/运行历史 · Provider 异常时安全降级
       </footer>
     </>

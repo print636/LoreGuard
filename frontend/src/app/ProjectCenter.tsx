@@ -25,6 +25,8 @@ import {
 } from "./modelProviderSettings";
 import { describeRunModelExecution } from "../runModelExecution";
 import UserGuide from "../features/help/UserGuide";
+import { ThemeToggle } from "./appearance/ThemeToggle";
+import "./creative-workspace.css";
 
 type RunSummary = {
   id: string;
@@ -373,7 +375,7 @@ export default function ProjectCenter({ identity, onLoggedOut }: ProjectCenterPr
   }
 
   return (
-    <div className="productPage projectCenterPage storyProjectCenter">
+    <div className="productPage projectCenterPage storyProjectCenter creativeWorkspace creativeProjectCenter">
       <a className="skipLink" href="#project-center-main">跳到项目列表</a>
       <aside className="productSidebar" aria-label="全局导航">
         <button className="brandLockup sidebarBrand" type="button" onClick={() => browserNavigate("/app")}>
@@ -415,9 +417,10 @@ export default function ProjectCenter({ identity, onLoggedOut }: ProjectCenterPr
           </div>
           <div className="projectHelpActions">
             <button type="button" onClick={(event) => setHelpTrigger(event.currentTarget)}>使用指南</button>
-            <button className={`${entryMode ? "" : "quietPrimary"} compactPrimary`} type="button" onClick={() => openEntry("create")}>
+            <button className="compactPrimary" type="button" onClick={() => openEntry("create")}>
               新建项目
             </button>
+            <ThemeToggle />
           </div>
         </header>
 
@@ -431,7 +434,7 @@ export default function ProjectCenter({ identity, onLoggedOut }: ProjectCenterPr
         <div className="storyStartSurface storyStartWithSample">
         <div className="storyStartCopy"><h2>带上文稿就能开始</h2><p>从一章正文开始也可以。资料、角色和每次审查，都会留在各自的作品中。</p></div>
         <section className="projectEntryActions" aria-label="开始方式">
-          <button type="button" onClick={() => openEntry("import")}>
+          <button className="creativePrimaryEntry" type="button" onClick={() => openEntry("import")}>
             <strong>导入已有故事</strong><span>支持 DOCX、Markdown、TXT、JSON</span>
           </button>
           <button type="button" onClick={() => openEntry("create")}>

@@ -2,7 +2,9 @@ import { useEffect, useRef, useState } from "react";
 import UserGuide from "../features/help/UserGuide";
 import { browserNavigate } from "../routing";
 import LoginReminder from "./LoginReminder";
+import { ThemeToggle } from "./appearance/ThemeToggle";
 import { publicEntryActions, publicSessionMessage, type PublicEntryAction, type PublicFeatureAction, type PublicSessionStatus } from "./publicEntry";
+import "./creative-workspace.css";
 import "./public-home.css";
 
 type Props = {
@@ -30,7 +32,7 @@ export default function PublicHome({ status, onRetry, draftLogoutWarning }: Prop
   }
 
   return (
-    <div className="publicHome productPage storyPublicHome">
+    <div className="publicHome productPage storyPublicHome creativeWorkspace creativePublicHome">
       <a className="skipLink" href="#public-home-main">跳到产品介绍</a>
       <header className="publicHomeHeader">
         <a className="brandLockup publicHomeBrand" href="/" aria-label="LoreGuard 公开首页">
@@ -41,6 +43,7 @@ export default function PublicHome({ status, onRetry, draftLogoutWarning }: Prop
           <a href="#public-home-method">工作方式</a>
           <a href="#public-home-boundaries">判断边界</a>
           {entryButton("model")}
+          <ThemeToggle />
         </nav>
       </header>
 
@@ -56,8 +59,8 @@ export default function PublicHome({ status, onRetry, draftLogoutWarning }: Prop
             <p>LoreGuard 是作者与叙事设计者的故事工作台。导入章节、设定和旧稿，阅读与整理资料，再核对事实、世界规则和角色表现。</p>
             <p>报告把判断与双方原文放在一起，帮助你决定哪里需要修订、哪里是合理的变化。</p>
             <div className="publicHomeWelcomeActions">
-              {entryButton("workspace", true)}
-              {entryButton("import")}
+              {entryButton("import", true)}
+              {entryButton("workspace")}
               <button type="button" onClick={(event) => setHelpTrigger(event.currentTarget)}>阅读使用指南</button>
             </div>
             <p className="publicHomeSession" role="status">{publicSessionMessage(status)}</p>
@@ -67,6 +70,9 @@ export default function PublicHome({ status, onRetry, draftLogoutWarning }: Prop
             }}>重新确认登录状态</button>}
           </div>
 
+          <div className="creativeHomeFolio">
+            <span className="creativeHomePaper creativeHomePaperBack" aria-hidden="true" />
+            <span className="creativeHomePaper creativeHomePaperMiddle" aria-hidden="true" />
           <section className="publicHomeExample" aria-labelledby="public-home-example-title">
             <div className="publicHomeExampleHeading">
               <h2 id="public-home-example-title">先看一组原文</h2>
@@ -91,6 +97,7 @@ export default function PublicHome({ status, onRetry, draftLogoutWarning }: Prop
             </div>
             <p className="publicHomeExampleNote">这组摘录仅用于说明阅读方式，未经模型分析；浏览不会创建样例项目或消耗模型额度。</p>
           </section>
+          </div>
         </section>
 
         <section className="publicHomeSection" id="public-home-method" aria-labelledby="public-home-method-title">
