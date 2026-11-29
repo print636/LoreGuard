@@ -11,6 +11,7 @@ export type UserGuideBlock = {
   paragraphs?: readonly string[];
   steps?: readonly string[];
   points?: readonly string[];
+  readingLink?: { label: string; href: "/guides/author-trial.html" };
 };
 
 export type UserGuideTopic = {
@@ -20,7 +21,7 @@ export type UserGuideTopic = {
   blocks: readonly UserGuideBlock[];
 };
 
-/** Read-only help copy: no requests, storage, routing or analysis side effects. */
+/** Read-only help copy: no automatic requests, storage, or actions on the workspace. */
 export const userGuideTopics: readonly UserGuideTopic[] = [
   {
     id: "start",
@@ -28,15 +29,13 @@ export const userGuideTopics: readonly UserGuideTopic[] = [
     summary: "选一种起步方式，不必先准备完整世界观。",
     blocks: [
       {
-        title: "先体验：打开原创样例",
-        steps: [
-          "在项目中心点击“打开原创样例”，进入新建的样例项目。",
-          "按“文稿校验”中的提示核对资料、角色档案和待审章节，再点击“开始校验”。",
-          "完成后进入“完整报告”，对照问题说明与原文。",
-        ],
+        title: "短体验还是完整路线？",
         paragraphs: [
-          "打开样例是准备素材，不等于已经完成分析；运行分析或工作台中的样例按钮可能消耗模型 Token。",
+          "短体验 · 《薄雾渡口》：在项目中心展开“阅读《薄雾渡口》试用步骤”。可以先读步骤或下载文稿，登录后再自行创建样例，体验核对旧章和一份新稿。",
+          "完整路线 · 《潮灯馆》：先阅读活动审查指南，再按步骤手动导入素材、整理两个活动的资料、核对用稿和报告，最后修订并复检。",
+          "阅读和下载不需要登录，不会代你创建项目、发布资料、连接模型或开始审查。想试多章，也可在项目中心手动打开《静默海域》；运行模型审查才可能消耗额度。",
         ],
+        readingLink: { label: "阅读《潮灯馆》完整路线（新标签页）", href: "/guides/author-trial.html" },
       },
       {
         title: "只有正文：直接检查新稿",

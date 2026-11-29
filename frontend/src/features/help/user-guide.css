@@ -22,7 +22,7 @@
 .userGuide.userGuide button { min-height: 44px; margin: 0; padding: var(--space-2) var(--space-3); color: var(--color-text-secondary); font: inherit; font-weight: 500; border: 1px solid var(--color-border-strong); border-radius: 8px; background: var(--color-field); box-shadow: none; transition: background-color 180ms ease-out, border-color 180ms ease-out; cursor: pointer; touch-action: manipulation; }
 .userGuide.userGuide button:hover { color: var(--color-text); border-color: var(--color-lavender); background: var(--color-surface-raised); transform: none; }
 .userGuide.userGuide button:active { background: var(--color-subtle-strong); }
-.userGuide :is(button, [tabindex]):focus-visible { outline: 2px solid var(--color-focus); outline-offset: 2px; box-shadow: none; }
+.userGuide :is(button, a[href], [tabindex]):focus-visible { outline: 2px solid var(--color-focus); outline-offset: 2px; box-shadow: none; }
 .userGuideReading { flex: 1 1 auto; min-height: 0; padding: var(--space-5); overflow-y: auto; overflow-x: hidden; overscroll-behavior-y: contain; scrollbar-gutter: stable; }
 .userGuideReading:focus-visible { outline-offset: -3px; }
 .userGuideLayout { display: grid; grid-template-columns: 192px minmax(0, 1fr); align-items: start; gap: var(--space-6); }
@@ -45,6 +45,7 @@
 .userGuideBlock :is(ul, ol):last-child { margin-bottom: 0; }
 .userGuideBlock li { padding-left: var(--space-1); }
 .userGuideBlock li::marker { color: var(--color-lavender); }
+.userGuideReadingLink { display: inline-flex; align-items: center; min-height: 44px; max-width: 100%; color: var(--color-cyan); overflow-wrap: anywhere; text-decoration: underline; text-underline-offset: .2em; }
 .userGuide.userGuide .userGuideReturn { color: var(--color-cyan); }
 .projectCenterHeader .projectHelpActions { display: flex; flex-wrap: wrap; flex: 0 0 auto; align-items: center; gap: var(--space-2); }
 .workbenchTitleLine { position: relative; z-index: 1; display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-3); }

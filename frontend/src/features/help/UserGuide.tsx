@@ -102,6 +102,9 @@ export default function UserGuide({ initialTopic, trigger, onClose }: Props) {
                 {block.steps && <ol>{block.steps.map((step, index) => <li key={`step-${index}`}>{step}</li>)}</ol>}
                 {block.paragraphs?.map((paragraph, index) => <p key={`paragraph-${index}`}>{paragraph}</p>)}
                 {block.points && <ul>{block.points.map((point, index) => <li key={`point-${index}`}>{point}</li>)}</ul>}
+                {block.readingLink && <a className="userGuideReadingLink" href={block.readingLink.href} target="_blank" rel="noopener noreferrer">
+                  {block.readingLink.label}
+                </a>}
               </div>)}
               <button className="userGuideReturn" type="button" onClick={goToDirectory}>返回目录</button>
             </section>)}

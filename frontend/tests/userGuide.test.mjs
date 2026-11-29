@@ -28,9 +28,19 @@ test("guide data stays plain local copy, without HTML, remote links or action de
   for (const topic of userGuideTopics) {
     assert.deepEqual(Object.keys(topic).sort(), ["blocks", "id", "summary", "title"]);
     for (const block of topic.blocks) {
-      assert.ok(Object.keys(block).every((key) => ["title", "paragraphs", "steps", "points"].includes(key)));
+      assert.ok(Object.keys(block).every((key) => ["title", "paragraphs", "steps", "points", "readingLink"].includes(key)));
     }
   }
   const text = JSON.stringify(userGuideTopics);
   assert.doesNotMatch(text, /<\/?[a-z][^>]*>|https?:\/\/|javascript:|data:text\/html/i);
+});
+
+test("the two starting routes share only one action-free guide link", () => {
+  const intro = userGuideTopics[0].blocks[0];
+  assert.match(intro.paragraphs[0], /短体验.*薄雾渡口/);
+  assert.match(intro.paragraphs[1], /完整路线.*潮灯馆/);
+  assert.match(intro.paragraphs[2], /不需要登录.*静默海域/);
+  assert.deepEqual(userGuideTopics.flatMap(topic => topic.blocks).filter(block => block.readingLink).map(block => block.readingLink), [
+    { label: "阅读《潮灯馆》完整路线（新标签页）", href: "/guides/author-trial.html" },
+  ]);
 });
