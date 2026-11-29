@@ -224,9 +224,9 @@
 .contextPublishDialogActions button:last-child { color: var(--color-page, #0d0a1e); background: var(--color-lavender, var(--lavender)); }
 
 .guidedReviewLaunch { container-type: inline-size; min-width: 0; }
-.guidedReviewHead { padding-bottom: 18px; border-bottom: 1px solid var(--color-border, var(--line)); }
+.guidedReviewHead { padding-bottom: 12px; border-bottom: 1px solid var(--color-border, var(--line)); }
 .guidedReviewHead > div { max-width: 640px; }
-.guidedReviewLaunch h2 { font: 700 28px/1.3 "Noto Serif SC", "STKaiti", serif; }
+.guidedReviewLaunch h2 { font: 700 24px/1.35 "Noto Serif SC", "STKaiti", serif; }
 .guidedReviewLaunch h3 { font-size: 17px; }
 .sensitivityControl { display: flex; flex: 0 0 auto; gap: 4px; margin: 0; padding: 4px; border: 1px solid var(--color-border, var(--line)); border-radius: 10px; }
 .sensitivityControl legend { padding: 0 5px; color: var(--color-text-muted, var(--muted)); font-size: 12px; }
@@ -360,4 +360,105 @@
 @media (prefers-reduced-motion: reduce) {
   .contextDocumentList button,
   .sensitivityControl span { transition: none; }
+}
+
+/* Review preparation reads as one author-facing proof sheet, not a settings dashboard. */
+.guidedReviewKicker {
+  margin: 0 0 5px !important;
+  color: var(--color-cyan, var(--cyan)) !important;
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: .08em;
+}
+.reviewPreferences { flex: 0 0 auto; min-width: 190px; }
+.reviewPreferences > summary,
+.reviewFoundations > summary {
+  min-height: 44px;
+  align-content: center;
+  color: var(--color-text-secondary, var(--text-2));
+  cursor: pointer;
+  font-size: 13px;
+  font-weight: 650;
+}
+.reviewPreferences > summary { padding: 0 10px; border: 1px solid var(--color-border, var(--line)); border-radius: 9px; background: var(--color-field, #100d24); }
+.reviewPreferences[open] > summary { border-color: var(--color-border-strong, var(--line-strong)); border-radius: 9px 9px 0 0; }
+.reviewPreferences .sensitivityControl { margin-top: 0; border-top: 0; border-radius: 0 0 9px 9px; background: var(--color-field, #100d24); }
+.reviewPreferences :is(summary, input):focus-visible,
+.reviewFoundations > summary:focus-visible { outline: 2px solid var(--color-focus, var(--cyan)); outline-offset: 2px; }
+
+.reviewFoundations { margin-top: 18px; border-top: 1px solid var(--color-border, var(--line)); border-bottom: 1px solid var(--color-border, var(--line)); }
+.reviewFoundations > summary { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 12px 2px; }
+.reviewFoundations > summary::before { flex: 0 0 auto; content: "▸"; color: var(--color-cyan, var(--cyan)); transition: transform .16s ease; }
+.reviewFoundations[open] > summary::before { transform: rotate(90deg); }
+.reviewFoundations > summary > span { flex: 1 1 auto; }
+.reviewFoundations > summary small { color: var(--color-text-muted, var(--muted)); font-size: 12px; font-weight: 400; text-align: right; }
+.reviewFoundations[open] > summary { color: var(--color-text, var(--text)); border-bottom: 1px solid var(--color-border, var(--line)); }
+.guidedFoundationStages { padding-inline: 2px; }
+
+.reviewOptionalSettings { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 10px; margin-top: 18px; padding-top: 14px; border-top: 1px solid var(--color-border, var(--line)); }
+.reviewOptionalSettings .reviewPreferences { width: clamp(190px, 28%, 240px); }
+.reviewOptionalSettings .reviewFoundations { flex: 1 1 auto; min-width: 0; margin-top: 0; border: 1px solid var(--color-border, var(--line)); border-radius: 9px; }
+.reviewOptionalSettings .reviewFoundations > summary { padding-inline: 11px; }
+.reviewOptionalSettings .reviewFoundations[open] { flex-basis: 100%; }
+.reviewOptionalSettings .guidedFoundationStages { padding-inline: 12px; }
+
+.guidedDraftStages { margin-top: 22px; }
+.guidedDraftStages > li { padding: 0; border-bottom: 0; }
+.guidedDraftStages > li::before { display: none; }
+.guidedDraftStages .stageNumber { color: var(--color-page-deep, #090716); border-color: var(--color-lavender, var(--lavender)); background: var(--color-lavender, var(--lavender)); font-family: "Noto Serif SC", "STKaiti", serif; }
+.guidedDraftStages .stageBody > header { padding-bottom: 14px; border-bottom: 1px solid var(--color-border, var(--line)); }
+.guidedDraftStages .stageBody > header h3 { font-size: 19px; }
+.draftReviewSelection { margin-top: 16px; }
+.draftReviewSelection fieldset { border-radius: 9px; background: var(--color-field, #100d24); }
+.draftReviewSelection legend { color: var(--color-text-secondary, var(--text-2)); font-size: 13px; font-weight: 650; }
+.draftReviewSelection label { min-height: 66px; padding: 11px 14px; }
+.draftReviewSelection label:has(input:checked) { background: color-mix(in srgb, var(--color-lavender, var(--lavender)) 12%, var(--color-field, #100d24)); box-shadow: inset 3px 0 var(--color-lavender, var(--lavender)); }
+.draftReviewSelection label:has(input:focus-visible) { outline: 2px solid var(--color-focus, var(--cyan)); outline-offset: -3px; }
+.draftReviewSelection b { font-size: 15px; line-height: 1.45; }
+.draftReviewSelection small { font-size: 12px; line-height: 1.5; overflow-wrap: anywhere; }
+
+.reviewInputPlan {
+  position: relative;
+  padding: 18px 18px 18px 21px;
+  border-radius: 4px 11px 11px 4px;
+  border-left: 3px solid var(--color-lavender, var(--lavender));
+  background: linear-gradient(105deg, color-mix(in srgb, var(--color-lavender, var(--lavender)) 7%, var(--color-field, #100d24)), var(--color-field, #100d24));
+}
+.reviewInputPlan::after { position: absolute; right: 14px; top: 14px; content: "✦"; color: var(--color-lavender, var(--lavender)); opacity: .38; }
+.reviewInputPlan h4 { color: var(--color-text, var(--text)); font: 700 17px/1.5 "Noto Serif SC", "STKaiti", serif; }
+.reviewInputPlanLists { gap: 0; border-top: 1px solid var(--color-border, var(--line)); }
+.reviewInputPlanList { padding: 14px 14px 0 0; border-top: 0; }
+.reviewInputPlanList + .reviewInputPlanList { padding-left: 14px; border-left: 1px solid var(--color-border, var(--line)); }
+.reviewInputPlan li { padding-block: 5px; }
+
+.reviewLaunchActions { display: flex; align-items: center; gap: 16px; margin-top: 18px; padding-top: 18px; border-top: 1px solid var(--color-border, var(--line)); }
+.draftReviewSelection .reviewLaunchActions .startValidation { flex: 0 0 auto; min-width: 210px; min-height: 52px; margin: 0; }
+.reviewLaunchActions > p { display: grid; grid-template-columns: 10px minmax(0, 1fr); gap: 2px 9px; min-width: 0; margin: 0; color: var(--color-text-secondary, var(--text-2)); }
+.reviewLaunchActions > p .boundaryLight { grid-row: 1 / 3; align-self: start; margin-top: 5px; }
+.reviewLaunchActions > p b,
+.reviewLaunchActions > p small { min-width: 0; overflow-wrap: anywhere; }
+.reviewLaunchActions > p b { font-size: 13px; }
+.reviewLaunchActions > p small { color: var(--color-text-muted, var(--muted)); font-size: 12px; line-height: 1.55; }
+
+@media (max-width: 700px) {
+  .reviewPreferences { width: 100%; }
+  .reviewOptionalSettings { align-items: stretch; flex-direction: column; }
+  .reviewOptionalSettings .reviewPreferences { width: 100%; }
+  .reviewOptionalSettings .reviewFoundations { width: 100%; }
+  .reviewFoundations > summary { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: start; gap: 2px 8px; }
+  .reviewFoundations > summary::before { grid-row: 1 / 3; margin-top: 2px; }
+  .reviewFoundations > summary small { grid-column: 2; text-align: left; }
+  .reviewLaunchActions { align-items: stretch; flex-direction: column; }
+  .draftReviewSelection .reviewLaunchActions .startValidation { width: 100%; }
+  .reviewInputPlanList + .reviewInputPlanList { padding-left: 0; border-left: 0; border-top: 1px solid var(--color-border, var(--line)); }
+}
+
+@media (max-width: 430px) {
+  .guidedDraftStages > li { grid-template-columns: minmax(0, 1fr); }
+  .guidedDraftStages .stageNumber { display: none; }
+  .reviewInputPlan { padding-inline: 15px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .reviewFoundations > summary::before { transition: none; }
 }

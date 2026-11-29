@@ -110,6 +110,7 @@ import {
 import type { SessionIdentity } from "./app/session";
 import NarrativeContextWorkbench from "./features/workflow/NarrativeContextWorkbench";
 import GuidedReviewLaunch from "./features/workflow/GuidedReviewLaunch";
+import ReviewPreparationRail from "./features/workflow/ReviewPreparationRail";
 import {
   guidedDocumentState,
   canPreserveProjectRefresh,
@@ -2184,7 +2185,7 @@ export default function App({ identity, onLoggedOut }: AppProps) {
           </button>
         </div>
       </header>
-      <main className={`appShell storyWorkbench ${activeView === "characters" ? "characterMode" : activeView === "projects" ? "documentMode" : activeView === "report" ? "storyReportMode" : ""}`}>
+      <main className={`appShell storyWorkbench ${activeView === "characters" ? "characterMode" : activeView === "projects" ? "documentMode" : activeView === "report" ? "storyReportMode" : activeView === "check" ? "reviewPreparationMode" : ""}`}>
         <aside className="sideNav" aria-label="创作工作台导航">
           <div className="sideNavTitle">
             <span>当前作品</span>
@@ -3601,7 +3602,25 @@ export default function App({ identity, onLoggedOut }: AppProps) {
           )}
         </div>
 
-        {activeView !== "characters" && activeView !== "projects" && (
+        {activeView === "check" && (
+          <ReviewPreparationRail
+            projectId={project}
+            runId={run}
+            projectLoading={projectLoading}
+            routeBlocked={Boolean(routeProblem)}
+            run={runInfo}
+            progress={progress}
+            message={message}
+            canRetry={Boolean(runInfo && retryState(runInfo).allowed)}
+            retryLabel={runInfo ? retryState(runInfo).label : "缺少冻结输入，暂不能重新审查"}
+            retryIncludesCharacterReview={Boolean(runInfo?.review_batch?.character_review_enabled)}
+            onCancel={cancel}
+            onRetry={retry}
+            onOpenAudit={() => navigateWorkspace("audit")}
+            onOpenReport={() => navigateWorkspace("report")}
+          />
+        )}
+        {activeView !== "check" && activeView !== "characters" && activeView !== "projects" && (
         <aside className="resultRail" aria-label="运行与冲突报告">
           <div className="resultRailHead">
             <div>

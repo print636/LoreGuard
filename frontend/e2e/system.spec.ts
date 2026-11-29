@@ -178,9 +178,13 @@ test("Nginx 入口串联 DOCX 上传、排队恢复与证据报告", async ({ pa
     compose("pause", "worker");
     workerPaused = true;
     await page.getByRole("button", { name: "文稿校验", exact: true }).click();
-    await expect(
-      page.getByText("2 份正式资料已确认，可建立角色基线。", { exact: true }),
-    ).toBeVisible();
+    const foundations = page.locator("details.reviewFoundations");
+    const formalSources = foundations.getByText("2 份正式资料已确认，可建立角色基线。", { exact: true });
+    await formalSources.waitFor({ state: "attached" });
+    if ((await foundations.getAttribute("open")) === null) {
+      await foundations.locator(":scope > summary").click();
+    }
+    await expect(formalSources).toBeVisible();
     const startButton = page.getByRole("button", {
       name: "建立角色基线",
       exact: true,

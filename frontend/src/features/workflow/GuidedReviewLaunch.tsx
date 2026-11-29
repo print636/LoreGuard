@@ -107,7 +107,6 @@ export default function GuidedReviewLaunch({
 }: Props) {
   const storageKey = selectionStorageKey(selectionUserId, selectionWorkspaceId, projectId);
   const documentState = useMemo(() => guidedDocumentState(documents), [documents]);
-  const confirmedFormalCount = documentState.baseline.filter(isConfirmed).length;
   const [sensitivity, setSensitivity] = useState<ReviewSensitivity>("balanced");
   const [draftSelection, setDraftSelection] = useState(() => ({
     storageKey,
@@ -297,195 +296,186 @@ export default function GuidedReviewLaunch({
     setReviewError("");
   }
 
+  const reviewPreferences = <details className="reviewPreferences">
+    <summary>审查偏好：{sensitivityOptions.find(option => option.value === sensitivity)?.label}</summary>
+    <fieldset className="sensitivityControl">
+      <legend>角色变化敏感度</legend>
+      {sensitivityOptions.map((option) => (
+        <label key={option.value} title={option.detail}>
+          <input
+            type="radio"
+            name="review-sensitivity"
+            value={option.value}
+            checked={sensitivity === option.value}
+            onChange={() => setSensitivity(option.value)}
+            disabled={busy || Boolean(action)}
+          />
+          <span>{option.label}</span>
+        </label>
+      ))}
+    </fieldset>
+  </details>;
+
+  const foundationPanel = !draftOnlyAvailable ? <details className="reviewFoundations" open={!draftsReady}>
+    <summary><span>审查依据与角色覆盖</span><small>{draftsReady ? "已具备开始条件，可按需核对" : "需要先完成这些准备"}</small></summary>
+    <ol className="guidedStages guidedFoundationStages" aria-label="审查依据准备">
+      <li className={contextsReady ? "complete" : "current"}>
+        <span className="stageNumber" aria-hidden="true">1</span>
+        <div className="stageBody">
+          <header>
+            <div><h3>确认正式资料</h3><p>角色设定、世界观和已发布剧情先成为可靠依据。</p></div>
+            <b>{contextsReady ? "已就绪" : "待处理"}</b>
+          </header>
+          {projectLoading ? (
+            <p className="stageNotice">正在读取资料状态…</p>
+          ) : documentState.baseline.length === 0 ? (
+            <p className="stageNotice warning">还没有可建立基线的正式资料。请确认世界观、角色档案或已发布历史章节；参考材料不会自动成为基线。</p>
+          ) : unresolvedFormal.length > 0 ? (
+            <p className="stageNotice warning">
+              {unresolvedFormal.length} 份可能作为正式背景的资料仍需核对类型、发布状态或确认：
+              {unresolvedFormal.slice(0, 3).map((document) => document.name).join("、")}
+              {unresolvedFormal.length > 3 ? " 等" : ""}
+            </p>
+          ) : (
+            <p className="stageNotice success">{documentState.baseline.length} 份正式资料已确认，可建立角色基线。</p>
+          )}
+          {!contextsReady && <button type="button" onClick={() => onNavigate("projects")}>前往确认资料</button>}
+        </div>
+      </li>
+
+      <li className={profilesReady ? "complete" : contextsReady ? "current" : "locked"}>
+        <span className="stageNumber" aria-hidden="true">2</span>
+        <div className="stageBody">
+          <header>
+            <div><h3>建立并确认角色基线</h3><p>{formalFallbackAvailable
+              ? "可选增强：AI 从正式资料归纳候选，只有你确认的特征才用于提高角色 OOC 覆盖。其他一致性审查可先进行。"
+              : "AI 从正式资料归纳候选；只有你确认的条目才进入角色档案。"}</p></div>
+            <b>{activeBaselineId && contextsReady ? "建档中" : profilesReady ? "已就绪" : contextsReady ? "可选增强" : "待确认资料"}</b>
+          </header>
+          {characterReview === "available" && contextsReady && (
+            <p className="stageNotice">建立或重新建立基线会调用你的账户模型。候选设定由你逐条确认。</p>
+          )}
+          {characterReview === "needs_account_model" && contextsReady && (
+            <p className="stageNotice warning">建立角色基线需要账户模型。<button type="button" onClick={() => onNavigate("provider")}>前往模型设置</button></p>
+          )}
+          {!contextsReady ? (
+            <p className="stageNotice">完成上一步后才能开始角色归纳，页面不会绕过未确认上下文。</p>
+          ) : activeBaselineId ? (
+            <div className="stageStatusRecovery">
+              <p className="stageNotice" role="status">角色建档已提交，正在排队或处理资料。完成后可以回来核对设定。</p>
+              <button type="button" onClick={() => onOpenRun(activeBaselineId)}>查看建档进度</button>
+            </div>
+          ) : !currentBaselineRun ? (
+            <>
+              <p className={`stageNotice ${baselineRunCompleted ? "warning" : ""}`}>
+                {baselineRunCompleted
+                  ? "旧建档和当前正式资料无法核对为同一次输入：资料可能已更新，或当时的依据未完整保存。旧结果不会作为当前角色深审的基线。"
+                  : "正式资料只作为背景输入，不会被当作本次待审新稿。"}
+              </p>
+              {baselineRunCompleted && <div className="baselineRecoveryActions">
+                <button type="button" onClick={() => onNavigate("audit")}>前往任务与记录</button>
+              </div>}
+              <div className="baselineRebuildAction">
+                <button className="quietPrimary" type="button" disabled={baselineActionDisabled} onClick={() => void startBaseline()}>
+                  {action === "baseline" ? "正在启动…" : baselineRunCompleted ? "重新建立角色基线" : "建立角色基线"}
+                </button>
+                {baselineRunCompleted && <small>重新建档会创建新任务，可能使用模型额度。</small>}
+              </div>
+            </>
+          ) : profilesLoading ? (
+            <p className="stageNotice" aria-busy="true">正在读取角色基线状态…</p>
+          ) : profiles.error ? (
+            <div className="stageStatusRecovery" role="alert">
+              <p className="stageNotice warning">{profiles.error}</p>
+              <button type="button" onClick={() => { setReviewError(""); setStatusRefresh((count) => count + 1); }}>重试读取基线状态</button>
+            </div>
+          ) : !status || status.baseline_run_id !== currentBaselineRun.id || status.baseline_run_status !== "completed" ? (
+            <>
+              <p className="stageNotice warning">无法核实这份汇总来自当前角色建档，不能据此开启角色深审。其他一致性审查仍可按现有条件运行。</p>
+              <button className="quietPrimary" type="button" disabled={baselineActionDisabled} onClick={() => void startBaseline()}>重新建立角色基线</button>
+            </>
+          ) : status.readiness === "not_generated" && confirmedItems === 0 && pendingCandidates === 0 ? (
+            <div className="stageStatusRecovery">
+              <p className="stageNotice warning" role="status"><strong>{emptyMessage.title}。</strong> {emptyMessage.detail}</p>
+              <div className="baselineRecoveryActions">
+                {(status.baseline_empty_reason === "no_candidates" || status.baseline_empty_reason === "evidence_unconfirmed") &&
+                  <button type="button" onClick={() => onNavigate("projects")}>查看正式资料</button>}
+                {status.baseline_empty_reason === "provider_configuration" && characterReview !== "needs_account_model" && <button type="button" onClick={() => onNavigate("provider")}>检查模型设置</button>}
+                <button type="button" onClick={() => onOpenRun(currentBaselineRun.id)}>查看本次建档记录</button>
+                <button className="quietPrimary" type="button" disabled={baselineActionDisabled} onClick={() => void startBaseline()}>用现有资料重新建档</button>
+              </div>
+              <small>重新建档会创建新任务，可能使用模型额度。</small>
+            </div>
+          ) : status.model_coverage !== "full" ? (
+            <div className="stageStatusRecovery">
+              <div className="baselineBuildFacts" role="status">
+                <p className="stageNotice warning"><strong>{status.model_coverage === "unknown" ? "角色建档范围暂无法核对" : "本次角色建档尚未覆盖完整资料"}。</strong> 这次建档只处理正式资料，还没有做本次新稿的角色深审；其他一致性审查仍可按现有条件运行。</p>
+                {pendingCandidates > 0 && <p>本次建档保留了 {pendingCandidates} 条待确认候选。它们尚不是正式设定，确认候选也不会补齐未处理的资料。</p>}
+                {confirmedItems > 0 && <p>项目角色档案已有 {confirmedItems} 条已确认特征；这些既有确认不表示本次建档已覆盖完整。</p>}
+                {buildSummary.progress && <p>{buildSummary.progress}</p>}
+                {buildSummary.reasons.length > 0 ? <>
+                  <p>本次建档记录中的原因：</p>
+                  <ul>{buildSummary.reasons.map(reason => <li key={reason}>{reason}</li>)}</ul>
+                </> : <p>本次记录没有可核对的具体原因。</p>}
+                <p>这些是运行层面的情况，未定位到具体文稿或行，也不代表某条候选有误。</p>
+              </div>
+              <div className="baselineRecoveryActions" role="group" aria-label="核对本次建档">
+                {(pendingCandidates > 0 || confirmedItems > 0) && <button type="button" onClick={() => onNavigate("characters")}>前往项目角色档案</button>}
+                <button type="button" onClick={() => onOpenRun(currentBaselineRun.id)}>查看本次建档记录</button>
+              </div>
+              <div className="baselineRebuildAction">
+                <button className="quietPrimary" type="button" disabled={baselineActionDisabled} onClick={() => void startBaseline()}>
+                  {action === "baseline" ? "正在启动…" : "用现有资料重新建档"}
+                </button>
+                <small>重新建档会创建新任务，可能使用模型额度；不会开始新稿审查。</small>
+              </div>
+            </div>
+          ) : status.readiness !== "ready" ? (
+            <>
+              <p className="stageNotice warning">角色基线尚未就绪，可以打开本次建档记录查看处理情况。</p>
+              <button type="button" onClick={() => onOpenRun(currentBaselineRun.id)}>查看本次建档记录</button>
+              <button className="quietPrimary" type="button" disabled={baselineActionDisabled} onClick={() => void startBaseline()}>重新建立角色基线</button>
+            </>
+          ) : confirmedItems === 0 ? (
+            <>
+              <p className="stageNotice warning">项目级角色档案中暂无已确认特征{pendingCandidates > 0 ? `，还有 ${pendingCandidates} 条待确认候选` : ""}。这不代表资料中没有角色，也不能据此宣称角色审查已就绪。</p>
+              <button type="button" onClick={() => onNavigate("characters")}>核对角色档案</button>
+            </>
+          ) : (
+            <div className="stageBaselineSummary" aria-live="polite">
+              <p className="stageNotice success">项目级汇总：{status.total_characters} 个角色、{confirmedItems} 条已确认特征；当前角色基线可用于新稿审查。</p>
+              {pendingCandidates > 0 && (
+                <div className="stagePendingNotice">
+                  <p className="stageNotice warning">另有 {pendingCandidates} 条待确认的 AI 归纳候选。它们不会作为正式角色设定参与审查；你可以先审查新稿，之后再核对候选。</p>
+                  <button type="button" onClick={() => onNavigate("characters")}>核对待确认候选</button>
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+      </li>
+    </ol>
+  </details> : null;
+
   return (
     <div className="guidedReviewLaunch">
       <header className="guidedReviewHead">
         <div>
+          <p className="guidedReviewKicker">本次核稿单</p>
           <h2>{draftOnlyAvailable ? "从新稿开始故事自检" : "从正式资料到新稿审查"}</h2>
-          <p>{draftOnlyAvailable
-            ? "目前没有生效的正式世界观或历史正文。选择本次要检查的草稿；之后仍可补充正式资料并建立角色基线。"
-            : formalFallbackAvailable
-              ? "已确认正式资料可先支撑其他一致性审查；补充角色基线可提高 OOC 覆盖。每次运行都会冻结输入。"
-              : "先建立可核对的角色基线，再只选择这次需要审查的新稿。每次运行都会冻结输入。"}</p>
         </div>
-        <fieldset className="sensitivityControl">
-          <legend>角色变化敏感度</legend>
-          {sensitivityOptions.map((option) => (
-            <label key={option.value} title={option.detail}>
-              <input
-                type="radio"
-                name="review-sensitivity"
-                value={option.value}
-                checked={sensitivity === option.value}
-                onChange={() => setSensitivity(option.value)}
-                disabled={busy || Boolean(action)}
-              />
-              <span>{option.label}</span>
-            </label>
-          ))}
-        </fieldset>
       </header>
 
       {actionError && <div className="guidedActionError" role="alert">{actionError}</div>}
 
-      <section className="storyReviewInputs" aria-label="新稿与审查依据">
-        <div>
-          <h3>本次要检查的新稿</h3>
-          <p>{projectLoading ? "正在读取文稿…" : selectedDraftIds.length ? `已选择 ${selectedDraftIds.length} 份；未选择的草稿不会作为背景。` : "在下方勾选章节。可只选一章，也可选择多章。"}</p>
-          {selectedDraftIds.length > 0 && <ul>{documentState.confirmedDrafts.filter(document => selectedDraftIds.includes(document.id)).map(document =>
-            <li key={document.id}>{document.name}<span>v{document.version}</span></li>)}</ul>}
-        </div>
-        <div>
-          <h3>可作为依据的正式资料</h3>
-          <p>{projectLoading ? "正在读取资料身份…" : draftOnlyAvailable ? "当前没有正式背景，将进行有限范围的新稿自检。" : "仅已确认的正式资料参与匹配；本次实际使用范围由所选新稿的作用域决定。"}</p>
-          {!projectLoading && confirmedFormalCount > 0 && <p>项目中有 {confirmedFormalCount} 份已确认的正式资料；实际用稿以下方核对清单为准。</p>}
-        </div>
-      </section>
+      {!draftsReady && foundationPanel}
 
-      <ol className="guidedStages" aria-label={draftOnlyAvailable ? "新稿自检" : "故事审查三阶段"}>
-        {!draftOnlyAvailable && <>
-        <li className={contextsReady ? "complete" : "current"}>
-          <span className="stageNumber" aria-hidden="true">1</span>
-          <div className="stageBody">
-            <header>
-              <div><h3>确认正式资料</h3><p>角色设定、世界观和已发布剧情先成为可靠依据。</p></div>
-              <b>{contextsReady ? "已就绪" : "待处理"}</b>
-            </header>
-            {projectLoading ? (
-              <p className="stageNotice">正在读取资料状态…</p>
-            ) : documentState.baseline.length === 0 ? (
-              <p className="stageNotice warning">还没有可建立基线的正式资料。请确认世界观、角色档案或已发布历史章节；参考材料不会自动成为基线。</p>
-            ) : unresolvedFormal.length > 0 ? (
-              <p className="stageNotice warning">
-                {unresolvedFormal.length} 份可能作为正式背景的资料仍需核对类型、发布状态或确认：
-                {unresolvedFormal.slice(0, 3).map((document) => document.name).join("、")}
-                {unresolvedFormal.length > 3 ? " 等" : ""}
-              </p>
-            ) : (
-              <p className="stageNotice success">{documentState.baseline.length} 份正式资料已确认，可建立角色基线。</p>
-            )}
-            {!contextsReady && <button type="button" onClick={() => onNavigate("projects")}>前往确认资料</button>}
-          </div>
-        </li>
-
-        <li className={profilesReady ? "complete" : contextsReady ? "current" : "locked"}>
-          <span className="stageNumber" aria-hidden="true">2</span>
-          <div className="stageBody">
-            <header>
-              <div><h3>建立并确认角色基线</h3><p>{formalFallbackAvailable
-                ? "可选增强：AI 从正式资料归纳候选，只有你确认的特征才用于提高角色 OOC 覆盖。其他一致性审查可先进行。"
-                : "AI 从正式资料归纳候选；只有你确认的条目才进入角色档案。"}</p></div>
-              <b>{activeBaselineId && contextsReady ? "建档中" : profilesReady ? "已就绪" : contextsReady ? "可选增强" : "待确认资料"}</b>
-            </header>
-            {characterReview === "available" && contextsReady && (
-              <p className="stageNotice">建立或重新建立基线会调用你的账户模型。候选设定由你逐条确认。</p>
-            )}
-            {characterReview === "needs_account_model" && contextsReady && (
-              <p className="stageNotice warning">建立角色基线需要账户模型。<button type="button" onClick={() => onNavigate("provider")}>前往模型设置</button></p>
-            )}
-            {!contextsReady ? (
-              <p className="stageNotice">完成上一步后才能开始角色归纳，页面不会绕过未确认上下文。</p>
-            ) : activeBaselineId ? (
-              <div className="stageStatusRecovery">
-                <p className="stageNotice" role="status">角色建档已提交，正在排队或处理资料。完成后可以回来核对设定。</p>
-                <button type="button" onClick={() => onOpenRun(activeBaselineId)}>查看建档进度</button>
-              </div>
-            ) : !currentBaselineRun ? (
-              <>
-                <p className={`stageNotice ${baselineRunCompleted ? "warning" : ""}`}>
-                  {baselineRunCompleted
-                    ? "旧建档和当前正式资料无法核对为同一次输入：资料可能已更新，或当时的依据未完整保存。旧结果不会作为当前角色深审的基线。"
-                    : "正式资料只作为背景输入，不会被当作本次待审新稿。"}
-                </p>
-                {baselineRunCompleted && <div className="baselineRecoveryActions">
-                  <button type="button" onClick={() => onNavigate("audit")}>前往任务与记录</button>
-                </div>}
-                <div className="baselineRebuildAction">
-                  <button className="quietPrimary" type="button" disabled={baselineActionDisabled} onClick={() => void startBaseline()}>
-                    {action === "baseline" ? "正在启动…" : baselineRunCompleted ? "重新建立角色基线" : "建立角色基线"}
-                  </button>
-                  {baselineRunCompleted && <small>重新建档会创建新任务，可能使用模型额度。</small>}
-                </div>
-              </>
-            ) : profilesLoading ? (
-              <p className="stageNotice" aria-busy="true">正在读取角色基线状态…</p>
-            ) : profiles.error ? (
-              <div className="stageStatusRecovery" role="alert">
-                <p className="stageNotice warning">{profiles.error}</p>
-                <button type="button" onClick={() => { setReviewError(""); setStatusRefresh((count) => count + 1); }}>重试读取基线状态</button>
-              </div>
-            ) : !status || status.baseline_run_id !== currentBaselineRun.id || status.baseline_run_status !== "completed" ? (
-              <>
-                <p className="stageNotice warning">无法核实这份汇总来自当前角色建档，不能据此开启角色深审。其他一致性审查仍可按现有条件运行。</p>
-                <button className="quietPrimary" type="button" disabled={baselineActionDisabled} onClick={() => void startBaseline()}>重新建立角色基线</button>
-              </>
-            ) : status.readiness === "not_generated" && confirmedItems === 0 && pendingCandidates === 0 ? (
-              <div className="stageStatusRecovery">
-                <p className="stageNotice warning" role="status"><strong>{emptyMessage.title}。</strong> {emptyMessage.detail}</p>
-                <div className="baselineRecoveryActions">
-                  {(status.baseline_empty_reason === "no_candidates" || status.baseline_empty_reason === "evidence_unconfirmed") &&
-                    <button type="button" onClick={() => onNavigate("projects")}>查看正式资料</button>}
-                  {status.baseline_empty_reason === "provider_configuration" && characterReview !== "needs_account_model" && <button type="button" onClick={() => onNavigate("provider")}>检查模型设置</button>}
-                  <button type="button" onClick={() => onOpenRun(currentBaselineRun.id)}>查看本次建档记录</button>
-                  <button className="quietPrimary" type="button" disabled={baselineActionDisabled} onClick={() => void startBaseline()}>用现有资料重新建档</button>
-                </div>
-                <small>重新建档会创建新任务，可能使用模型额度。</small>
-              </div>
-            ) : status.model_coverage !== "full" ? (
-              <div className="stageStatusRecovery">
-                <div className="baselineBuildFacts" role="status">
-                  <p className="stageNotice warning"><strong>{status.model_coverage === "unknown" ? "角色建档范围暂无法核对" : "本次角色建档尚未覆盖完整资料"}。</strong> 这次建档只处理正式资料，还没有做本次新稿的角色深审；其他一致性审查仍可按现有条件运行。</p>
-                  {pendingCandidates > 0 && <p>本次建档保留了 {pendingCandidates} 条待确认候选。它们尚不是正式设定，确认候选也不会补齐未处理的资料。</p>}
-                  {confirmedItems > 0 && <p>项目角色档案已有 {confirmedItems} 条已确认特征；这些既有确认不表示本次建档已覆盖完整。</p>}
-                  {buildSummary.progress && <p>{buildSummary.progress}</p>}
-                  {buildSummary.reasons.length > 0 ? <>
-                    <p>本次建档记录中的原因：</p>
-                    <ul>{buildSummary.reasons.map(reason => <li key={reason}>{reason}</li>)}</ul>
-                  </> : <p>本次记录没有可核对的具体原因。</p>}
-                  <p>这些是运行层面的情况，未定位到具体文稿或行，也不代表某条候选有误。</p>
-                </div>
-                <div className="baselineRecoveryActions" role="group" aria-label="核对本次建档">
-                  {(pendingCandidates > 0 || confirmedItems > 0) && <button type="button" onClick={() => onNavigate("characters")}>前往项目角色档案</button>}
-                  <button type="button" onClick={() => onOpenRun(currentBaselineRun.id)}>查看本次建档记录</button>
-                </div>
-                <div className="baselineRebuildAction">
-                  <button className="quietPrimary" type="button" disabled={baselineActionDisabled} onClick={() => void startBaseline()}>
-                    {action === "baseline" ? "正在启动…" : "用现有资料重新建档"}
-                  </button>
-                  <small>重新建档会创建新任务，可能使用模型额度；不会开始新稿审查。</small>
-                </div>
-              </div>
-            ) : status.readiness !== "ready" ? (
-              <>
-                <p className="stageNotice warning">角色基线尚未就绪，可以打开本次建档记录查看处理情况。</p>
-                <button type="button" onClick={() => onOpenRun(currentBaselineRun.id)}>查看本次建档记录</button>
-                <button className="quietPrimary" type="button" disabled={baselineActionDisabled} onClick={() => void startBaseline()}>重新建立角色基线</button>
-              </>
-            ) : confirmedItems === 0 ? (
-              <>
-                <p className="stageNotice warning">项目级角色档案中暂无已确认特征{pendingCandidates > 0 ? `，还有 ${pendingCandidates} 条待确认候选` : ""}。这不代表资料中没有角色，也不能据此宣称角色审查已就绪。</p>
-                <button type="button" onClick={() => onNavigate("characters")}>核对角色档案</button>
-              </>
-            ) : (
-              <div className="stageBaselineSummary" aria-live="polite">
-                <p className="stageNotice success">项目级汇总：{status.total_characters} 个角色、{confirmedItems} 条已确认特征；当前角色基线可用于新稿审查。</p>
-                {pendingCandidates > 0 && (
-                  <div className="stagePendingNotice">
-                    <p className="stageNotice warning">另有 {pendingCandidates} 条待确认的 AI 归纳候选。它们不会作为正式角色设定参与审查；你可以先审查新稿，之后再核对候选。</p>
-                    <button type="button" onClick={() => onNavigate("characters")}>核对待确认候选</button>
-                  </div>
-                )}
-              </div>
-            )}
-          </div>
-        </li>
-        </>}
-
+      <ol className="guidedStages guidedDraftStages" aria-label={draftOnlyAvailable ? "新稿自检" : "本次新稿审查"}>
         <li className={draftsReady ? "current" : "locked"}>
-          <span className="stageNumber" aria-hidden="true">{draftOnlyAvailable ? "1" : "3"}</span>
+          <span className="stageNumber" aria-hidden="true">稿</span>
           <div className="stageBody">
             <header>
-              <div><h3>{draftOnlyAvailable ? "选择新稿开始自检" : "选择新稿开始审查"}</h3><p>{formalFallbackAvailable
+              <div><h3>{draftOnlyAvailable ? "选择本次待审稿" : "选择本次待审稿"}{selectedDraftIds.length ? `（${selectedDraftIds.length} 份）` : ""}</h3><p>{formalFallbackAvailable
                 ? "已确认正式背景可用于其他一致性审查；一次可勾选一章或一批新稿。"
                 : "一次可检查单章，也可勾选同一批次的多个章节。"}</p></div>
             <b>{draftsReady ? inputPlan.state.status === "ready" ? "可开始" : selectedDraftIds.length ? "待核对用稿" : "待选择新稿" : draftOnlyAvailable || formalFallbackAvailable ? "待确认新稿" : "未解锁"}</b>
@@ -515,7 +505,7 @@ export default function GuidedReviewLaunch({
                   ? "仅分析勾选的新稿；其他草稿不会悄悄成为背景。其他一致性检查仍可运行。"
                   : formalFallbackAvailable
                     ? "仅把已确认且与所选新稿作用域兼容的正式资料作为背景；未选草稿不作背景，角色 OOC 可能弃权。"
-                    : "上方为项目级汇总，不保证所选章节中的每个角色都有已确认特征；未覆盖角色不会获得角色 OOC 判断，其他一致性检查仍可运行。"}</p>
+                    : "角色建档汇总是项目级的，不保证所选章节中的每个角色都有已确认特征；未覆盖角色不会获得角色 OOC 判断，其他一致性检查仍可运行。"}</p>
                 {selectedDraftIds.length >= maxReviewTargets && <p className="stageNotice warning" role="status">一次最多审查 {maxReviewTargets} 份新稿。要换一份，先取消勾选一份。</p>}
                 <fieldset>
                   <legend>本次待审新稿</legend>
@@ -549,30 +539,41 @@ export default function GuidedReviewLaunch({
                   </fieldset>
                 )}
                 <ReviewInputPlanPanel state={inputPlan.state} selfCheck={draftOnlyAvailable} refreshing={inputPlan.refreshing} onRetry={() => void inputPlan.retry()} />
-                <button
-                  className="startValidation"
-                  type="button"
-                  disabled={busy || Boolean(action) || inputPlan.refreshing || inputPlan.state.status !== "ready"}
-                  onClick={() => void startDraftReview()}
-                >
-                  {busy || action === "review" ? "正在提交审查…"
-                    : `开始校验${selectedDraftIds.length ? `（${selectedDraftIds.length} 份）` : ""}`}
-                </button>
+                <div className="reviewLaunchActions">
+                  <button
+                    className="startValidation"
+                    type="button"
+                    disabled={busy || Boolean(action) || inputPlan.refreshing || inputPlan.state.status !== "ready"}
+                    onClick={() => void startDraftReview()}
+                  >
+                    {busy || action === "review" ? "正在提交审查…"
+                      : `开始校验${selectedDraftIds.length ? `（${selectedDraftIds.length} 份）` : ""}`}
+                  </button>
+                  <p><span className={`boundaryLight ${providerTone}`} aria-hidden="true" /><b>模型连接：{providerLabel}</b><small>{draftOnlyAvailable
+                    ? "当前为无正式背景的有限自检；模型不可用时，规则结果不会冒充 AI 判断。"
+                    : formalFallbackAvailable
+                      ? "角色覆盖仍有限；模型不可用时，规则结果不会冒充 AI 判断。"
+                      : "状态只表示连接准备情况；模型不可用时，规则结果不会冒充 AI 判断。"}</small></p>
+                </div>
               </div>
             )}
           </div>
         </li>
       </ol>
 
-      <footer className="guidedReviewBoundary">
+      <div className="reviewOptionalSettings" aria-label="可选审查设置">
+        {reviewPreferences}
+        {draftsReady && foundationPanel}
+      </div>
+
+      {!draftsReady && <footer className="guidedReviewBoundary">
         <span className={`boundaryLight ${providerTone}`} aria-hidden="true" />
-        <p><b>模型连接：{providerLabel}</b><small>状态仅表示连接准备情况；实际 AI 覆盖以运行完成后的诊断为准。模型不可用时不会把规则结果冒充 AI 判断。</small></p>
-      </footer>
+        <p><b>模型连接：{providerLabel}</b><small>先完成上方资料准备；模型不可用时，规则结果不会冒充 AI 判断。</small></p>
+      </footer>}
+
       <div className="storyReviewContinuity">
-        <div><h3>提交后，可以继续整理资料</h3><p>任务在后台执行。切换页面后，可从“任务与记录”查看进度、取消任务，或恢复已有报告。</p>
-          <button type="button" onClick={() => onNavigate("audit")}>查看任务与记录</button></div>
-        <div><h3>关系图与时间线按需查看</h3><p>审查不会自动生成图表。完成后到“关系与时间”主动生成；角色深度审查也只在本次勾选后启用。</p>
-          <button type="button" onClick={() => onNavigate("visual")}>打开关系与时间</button></div>
+        <p>提交后任务在后台执行；关系图与时间线不会自动生成，可在需要时从侧栏打开。</p>
+        <button type="button" onClick={() => onNavigate("audit")}>任务与记录</button>
       </div>
     </div>
   );

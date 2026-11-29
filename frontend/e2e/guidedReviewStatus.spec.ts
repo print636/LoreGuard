@@ -1,6 +1,17 @@
 import path from "node:path";
 import { reviewInputPlanFixture, type PlanRequestFixture } from "./reviewInputPlanFixture";
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Locator, type Page } from "@playwright/test";
+
+async function showReviewFoundations(review: Locator, loadedControl: Locator) {
+  // Optional when the manuscript can already be reviewed. Wait for this
+  // project's control before opening so a loading view cannot reset it.
+  await loadedControl.waitFor({ state: "attached" });
+  const details = review.locator("details.reviewFoundations");
+  if ((await details.getAttribute("open")) === null) {
+    await details.locator(":scope > summary").click();
+  }
+  await expect(loadedControl).toBeVisible();
+}
 
 const projectId = "guided-status-project";
 const root = `/api/v1/projects/${projectId}`;
@@ -201,6 +212,7 @@ test("空档案区分没有候选和模型中断，核对或重试由作者选�
   await expect(review).toContainText("模型服务中途未能完成建档");
   await expect(review).not.toContainText("模型已读完本次资料");
   expect(state.posts).toEqual([]);
+  await showReviewFoundations(review, review.getByText("用现有资料重新建档", { exact: true }));
   await review.getByRole("button", { name: "用现有资料重新建档" }).click();
   await expect.poll(() => state.posts.length).toBe(1);
   expect(state.posts[0]).toMatchObject({ mode: "baseline_build", character_review_enabled: true });
@@ -213,6 +225,7 @@ test("有建档任务运行时不再次提供付费重试", async ({ page }) => 
   await mockApi(page, state);
   await page.goto(`/app/projects/${projectId}/check`);
   const review = page.locator(".guidedReviewLaunch");
+  await showReviewFoundations(review, review.getByText("查看建档进度", { exact: true }));
   await expect(review.getByRole("button", { name: "查看建档进度" })).toBeVisible();
   await expect(review.getByRole("button", { name: /重新建|建立角色基线/ })).toHaveCount(0);
   expect(state.posts).toEqual([]);
@@ -236,6 +249,7 @@ test("角色描述的原文依据未核实时可查看正式资料和本次建�
   await expect(review).toContainText("提取到了角色描述，但还未核实原文依据");
   await expect(review).toContainText(details);
   await expect(review).not.toContainText(/actor|unknown_check|level_supported/);
+  await showReviewFoundations(review, review.getByText("查看本次建档记录", { exact: true }));
   await expect(review.getByRole("button", { name: "查看正式资料" })).toBeVisible();
   await expect(review.getByRole("button", { name: "查看本次建档记录" })).toBeVisible();
   await expect(review.getByRole("button", { name: "用现有资料重新建档" })).toBeEnabled();
@@ -330,7 +344,9 @@ test("基线读取失败可重试，选稿保留；窄屏下警告和键盘入�
   await review.getByRole("checkbox", { name: /第一章.md/ }).check();
   state.statusFailures = 1;
   await page.reload();
-  await expect(review.getByRole("alert")).toContainText("无法读取角色基线汇总");
+  const statusError = review.locator(".reviewFoundations [role=alert]");
+  await showReviewFoundations(review, statusError);
+  await expect(statusError).toContainText("无法读取角色基线汇总");
   await expect(review).toContainText("正式背景已确认，但角色基线尚未达到完整可核对状态");
   await expect(review.getByRole("button", { name: /^开始校验/ })).toBeEnabled();
   const retry = review.getByRole("button", { name: "重试读取基线状态" });
@@ -339,6 +355,7 @@ test("基线读取失败可重试，选稿保留；窄屏下警告和键盘入�
   await expect(review.getByRole("checkbox", { name: /第一章.md/ })).toBeChecked();
   await expect(review.getByRole("button", { name: /^开始校验/ })).toBeEnabled();
   await page.setViewportSize({ width: 375, height: 812 });
+  await showReviewFoundations(review, review.locator(".stagePendingNotice"));
   await expect(review.locator(".stagePendingNotice")).toBeVisible();
   await expect(review.getByRole("button", { name: "核对待确认候选" })).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
@@ -492,6 +509,7 @@ test("用稿预览未返回就切换项目时，旧请求不能提交或锁住�
     window.dispatchEvent(new PopStateEvent("popstate", { state: window.history.state }));
   }, secondProjectId);
   await expect(page).toHaveURL(new RegExp(`/app/projects/${secondProjectId}/check$`));
+  await showReviewFoundations(review, review.getByText("建立角色基线", { exact: true }));
   const newBaselineButton = review.getByRole("button", { name: "建立角色基线", exact: true });
   await expect(newBaselineButton).toBeEnabled();
   releasePreflight();
