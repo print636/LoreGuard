@@ -616,6 +616,11 @@ html[data-creative-theme="dark"] .creativeWorkspace {
 .creativeAuditWorkspace .recordGrid :is(code, small) { color: var(--creative-muted); overflow-wrap: anywhere; }
 .creativeAuditWorkspace .recordGrid span { color: var(--creative-action); font-family: inherit; }
 .creativeAuditWorkspace .records details.developerFields { border-color: var(--creative-line); background: var(--creative-surface); }
+.creativeAuditWorkspace .recordReviewFilters > button { color: var(--creative-muted); border-color: var(--creative-line); background: var(--creative-field); }
+.creativeAuditWorkspace .recordReviewFilters > button:hover:not(:disabled) { color: var(--creative-ink); border-color: var(--creative-action); background: var(--creative-tint); }
+.creativeAuditWorkspace .recordReviewFilters > button[aria-pressed="true"] { color: var(--creative-ink); border-color: var(--creative-action); background: var(--creative-tint); }
+.creativeAuditWorkspace .recordReviewFilters > button small,
+.creativeAuditWorkspace .recordReviewControls > p { color: var(--creative-muted); }
 
 /* Relationship desk: read saved narrative traces without implying new review work. */
 .appShell.storyWorkbench.creativeVisualWorkspace {
@@ -1294,7 +1299,8 @@ html[data-creative-theme="dark"] .creativeWorkspace {
 .creativeReportWorkspace .storyReportSummary small { color: var(--creative-faint); }
 .creativeReportWorkspace .storyReportSummary b { color: var(--creative-ink); font-size: 16px; }
 .creativeReportWorkspace .storyReportSummary .reportUsageStat b { color: var(--creative-muted); font-size: 14px; font-weight: 550; }
-.creativeReportWorkspace .storyReportSummary > button { align-self: center; justify-self: end; margin: 0; }
+.creativeReportWorkspace .storyReportSummary > .reportRecordsAction { align-self: center; justify-self: end; margin: 0; text-align: right; }
+.creativeReportWorkspace .storyReportSummary > .reportRecordsAction > small { color: var(--creative-muted); }
 
 .creativeReportWorkspace .reviewCoverage {
   margin: 18px 0 12px;
@@ -1521,7 +1527,7 @@ html[data-creative-theme="dark"] .creativeWorkspace {
   .creativeReviewWorkspace .reviewPreparationRail { grid-column: 2; grid-row: 2; max-height: 320px; padding: 16px 0 0; overflow-y: auto; border-left: 0; border-top: 1px solid var(--creative-line); }
   .creativeWorkspace.creativeReportWorkspace { grid-template-columns: 184px minmax(0, 1fr); gap: 18px; padding-inline: 20px; }
   .creativeReportWorkspace .storyReportSummary { grid-template-columns: repeat(4, minmax(100px, 1fr)); }
-  .creativeReportWorkspace .storyReportSummary > button { grid-column: 1 / -1; justify-self: start; margin-block: 10px 14px; }
+  .creativeReportWorkspace .storyReportSummary > .reportRecordsAction { grid-column: 1 / -1; justify-self: start; margin-block: 10px 14px; text-align: left; }
   .creativeWorkspace.creativeDocumentsWorkspace { grid-template-columns: 184px minmax(0, 1fr); gap: 18px; padding-inline: 20px; }
   .creativeDocumentsWorkspace .storyDocumentActions { max-width: 100%; justify-content: flex-start; }
   .appShell.characterMode.creativeCharacterWorkspace { grid-template-columns: 184px minmax(0, 1fr); gap: 18px; padding-inline: 20px; }
@@ -1697,7 +1703,8 @@ html[data-creative-theme="dark"] .creativeWorkspace {
   .creativeReportWorkspace .storyReportSummary { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .creativeReportWorkspace .storyReportSummary > span { min-height: 68px; padding: 11px 10px; border-bottom: 1px solid var(--creative-line); }
   .creativeReportWorkspace .storyReportSummary > span:first-child { padding-left: 10px; }
-  .creativeReportWorkspace .storyReportSummary > button { width: 100%; margin-block: 11px 14px; }
+  .creativeReportWorkspace .storyReportSummary > .reportRecordsAction { width: 100%; margin-block: 11px 14px; text-align: left; }
+  .creativeReportWorkspace .storyReportSummary > .reportRecordsAction > button { width: 100%; }
   .creativeReportWorkspace .creativeReportJumpLinks { grid-template-columns: minmax(0, 1fr); gap: 6px; }
   .creativeReportWorkspace .creativeReportJumpLinks a { min-height: 54px; }
   .creativeReportWorkspace :is(.storyReportIssues, .provisionalClues, .clarifications) { padding: 15px; }

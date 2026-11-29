@@ -13,6 +13,23 @@ export type RecordView = {
   evidence: EvidenceView;
 };
 
+export type RecordReviewFilter = 'all' | 'knowledge';
+
+const knowledgeRecordKinds = new Set([
+  'knows',
+  'claims_knows',
+  'knowledge_constraint',
+]);
+
+/** Filters only records already returned for the selected run and preserves their order. */
+export function filterRecordsForReview(
+  rows: readonly RecordView[],
+  filter: RecordReviewFilter,
+): RecordView[] {
+  if (filter === 'all') return [...rows];
+  return rows.filter(row => knowledgeRecordKinds.has(row.kind));
+}
+
 export type ClarificationView = {
   id: string;
   kind: 'clarification' | 'open_question';

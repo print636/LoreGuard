@@ -2,7 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   clarificationKindName, completedResultPaths, recordDeveloperFields,
-  summarizeRecord, visualizationPath, recordKindName, knowledgeRecordSnapshotVersion,
+  filterRecordsForReview, summarizeRecord, visualizationPath, recordKindName,
+  knowledgeRecordSnapshotVersion,
 } from '../src/reviewPresentation.ts';
 
 const evidence = {document_id:'d1', document_name:'chapter.md', line_start:7,
@@ -86,4 +87,19 @@ test('knowledge acquisition and a character claim stay different and can point o
   assert.equal(knowledgeRecordSnapshotVersion(record, {...input, document_name:'different.md'}), null);
   assert.equal(knowledgeRecordSnapshotVersion(record, {...input, document_version:0}), null);
   assert.equal(knowledgeRecordSnapshotVersion({...record, kind: 'item'}, input), null);
+});
+
+test('record review filters only the knowledge family while preserving returned order', () => {
+  const rows = [
+    {id:'event', kind:'event', evidence, attrs:{}},
+    {id:'knows', kind:'knows', evidence, attrs:{}},
+    {id:'time', kind:'narrative_time_relation', evidence, attrs:{}},
+    {id:'claim', kind:'claims_knows', evidence, attrs:{}},
+    {id:'unknown', kind:'future_kind', evidence, attrs:{}},
+    {id:'constraint', kind:'knowledge_constraint', evidence, attrs:{}},
+  ];
+  assert.deepEqual(filterRecordsForReview(rows, 'all').map(row => row.id),
+    ['event', 'knows', 'time', 'claim', 'unknown', 'constraint']);
+  assert.deepEqual(filterRecordsForReview(rows, 'knowledge').map(row => row.id),
+    ['knows', 'claim', 'constraint']);
 });

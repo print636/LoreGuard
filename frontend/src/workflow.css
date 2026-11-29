@@ -720,6 +720,46 @@ th {
   font-size: 13px;
 }
 
+.recordReviewControls {
+  display: grid;
+  gap: 10px;
+  margin-top: 14px;
+}
+
+.recordReviewFilters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.recordReviewFilters > button {
+  display: grid;
+  flex: 1 1 150px;
+  gap: 2px;
+  min-height: 44px;
+  max-width: 220px;
+  text-align: left;
+}
+
+.recordReviewFilters > button[aria-pressed="true"] {
+  border-color: var(--color-cyan, #74df9f);
+  background: var(--color-subtle, #19392c);
+}
+
+.recordReviewFilters > button small {
+  color: var(--color-text-secondary, #a8bbb3);
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.recordReviewControls > p {
+  max-width: 56rem;
+  margin: 0;
+  color: var(--color-text-secondary, #a8bbb3);
+  font-size: 13px;
+  line-height: 1.65;
+}
+
 .records details.developerFields {
   margin-top: 10px;
   padding: 9px 10px;

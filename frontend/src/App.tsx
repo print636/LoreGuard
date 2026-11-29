@@ -21,6 +21,7 @@ import {
   certaintyNames,
   clarificationKindName,
   completedResultPaths,
+  filterRecordsForReview,
   knowledgeRecordSnapshotVersion,
   modalityNames,
   recordDeveloperFields,
@@ -29,6 +30,7 @@ import {
   summarizeRecord,
   visualizationPath,
   type ClarificationView,
+  type RecordReviewFilter,
   type RecordView,
 } from "./reviewPresentation";
 import {
@@ -560,6 +562,8 @@ export default function App({ identity, onLoggedOut }: AppProps) {
     scan_limited: false,
   });
   const [records, setRecords] = useState<RecordRow[]>([]);
+  const [recordReviewFilters, setRecordReviewFilters] =
+    useState<Record<string, RecordReviewFilter>>({});
   const [warnings, setWarnings] = useState<string[]>([]);
   const [filter, setFilter] = useState("all");
   const [chapterSelection, setChapterSelection] = useState<{ scope: string; filter: ReportChapterFilter } | null>(null);
@@ -2245,6 +2249,14 @@ export default function App({ identity, onLoggedOut }: AppProps) {
     : activeView === "visual" ? "visualMode creativeWorkspace creativeVisualWorkspace"
     : "";
   const selectedRunResultsVerified = reportSelectionCurrent && runInfo?.status === "completed";
+  const recordReviewFilter = recordReviewFilters[runRelationScope] ?? "all";
+  const knowledgeRecords = useMemo(
+    () => selectedRunResultsVerified ? filterRecordsForReview(records, "knowledge") : [],
+    [records, selectedRunResultsVerified],
+  );
+  const visibleReviewRecords = selectedRunResultsVerified
+    ? recordReviewFilter === "knowledge" ? knowledgeRecords : records
+    : [];
   const visualRunReady = reportSelectionCurrent && runInfo?.status === "completed";
   const currentGraph = visualRunReady && graph?.run_id === run ? graph : null;
   const currentTimeline = visualRunReady && timeline?.run_id === run ? timeline : null;
@@ -3007,15 +3019,52 @@ export default function App({ identity, onLoggedOut }: AppProps) {
             <section className="records">
               <details>
                 <summary>查看系统实际抽取记录（{selectedRunResultsVerified ? `${records.length} 条` : "数量未核实"}）</summary>
-                {!reportSelectionCurrent || records.length === 0 ? (
+                {selectedRunResultsVerified && records.length > 0 && (
+                  <div className="recordReviewControls">
+                    <div className="recordReviewFilters" role="group" aria-label="抽取记录查看范围">
+                      <button
+                        type="button"
+                        aria-pressed={recordReviewFilter === "all"}
+                        onClick={() => setRecordReviewFilters(current => {
+                          if (!(runRelationScope in current)) return current;
+                          const next = { ...current };
+                          delete next[runRelationScope];
+                          return next;
+                        })}
+                      >
+                        全部记录
+                        <small>{records.length} 条已返回</small>
+                      </button>
+                      <button
+                        type="button"
+                        aria-pressed={recordReviewFilter === "knowledge"}
+                        onClick={() => setRecordReviewFilters(current =>
+                          current[runRelationScope] === "knowledge"
+                            ? current
+                            : { ...current, [runRelationScope]: "knowledge" })}
+                      >
+                        角色知情
+                        <small>{knowledgeRecords.length} 条已返回</small>
+                      </button>
+                    </div>
+                    <p>
+                      “角色知情”只筛选本次已返回的知识获得、知识声称和知情约束。知识获得不等于首次知道；角色自述不等于事实已证实；单一渠道结论不等于总体知情结论。
+                    </p>
+                  </div>
+                )}
+                {!selectedRunResultsVerified || records.length === 0 ? (
                   <div className="inlineEmpty">
                     {!reportSelectionCurrent ? "所选运行尚未核实，旧运行记录不会显示在这里。"
                       : selectedRunResultsVerified ? "本次已完成运行没有保存可展示的结构化记录。"
                         : "这次运行尚未完成，现有空列表不能证明没有抽取记录。完成或恢复后再核对。"}
                   </div>
+                ) : visibleReviewRecords.length === 0 ? (
+                  <div className="inlineEmpty">
+                    已返回的记录中没有角色知情条目；这不代表角色不知情，也不代表全文没有相关内容。可切回“全部记录”继续核对。
+                  </div>
                 ) : (
                   <div className="recordGrid">
-                    {records.map((row) => (
+                    {visibleReviewRecords.map((row) => (
                       <div className="recordCard" key={row.id}>
                         <span>{recordKindName(row.kind)}</span>
                         <p>{summarizeRecord(row)}</p>
@@ -3291,7 +3340,12 @@ export default function App({ identity, onLoggedOut }: AppProps) {
                 <span><small>正式问题</small><b>{reportIssueCountLabel}</b></span>
                 <span><small>待复核线索</small><b>{pendingClueCountLabel}</b></span>
                 <span className="reportUsageStat"><small>模型用量</small><b>{reportSelectionCurrent ? selectedRunUsage.tokens : "—"}</b><small>{reportSelectionCurrent ? selectedRunUsage.cost : "尚未核实"}</small></span>
-                <button type="button" onClick={() => navigateWorkspace("audit")}>查看任务与记录</button>
+                <div className="reportRecordsAction">
+                  <button type="button" onClick={() => navigateWorkspace("audit")}>查看任务与记录</button>
+                  {selectedRunResultsVerified && (
+                    <small>在任务页展开“查看系统实际抽取记录”，可筛选角色知情。</small>
+                  )}
+                </div>
               </div>
               {reportSelectionCurrent && runInfo && (
                 <section
