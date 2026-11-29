@@ -635,6 +635,8 @@ export default function App({ identity, onLoggedOut }: AppProps) {
   const characterStageStatus = modelStatus.character;
   const reportSelectionCurrent = !projectLoading && !routeProblem && runInfo?.id === run &&
     runInfo?.project_id === project && routedProjectId === project && routedRunId === run;
+  const completedBaselineSelected = reportSelectionCurrent && runInfo?.status === "completed" &&
+    (runInfo.review_batch?.mode ?? runInfo.mode) === "baseline_build";
   const runRelationScope = JSON.stringify([identity.user.id, identity.workspace.id, project, run]);
   const chapterScope = JSON.stringify([identity.user.id, identity.workspace.id, routedProjectId, routedRunId]);
   const reportChapters = useMemo(() => activeView === "report" && reportSelectionCurrent && runInfo ? frozenReportChapters(runInfo) : [],
@@ -2528,7 +2530,7 @@ export default function App({ identity, onLoggedOut }: AppProps) {
                   <b>{selectedProject?.name || "尚未选择项目"}</b>
                 </div>
                 <div>
-                  <small>当前审查</small>
+                  <small>{completedBaselineSelected ? "当前角色建档" : "当前审查"}</small>
                   <span>{runInfo ? reviewStatusLabel(runInfo.status) : "尚未开始"}</span>
                 </div>
                 <div className="meter">
@@ -2538,9 +2540,7 @@ export default function App({ identity, onLoggedOut }: AppProps) {
                   {progress}% · {message}
                 </strong>
                 <div className="runActions">
-                  {runInfo?.id === run && runInfo?.status === "completed" &&
-                    (runInfo.review_batch?.mode ?? runInfo.mode) === "baseline_build" &&
-                    <button onClick={() => navigateWorkspace("check")}>查看当前角色建档结果</button>}
+                  {completedBaselineSelected && <button onClick={() => navigateWorkspace("check")}>返回角色建档准备</button>}
                   {busy && run && <button onClick={cancel}>取消</button>}
                   {runInfo &&
                     ["failed", "cancelled"].includes(runInfo.status) && (
@@ -2568,8 +2568,8 @@ export default function App({ identity, onLoggedOut }: AppProps) {
                 >
                   <div className="sectionHead">
                     <div>
-                      <h2>本次审查使用的文稿</h2>
-                      <p>保留审查开始时的版本，后续修改不会替换这里的依据。</p>
+                      <h2>{completedBaselineSelected ? "本次建档使用的资料" : "本次审查使用的文稿"}</h2>
+                      <p>{completedBaselineSelected ? "保留建档开始时的正式资料版本，后续修改不会替换这里的依据。" : "保留审查开始时的版本，后续修改不会替换这里的依据。"}</p>
                     </div>
                     <div className="snapshotState">
                       <b>{runInputState(runInfo)}</b>
@@ -2606,6 +2606,8 @@ export default function App({ identity, onLoggedOut }: AppProps) {
                       </p>
                     </div>
                   )}
+                    {completedBaselineSelected &&
+                      <SourceMaterialsExport context="baseline" projectId={project} runId={run} inputs={runSnapshotDocuments(runInfo)} />}
                 </section>
               )}
               {runInfo?.status === "completed" && (

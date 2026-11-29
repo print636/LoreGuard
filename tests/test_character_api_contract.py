@@ -653,13 +653,24 @@ def test_character_baseline_status_rejects_nonbaseline_foreign_and_retired_legac
                 f"/api/v1/projects/{project['id']}/analysis-runs"
             )
         assert queued.status_code == 202, queued.text
+        with SessionLocal() as db:
+            for run in (legacy, foreign, draft):
+                db.add(AnalysisDiagnosticRow(run_id=run["id"], payload={
+                    "character_consistency": {
+                        "outcome": "partial", "snapshot_bound": True,
+                        "reason_counts": {"key_object_support": 1},
+                    },
+                }))
+            db.commit()
         path = f"/api/v1/projects/{project['id']}/character-baseline-status"
         valid_legacy = client.get(path, params={"baseline_run_id": legacy["id"]})
         assert valid_legacy.status_code == 200, valid_legacy.text
         assert valid_legacy.json()["baseline_run_id"] == legacy["id"]
+        assert "build_diagnostics" not in valid_legacy.json()
         for invalid_id in (foreign["id"], draft["id"], queued.json()["id"], str(uuid4())):
             denied = client.get(path, params={"baseline_run_id": invalid_id})
             assert denied.status_code == 404, denied.text
+            assert "build_diagnostics" not in denied.json()
         malformed = client.get(path, params={"baseline_run_id": ""})
         assert malformed.status_code == 422, malformed.text
 
@@ -758,6 +769,100 @@ _COMPLETE_PRIMARY_CHUNK_COUNTS = {
     "model_uncalled_chunks": 0,
     "model_incomplete_chunks": 0,
 }
+
+
+_PARTIAL_BUILD_COUNTS = {
+    "planned_chunks": 2,
+    "processed_chunks": 2,
+    "model_called_chunks": 2,
+    "model_completed_chunks": 1,
+    "model_uncalled_chunks": 0,
+    "model_incomplete_chunks": 1,
+}
+
+
+def test_character_build_diagnostics_use_only_the_selected_baseline_even_with_candidates():
+    with TestClient(app) as client:
+        project, _ = _project_and_document(client)
+        project_id = project["id"]
+        partial = _completed_run(client, project_id)
+        full = _completed_run(client, project_id)
+        with SessionLocal() as db:
+            db.get(AnalysisRunRow, partial["id"]).completed_at = datetime(2025, 1, 1)
+            db.get(AnalysisRunRow, full["id"]).completed_at = datetime(2025, 1, 2)
+            db.add(AnalysisDiagnosticRow(run_id=partial["id"], payload={
+                "model": {"reason_counts": {"semantic_quality": 1, "unauthorized": 1}},
+                "character_consistency": {
+                    "outcome": "partial", "snapshot_bound": True, "material_coverage": "partial",
+                    "counts": _PARTIAL_BUILD_COUNTS,
+                    "reason_counts": {
+                        "key_object_support": 1, "source_formal": 1, "source_history": 1,
+                        "forbidden": True, "chunk_limit": -1, "private note": 1,
+                    },
+                    "case_trace": [{"private note": "never project the trace"}],
+                },
+            }))
+            db.add(AnalysisDiagnosticRow(run_id=full["id"], payload={
+                "character_consistency": {
+                    "outcome": "completed", "snapshot_bound": True, "material_coverage": "complete",
+                    "counts": _COMPLETE_PRIMARY_CHUNK_COUNTS,
+                    "reason_counts": {"key_object_support": 1},
+                },
+            }))
+            db.commit()
+        _candidate(project_id, partial["id"])
+
+        path = f"/api/v1/projects/{project_id}/character-baseline-status"
+        latest = client.get(path)
+        assert latest.status_code == 200, latest.text
+        assert latest.json()["baseline_run_id"] == full["id"]
+        assert latest.json()["model_coverage"] == "full"
+        assert "build_diagnostics" not in latest.json()
+
+        selected = client.get(path, params={"baseline_run_id": partial["id"]})
+        assert selected.status_code == 200, selected.text
+        body = selected.json()
+        assert body["baseline_run_id"] == partial["id"]
+        assert body["readiness"] == "ready"  # Roster browsing, not deep-review readiness.
+        assert body["pending_candidate_count"] == 1
+        assert body["model_coverage"] == "partial"
+        assert body["baseline_empty_reason"] is None
+        assert body["build_diagnostics"] == {
+            "chunks": {"planned": 2, "completed": 1},
+            "reasons": [{"code": "object_evidence_unverified", "count": 1}],
+        }
+        assert "private note" not in selected.text
+
+
+@pytest.mark.parametrize(("stage", "expected"), [
+    ({"outcome": "partial", "snapshot_bound": True,
+      "counts": {**_PARTIAL_BUILD_COUNTS, "model_incomplete_chunks": 0},
+      "reason_counts": {"key_object_support": 1}}, None),
+    ({"outcome": "partial", "reason_counts": {"key_object_support": 1}}, None),
+    ({"outcome": "partial", "snapshot_bound": True, "counts": {"processed_chunks": 1}}, None),
+    ({"outcome": "skipped", "snapshot_bound": True, "reason_code": "run_token_budget"},
+     {"reasons": [{"code": "budget_limited"}]}),
+    ({"outcome": "skipped", "snapshot_bound": True, "reason_code": "no_eligible_frozen_documents"},
+     {"reasons": [{"code": "no_eligible_sources"}]}),
+    ({"outcome": "degraded", "snapshot_bound": True, "reason_code": "model_stage_unavailable",
+      "reason_counts": {"connect_timeout": 2, "read_timeout": 1, "forbidden": 1}},
+     {"reasons": [{"code": "provider_configuration"}, {"code": "provider_unavailable"},
+                  {"code": "execution_incomplete"}]}),
+])
+def test_character_build_diagnostics_report_only_verified_incomplete_signals(stage, expected):
+    with TestClient(app) as client:
+        project, _ = _project_and_document(client)
+        run = _completed_run(client, project["id"])
+        with SessionLocal() as db:
+            db.add(AnalysisDiagnosticRow(run_id=run["id"], payload={"character_consistency": stage}))
+            db.commit()
+        response = client.get(f"/api/v1/projects/{project['id']}/character-baseline-status")
+        assert response.status_code == 200, response.text
+        body = response.json()
+        if expected is None:
+            assert "build_diagnostics" not in body
+        else:
+            assert body["build_diagnostics"] == expected
 
 
 @pytest.mark.parametrize(("stage", "expected"), [

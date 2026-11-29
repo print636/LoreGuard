@@ -4,9 +4,10 @@ import type { RunInputSnapshot } from "../../runSnapshot";
 import { MAX_SOURCE_MATERIALS, SourceMaterialsError, selectedSourceIds, sourceMaterialContext, sourceMaterialsBlob, sourceMaterialsPath } from "./sourceMaterialsModel";
 import "./source-materials.css";
 
-type Props = { projectId: string; runId: string; inputs: RunInputSnapshot[] };
+type Props = { projectId: string; runId: string; inputs: RunInputSnapshot[]; context?: "baseline" };
 
-function ScopedSourceMaterials({ runId, inputs }: Props) {
+function ScopedSourceMaterials({ runId, inputs, context }: Props) {
+  const isBaseline = context === "baseline";
   const [open, setOpen] = useState(false);
   const [selected, setSelected] = useState<Set<string>>(() => new Set());
   const [busy, setBusy] = useState(false);
@@ -48,14 +49,14 @@ function ScopedSourceMaterials({ runId, inputs }: Props) {
       if (active.current === controller) { active.current = null; setBusy(false); }
     }
   }
-  return <details className="sourceMaterialsExport" aria-label="本次审查资料导出" aria-busy={busy} open={open} onToggle={event => {
+  return <details className="sourceMaterialsExport" aria-label={isBaseline ? "本次建档资料导出" : "本次审查资料导出"} aria-busy={busy} open={open} onToggle={event => {
     const next = event.currentTarget.open;
     if (!next) { cancel(); setNotice(null); }
     setOpen(next);
   }}>
-    <summary>导出本次资料</summary>
+    <summary>{isBaseline ? "导出本次建档资料" : "导出本次资料"}</summary>
     <div className="sourceMaterialsBody">
-      <p id={explanationId}>只导出你勾选的本次审查输入，不包含全项目资料或清单外的旧角色来源。下方是保存的输入清单；下载时会核对冻结原文与资料身份，无法核对则不生成压缩包。</p>
+      <p id={explanationId}>只导出你勾选的{isBaseline ? "本次建档输入" : "本次审查输入"}，不包含全项目资料或清单外的旧角色来源。下方是保存的输入清单；下载时会核对冻结原文与资料身份，无法核对则不生成压缩包。</p>
       <p>ZIP 内含“资料目录.md”和逐份解析后的 Markdown 正文，正文不插入前言。Word 排版、批注请使用原文件；改名或转为 Markdown 后回传，可在导入或修订页明确选择原文稿，核对对应关系后保存新版本。系统保留原文稿名称，不自动猜测对应关系。</p>
       {inputs.length ? <>
         <p className="sourceMaterialsLimit">每次最多 100 份、正文合计 20 MiB；超出请分批选择，系统不会截断资料。</p>
@@ -73,7 +74,7 @@ function ScopedSourceMaterials({ runId, inputs }: Props) {
         </fieldset>
         <button type="button" disabled={busy || selected.size === 0 || selected.size > MAX_SOURCE_MATERIALS} onClick={() => void download()}>{busy ? "正在核对并打包…" : `下载所选资料（${selected.size}份）`}</button>
         {notice && <p className="sourceMaterialsNotice" role={notice.error ? "alert" : "status"}>{notice.text}</p>}
-      </> : <p role="status">这份报告没有可用的当次输入清单，无法勾选导出；不会改用当前项目资料。</p>}
+      </> : <p role="status">{isBaseline ? "这次建档" : "这份报告"}没有可用的当次输入清单，无法勾选导出；不会改用当前项目资料。</p>}
     </div>
   </details>;
 }
