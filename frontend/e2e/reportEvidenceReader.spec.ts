@@ -342,6 +342,23 @@ test("作者查看旧报告冻结V1，关闭后保留筛选、选中问题、反
   assertReadingOnly(state);
 });
 
+test("从修订返回基线报告，仍定位所选而非第一条正式问题", async ({ page }) => {
+  const state = initialState();
+  await page.setViewportSize({ width: 390, height: 844 });
+  await openReport(page, state, runId, `?category=all&status=all&issue=${traitIssueId}`);
+  const issue = page.locator(`#issue-${traitIssueId}`);
+  const selected = issue.getByRole("button", { name: "已定位此问题", exact: true });
+  await expect(selected).toHaveAttribute("aria-pressed", "true");
+  await issue.getByRole("link", { name: "修订此问题", exact: true }).click();
+  await expect(page).toHaveURL(new RegExp(`/runs/${runId}/revise\\?`));
+  await expect(page.locator(`#revision-issue-${traitIssueId} > button`)).toHaveAttribute("aria-pressed", "true");
+  await page.getByRole("link", { name: "返回基线报告", exact: true }).click();
+  await expect(page).toHaveURL(new RegExp(`/runs/${runId}/report\\?category=all&status=all&issue=${traitIssueId}$`));
+  await expect(selected).toHaveAttribute("aria-pressed", "true");
+  await expect(page.locator(`#issue-${primaryId}`)).not.toBeVisible();
+  assertReadingOnly(state);
+});
+
 test("剧情策划核对旧特征来源与两类待复核证据，阅读不会升级线索或模型提案", async ({ page }) => {
   const state = initialState();
   await openReport(page, state);

@@ -796,7 +796,7 @@ export default function RevisionReview({
           </p>
         </div>
         {baselineRun ? (
-          <a href={`/app/projects/${encodeURIComponent(projectId)}/runs/${encodeURIComponent(baselineRun.id)}/report?category=all&status=all`}>
+          <a href={reportHref(projectId, baselineRun.id, selectedIssue?.id)}>
             返回基线报告
           </a>
         ) : (
