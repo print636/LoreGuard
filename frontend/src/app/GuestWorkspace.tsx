@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { browserNavigate } from "../routing";
 import UserGuide from "../features/help/UserGuide";
 import { GuestGuidedStorySample } from "../features/projects/GuidedStorySample";
+import TideLanternTrial from "../features/projects/TideLanternTrial";
 import LoginReminder from "./LoginReminder";
 import { guestWorkspaceViews, type GuestWorkspaceView } from "./guestWorkspaceViews";
 import { publicEntryActions, publicSessionMessage, type PublicFeatureAction, type PublicSessionStatus } from "./publicEntry";
@@ -119,6 +120,7 @@ export default function GuestWorkspace({ view, status, onRetry, draftLogoutWarni
           </button>
         </section>
           <GuestGuidedStorySample onCreate={event => setSelection({ action: "guided_sample", trigger: event.currentTarget })} />
+          <TideLanternTrial />
         </>}
 
         <section className="projectListSection guestWorkspaceEmpty" aria-labelledby="guest-workspace-empty-title">

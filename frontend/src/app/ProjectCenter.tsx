@@ -12,6 +12,7 @@ import ImportQueuePanel from "../features/imports/ImportQueuePanel";
 import { useImportQueue } from "../features/imports/useImportQueue";
 import ProjectMetadataEditor from "../features/projects/ProjectMetadataEditor";
 import { OwnerGuidedStorySample } from "../features/projects/GuidedStorySample";
+import TideLanternTrial from "../features/projects/TideLanternTrial";
 import { verifiedCreatedProjectId, type ProjectMetadata } from "../features/projects/projectMetadata";
 import {
   projectNextAction,
@@ -446,6 +447,7 @@ export default function ProjectCenter({ identity, onLoggedOut }: ProjectCenterPr
           setQuery("");
           replaceCatalogUrl({ ...catalogCriteriaRef.current, page: 1, query: "" });
         }} />
+        <TideLanternTrial />
 
         {entryMode && (
           <section className="quickEntry" aria-labelledby="quick-entry-title">

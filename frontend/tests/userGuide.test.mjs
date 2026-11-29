@@ -44,3 +44,11 @@ test("the two starting routes share only one action-free guide link", () => {
     { label: "阅读《潮灯馆》完整路线（新标签页）", href: "/guides/author-trial.html" },
   ]);
 });
+
+test("the workbench guide distinguishes guest navigation from instructions inside a work", () => {
+  const firstUse = userGuideTopics.find((topic) => topic.id === "start");
+  assert.match(firstUse.blocks[0].paragraphs.join(" "), /访客空工作区.*项目与文档.*文稿校验.*进入实际作品后.*文稿与资料.*准备审查/);
+  assert.match(firstUse.blocks[1].steps.join(" "), /文稿与资料.*核对资料身份.*准备审查.*核对本次用稿/);
+  const actionSteps = userGuideTopics.flatMap((topic) => topic.blocks).flatMap((block) => block.steps ?? []);
+  assert.doesNotMatch(actionSteps.join(" "), /“项目与文档”|“文稿校验”/);
+});

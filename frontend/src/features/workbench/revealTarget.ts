@@ -3,7 +3,10 @@ export function revealWorkbenchTarget(target: HTMLElement | null, block: "start"
   if (!target) return;
   const canvas = target.closest<HTMLElement>(".mainCanvas");
   const rect = target.getBoundingClientRect();
-  const messageHeight = canvas?.querySelector<HTMLElement>(".storyOperationMessage")?.getBoundingClientRect().height || 0;
+  const message = canvas?.querySelector<HTMLElement>(".storyOperationMessage");
+  // A message in the document flow has already made room for the content below it.
+  const messageHeight = message && /^(sticky|fixed)$/.test(getComputedStyle(message).position)
+    ? message.getBoundingClientRect().height : 0;
   const insideCanvas = canvas && /^(auto|scroll)$/.test(getComputedStyle(canvas).overflowY);
   const top = (insideCanvas ? canvas.getBoundingClientRect().top
     : document.querySelector<HTMLElement>(".storyTopBar")?.getBoundingClientRect().height || 0) + messageHeight + 12;
