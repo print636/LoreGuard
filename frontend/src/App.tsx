@@ -2111,6 +2111,16 @@ export default function App({ identity, onLoggedOut }: AppProps) {
 
   const currentReportIssueId = visibleIssues.find(issue => issue.id === focusedIssue)?.id || visibleIssues[0]?.id;
   const reportRevisionIssueId = chapterFilterActive ? currentReportIssueId || null : focusedIssue;
+  const creativeWorkspaceActive = ["check", "report", "projects", "characters", "revision", "diff", "audit"].includes(activeView);
+  const creativeWorkspaceClass = activeView === "characters" ? "characterMode creativeWorkspace creativeCharacterWorkspace"
+    : activeView === "projects" ? "documentMode creativeWorkspace creativeDocumentsWorkspace"
+    : activeView === "report" ? "storyReportMode creativeWorkspace creativeReportWorkspace"
+    : activeView === "check" ? "reviewPreparationMode creativeWorkspace creativeReviewWorkspace"
+    : activeView === "revision" ? "revisionMode creativeWorkspace creativeRevisionWorkspace"
+    : activeView === "diff" ? "diffMode creativeWorkspace creativeTraceWorkspace creativeDiffWorkspace"
+    : activeView === "audit" ? "auditMode creativeWorkspace creativeTraceWorkspace creativeAuditWorkspace"
+    : "";
+  const selectedRunResultsVerified = reportSelectionCurrent && runInfo?.status === "completed";
   useEffect(() => {
     if (activeView !== "report" || !currentReportIssueId || !run) return;
     const key = `${run}:${currentReportIssueId}`;
@@ -2119,13 +2129,13 @@ export default function App({ identity, onLoggedOut }: AppProps) {
 
   return (
     <>
-      {activeView !== "check" && activeView !== "report" && activeView !== "projects" && activeView !== "characters" && activeView !== "revision" && <div className="ambientDecor" aria-hidden="true">
+      {!creativeWorkspaceActive && <div className="ambientDecor" aria-hidden="true">
         <i />
         <i />
         <i />
         <span>✦</span>
       </div>}
-      <header className={`topBar storyTopBar${activeView === "check" || activeView === "report" || activeView === "projects" || activeView === "characters" || activeView === "revision" ? " creativeWorkspace creativeWorkbenchTop" : ""}`}>
+      <header className={`topBar storyTopBar${creativeWorkspaceActive ? " creativeWorkspace creativeWorkbenchTop" : ""}`}>
         <button
           className="brand"
           onClick={() => navigateWorkspace("check")}
@@ -2158,7 +2168,7 @@ export default function App({ identity, onLoggedOut }: AppProps) {
           </button>
         </div>
         <div className="topActions">
-          {(activeView === "check" || activeView === "report" || activeView === "projects" || activeView === "characters" || activeView === "revision") && <ThemeToggle />}
+          {creativeWorkspaceActive && <ThemeToggle />}
           <button
             className="projectCenterAction"
             onClick={() => browserNavigate("/app")}
@@ -2207,7 +2217,7 @@ export default function App({ identity, onLoggedOut }: AppProps) {
           </button>
         </div>
       </header>
-      <main className={`appShell storyWorkbench ${activeView === "characters" ? "characterMode creativeWorkspace creativeCharacterWorkspace" : activeView === "projects" ? "documentMode creativeWorkspace creativeDocumentsWorkspace" : activeView === "report" ? "storyReportMode creativeWorkspace creativeReportWorkspace" : activeView === "check" ? "reviewPreparationMode creativeWorkspace creativeReviewWorkspace" : activeView === "revision" ? "revisionMode creativeWorkspace creativeRevisionWorkspace" : ""}`}>
+      <main className={`appShell storyWorkbench ${creativeWorkspaceClass}`}>
         <aside className="sideNav" aria-label="创作工作台导航">
           <div className="sideNavTitle">
             <span>当前作品</span>
@@ -2314,6 +2324,9 @@ export default function App({ identity, onLoggedOut }: AppProps) {
                   <button type="button" onClick={() => openMaterialTools()}>核对资料身份</button>
                   <button type="button" disabled={!project} onClick={() => navigateWorkspace("check")}>准备审查</button>
                 </div>
+              </header>}
+              {activeView === "audit" && <header className="creativeTraceHeading">
+                <div><p className="eyebrow">运行档案</p><h1>任务与记录</h1><p>先从历史中选定一次真实运行，再核对它的状态、冻结用稿、直接关系和已保存记录。</p></div>
               </header>}
               {activeView === "projects" && (
                     <Suspense fallback={<p role="status">正在打开资料库…</p>}>
@@ -2547,56 +2560,60 @@ export default function App({ identity, onLoggedOut }: AppProps) {
                 <div className="diffPanel">
                   <div className="sectionHead">
                     <div>
-                      <p className="eyebrow">VERSION DIFF</p>
+                      <p className="eyebrow">正文修订</p>
                       <h3>版本内容差异</h3>
+                      <p>核对同一文件的两个已保存修订，逐行显示服务端实际读取的范围。</p>
                     </div>
-                    <small>只比较文稿改动，不调用模型、不产生模型费用</small>
-                    <button type="button" onClick={() => navigateWorkspace("projects")}>返回资料库</button>
-                    {sourceSearch.hit && <button type="button" onClick={() => {
-                      updateSourceSearch(sourceSearchReturn);
-                      navigateWorkspace("projects");
-                    }}>返回查找结果</button>}
+                    <div className="creativeTraceActions">
+                      <button type="button" onClick={() => navigateWorkspace("projects")}>返回资料库</button>
+                      {sourceSearch.hit && <button type="button" onClick={() => {
+                        updateSourceSearch(sourceSearchReturn);
+                        navigateWorkspace("projects");
+                      }}>返回查找结果</button>}
+                    </div>
                   </div>
                   <div className="diffControls">
-                    <select
-                      value={diffFrom}
-                      onChange={(event) => selectDiffFrom(event.target.value)}
-                    >
-                      <option value="">选择旧版本</option>
-                      {docs.map((row) => (
-                        <option key={row.id} value={row.id}>
-                          {row.name} · v{row.version}
-                        </option>
-                      ))}
-                    </select>
-                    <span>→</span>
-                    <select
-                      value={diffTo}
-                      onChange={(event) => {
-                        cancelDocumentComparison();
-                        setDiffTo(event.target.value);
-                        setDocumentDiff(null);
-                      }}
-                    >
-                      <option value="">选择新版本</option>
-                      {docs
-                        .filter((row) => {
-                          const source = docs.find(
-                            (item) => item.id === diffFrom,
-                          );
-                          return (
-                            source &&
-                            row.id !== source.id &&
-                            row.name.toLocaleLowerCase() ===
-                              source.name.toLocaleLowerCase()
-                          );
-                        })
-                        .map((row) => (
+                    <label><span>旧文件版本</span><select
+                        aria-label="旧文件版本"
+                        value={diffFrom}
+                        onChange={(event) => selectDiffFrom(event.target.value)}
+                      >
+                        <option value="">选择旧版本</option>
+                        {docs.map((row) => (
                           <option key={row.id} value={row.id}>
                             {row.name} · v{row.version}
                           </option>
                         ))}
-                    </select>
+                      </select></label>
+                    <span className="diffDirection" aria-hidden="true">→</span>
+                    <label><span>新文件版本</span><select
+                        aria-label="新文件版本"
+                        value={diffTo}
+                        onChange={(event) => {
+                          cancelDocumentComparison();
+                          setDiffTo(event.target.value);
+                          setDocumentDiff(null);
+                        }}
+                      >
+                        <option value="">选择新版本</option>
+                        {docs
+                          .filter((row) => {
+                            const source = docs.find(
+                              (item) => item.id === diffFrom,
+                            );
+                            return (
+                              source &&
+                              row.id !== source.id &&
+                              row.name.toLocaleLowerCase() ===
+                                source.name.toLocaleLowerCase()
+                            );
+                          })
+                          .map((row) => (
+                            <option key={row.id} value={row.id}>
+                              {row.name} · v{row.version}
+                            </option>
+                          ))}
+                      </select></label>
                     <button
                       disabled={!diffFrom || !diffTo || diffBusy}
                       onClick={() => void compareVersions()}
@@ -2604,8 +2621,10 @@ export default function App({ identity, onLoggedOut }: AppProps) {
                       {diffBusy ? "比较中…" : "查看差异"}
                     </button>
                   </div>
+                  <p className="diffBoundary">这里只比较解析后的逐行正文，不比较 Word 排版、批注、文件字节、故事发布版或复检结论，也不会调用模型。</p>
                   {diffError && <p role="alert">{diffError}</p>}
-                  {documentDiff && <DocumentDiffResult result={documentDiff} />}
+                  {documentDiff ? <DocumentDiffResult result={documentDiff} standalone />
+                    : !diffBusy && !diffError && <div className="diffAwaiting">{diffFrom && diffTo ? "两个版本已经选定。点击“查看差异”后读取正文，不会自动比较。" : "选择同一文件的两个修订后，再主动查看逐行差异。"}</div>}
                 </div>
               )}
             </section>
@@ -2666,8 +2685,9 @@ export default function App({ identity, onLoggedOut }: AppProps) {
             </section>
           )}
 
-          {!routeProblem && activeView === "audit" && (
-            <>
+          {activeView === "audit" && (
+            <div className="creativeAuditDetail">
+            {!routeProblem && <>
               <section className="status" aria-live="polite" data-run-id={run} data-project-id={project}>
                 <div>
                   <small>当前项目</small>
@@ -2675,18 +2695,19 @@ export default function App({ identity, onLoggedOut }: AppProps) {
                 </div>
                 <div>
                   <small>{completedBaselineSelected ? "当前角色建档" : "当前审查"}</small>
-                  <span>{runInfo ? reviewStatusLabel(runInfo.status) : "尚未开始"}</span>
+                  <span>{reportSelectionCurrent && runInfo ? reviewStatusLabel(runInfo.status) : projectLoading ? "正在读取" : "尚未核实"}</span>
                 </div>
                 <div className="meter">
-                  <i style={{ width: `${progress}%` }} />
+                  <i style={{ width: `${reportSelectionCurrent ? progress : 0}%` }} />
                 </div>
                 <strong>
-                  {progress}% · {message}
+                  {reportSelectionCurrent ? `${progress}% · ${message}` : projectLoading ? "正在读取所选运行…" : "尚未选定可核实的运行"}
                 </strong>
                 <div className="runActions">
                   {completedBaselineSelected && <button onClick={() => navigateWorkspace("check")}>返回角色建档准备</button>}
-                  {busy && run && <button onClick={cancel}>取消</button>}
-                  {runInfo &&
+                  {reportSelectionCurrent && runInfo?.status === "completed" && !completedBaselineSelected && <button onClick={() => navigateWorkspace("report")}>查看审查报告</button>}
+                  {reportSelectionCurrent && busy && run && <button onClick={cancel}>取消</button>}
+                  {reportSelectionCurrent && runInfo &&
                     ["failed", "cancelled"].includes(runInfo.status) && (
                       <button
                         disabled={!retryState(runInfo).allowed}
@@ -2703,9 +2724,7 @@ export default function App({ identity, onLoggedOut }: AppProps) {
                 </div>
               </section>
               {(project || run) && <TechnicalDetails><p>项目编号：<code>{project || "未选择"}</code></p><p>审查编号：<code>{run || "未开始"}</code></p></TechnicalDetails>}
-              {reportSelectionCurrent && <RunRelationsPanel key={runRelationScope} scope={runRelationScope}
-                projectId={project} runId={run} onOpen={openCatalogRun} />}
-              {runInfo && (
+              {reportSelectionCurrent && runInfo && (
                 <section
                   className={`runSnapshot ${runSnapshotDocuments(runInfo).length ? "available" : "unknown"}`}
                   aria-live="polite"
@@ -2754,7 +2773,7 @@ export default function App({ identity, onLoggedOut }: AppProps) {
                       <SourceMaterialsExport context="baseline" projectId={project} runId={run} inputs={runSnapshotDocuments(runInfo)} />}
                 </section>
               )}
-              {runInfo?.status === "completed" && (
+              {reportSelectionCurrent && runInfo?.status === "completed" && (
                 <section
                   className={`reviewCoverage ${modelStatus.coverage}`}
                   aria-live="polite"
@@ -2764,50 +2783,55 @@ export default function App({ identity, onLoggedOut }: AppProps) {
                   {modelStatus.counts && <small>{modelStatus.counts}</small>}
                 </section>
               )}
-              <section className="summary">
+              {reportSelectionCurrent && <RunRelationsPanel key={runRelationScope} scope={runRelationScope}
+                projectId={project} runId={run} onOpen={openCatalogRun} />}
+              <section className="summary" aria-label="所选运行摘要">
                 <div>
-                  <small>当前文档</small>
+                  <small>项目当前活动文档（非本次冻结）</small>
                   <b>{docs.filter((row) => row.active).length}</b>
                 </div>
                 <div>
                   <small>抽取记录</small>
-                  <b>{records.length}</b>
+                  <b>{selectedRunResultsVerified ? records.length : "—"}</b>
+                  {!selectedRunResultsVerified && <small>运行未完成，数量未核实</small>}
                 </div>
                 <div>
                   <small>正式一致性问题</small>
-                  <b>{issues.length}</b>
+                  <b>{selectedRunResultsVerified ? issues.length : "—"}</b>
+                  {!selectedRunResultsVerified && <small>运行未完成，数量未核实</small>}
                 </div>
                 <div>
                   <small>待澄清/开放问题</small>
-                  <b>{clarifications.length}</b>
+                  <b>{selectedRunResultsVerified ? clarifications.length : "—"}</b>
+                  {!selectedRunResultsVerified && <small>运行未完成，数量未核实</small>}
                 </div>
                 <div>
-                  <small>模型用量</small>
-                  <b>{selectedRunUsage.tokens}</b>
+                  <small>已记录模型用量</small>
+                  <b>{reportSelectionCurrent ? selectedRunUsage.tokens : "—"}</b>
                   <small>
-                    {selectedRunUsage.detail && (
+                    {reportSelectionCurrent && selectedRunUsage.detail && (
                       <>
                         {selectedRunUsage.detail}
                         <br />
                       </>
                     )}
-                    {selectedRunUsage.cost}
+                    {reportSelectionCurrent ? selectedRunUsage.cost : "尚未核实"}
                   </small>
-                  <RunModelExecutionNote
+                  {reportSelectionCurrent && <RunModelExecutionNote
                     view={selectedRunModelExecution}
                     compact
-                  />
+                  />}
                 </div>
               </section>
-            </>
-          )}
-          {activeView === "audit" && (
+            </>}
             <section className="records">
               <details>
-                <summary>查看系统实际抽取记录（{records.length} 条）</summary>
-                {records.length === 0 ? (
+                <summary>查看系统实际抽取记录（{selectedRunResultsVerified ? `${records.length} 条` : "数量未核实"}）</summary>
+                {!reportSelectionCurrent || records.length === 0 ? (
                   <div className="inlineEmpty">
-                    完成或恢复一次分析后，这里会显示带原文位置的结构化记录。
+                    {!reportSelectionCurrent ? "所选运行尚未核实，旧运行记录不会显示在这里。"
+                      : selectedRunResultsVerified ? "本次已完成运行没有保存可展示的结构化记录。"
+                        : "这次运行尚未完成，现有空列表不能证明没有抽取记录。完成或恢复后再核对。"}
                   </div>
                 ) : (
                   <div className="recordGrid">
@@ -2835,7 +2859,7 @@ export default function App({ identity, onLoggedOut }: AppProps) {
                     ))}
                   </div>
                 )}
-                {warnings.length > 0 && (
+                {reportSelectionCurrent && warnings.length > 0 && (
                   <div className="warnings">
                     <b>抽取提示</b>
                     {warnings.map((warning, index) => (
@@ -2845,12 +2869,14 @@ export default function App({ identity, onLoggedOut }: AppProps) {
                 )}
               </details>
             </section>
-          )}
-          {activeView === "audit" && (
             <section className="records">
               <details>
                 <summary>分析诊断摘要</summary>
-                <div className="recordGrid diagnosticGrid">
+                {!selectedRunResultsVerified ? <div className="inlineEmpty">
+                  {reportSelectionCurrent
+                    ? "这次运行尚未完成，诊断数字可能只是中途状态，页面不会把缺失值显示为零。请先核对上方任务状态与失败信息。"
+                    : "所选运行尚未核实，旧运行诊断不会显示在这里。"}
+                </div> : <div className="recordGrid diagnosticGrid">
                   <div>
                     <span>整体审查覆盖</span>
                     <code>{modelStatus.label}</code>
@@ -2928,9 +2954,10 @@ export default function App({ identity, onLoggedOut }: AppProps) {
                       {diagnostics.timings?.report_ms || 0}
                     </small>
                   </div>
-                </div>
+                </div>}
               </details>
             </section>
+            </div>
           )}
           {!routeProblem && activeView === "visual" && (
             <section className="visualization workspaceView">
@@ -3682,7 +3709,7 @@ export default function App({ identity, onLoggedOut }: AppProps) {
             onOpenReport={() => navigateWorkspace("report")}
           />
         )}
-        {activeView !== "check" && activeView !== "characters" && activeView !== "projects" && activeView !== "revision" && (
+        {activeView !== "check" && activeView !== "characters" && activeView !== "projects" && activeView !== "revision" && activeView !== "diff" && activeView !== "audit" && (
         <aside className="resultRail" aria-label="运行与冲突报告">
           <div className="resultRailHead">
             <div>
@@ -3832,7 +3859,7 @@ export default function App({ identity, onLoggedOut }: AppProps) {
         )}
       </main>
       {evidenceReaderSelection && evidenceReaderSelection.scope === evidenceReaderScope && !projectLoading && !routeProblem && (
-        <div className={activeView === "report" || activeView === "revision" ? "creativeWorkspace creativeEvidenceDialogScope" : undefined}>
+        <div className={activeView === "report" || activeView === "revision" || activeView === "audit" ? "creativeWorkspace creativeEvidenceDialogScope" : undefined}>
           <EvidenceReader
             key={`${evidenceReaderSelection.selection.runId}:${evidenceReaderSelection.selection.kind}:${evidenceReaderSelection.selection.itemId}:${evidenceReaderSelection.selection.evidenceIndex}`}
             selection={evidenceReaderSelection.selection}
@@ -3842,7 +3869,7 @@ export default function App({ identity, onLoggedOut }: AppProps) {
         </div>
       )}
       {userGuideSelection && userGuideSelection.scope === evidenceReaderScope && (
-        <div className={activeView === "check" || activeView === "report" || activeView === "projects" || activeView === "characters" || activeView === "revision" ? "creativeWorkspace creativeDialogScope" : undefined}>
+        <div className={creativeWorkspaceActive ? "creativeWorkspace creativeDialogScope" : undefined}>
           <UserGuide
             key={`${userGuideSelection.scope}:${userGuideSelection.topic}`}
             initialTopic={userGuideSelection.topic}
@@ -3854,7 +3881,7 @@ export default function App({ identity, onLoggedOut }: AppProps) {
       {metadataEditor && metadataEditor.projectId === project && <div className={activeView === "projects" ? "creativeWorkspace creativeDialogScope" : undefined}>
         <ProjectMetadataEditor key={`${identity.user.id}:${identity.workspace.id}:${metadataEditor.projectId}`} projectId={metadataEditor.projectId} trigger={metadataEditor.trigger} onClose={() => setMetadataEditor(null)} onSaved={metadataSaved} />
       </div>}
-      <footer className={activeView === "check" || activeView === "report" || activeView === "projects" || activeView === "characters" || activeView === "revision" ? "creativeWorkspace creativeWorkbenchFooter" : undefined}>
+      <footer className={creativeWorkspaceActive ? "creativeWorkspace creativeWorkbenchFooter" : undefined}>
         原创演示文本 · 本地项目/版本/运行历史 · Provider 异常时安全降级
       </footer>
     </>

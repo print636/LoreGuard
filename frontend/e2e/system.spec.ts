@@ -200,8 +200,10 @@ test("Nginx 入口串联 DOCX 上传、排队恢复与证据报告", async ({ pa
     const preciseRunPath = `/app/projects/${projectValueFromUrl(page.url())}/runs/${replayedRunId}`;
     await expect(page).toHaveURL(new RegExp(`${escapeRegex(preciseRunPath)}$`));
 
-    await expect(page.locator(".railLive")).toContainText("正在校验");
-    await expect(page.locator(".railLive")).toContainText(
+    const taskStatus = page.locator(".creativeAuditDetail .status");
+    await expect(taskStatus).toHaveAttribute("data-run-id", replayedRunId);
+    await expect(taskStatus).toContainText("等待审查");
+    await expect(taskStatus).toContainText(
       "连接暂时中断，正在自动重连",
     );
     await expect.poll(() => eventRequests).toBeGreaterThanOrEqual(2);
@@ -210,7 +212,8 @@ test("Nginx 入口串联 DOCX 上传、排队恢复与证据报告", async ({ pa
     await page.reload();
     await expect(page).toHaveURL(exactQueuedUrl);
     await expect(page.locator(".tables .badge.queued")).toBeVisible();
-    await expect(page.locator(".railLive")).toContainText("正在校验");
+    await expect(taskStatus).toHaveAttribute("data-run-id", replayedRunId);
+    await expect(taskStatus).toContainText("等待审查");
 
     compose("unpause", "worker");
     workerPaused = false;
