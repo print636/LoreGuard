@@ -349,7 +349,7 @@ test("360px与1440px可阅读长标识，键盘可以选稿、搜索和翻页", 
   await expect(reader.locator(".documentLibraryLines > li")).toHaveCount(120);
   await expect(reader.locator(".documentLibraryLines > li").nth(6)).toContainText("LongUnbrokenStoryIdentifier");
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
-  await reader.getByRole("heading").scrollIntoViewIfNeeded();
+  await reader.getByRole("heading", { level: 4, name: "01-北港主线.md", exact: true }).scrollIntoViewIfNeeded();
   await page.screenshot({ path: `${screenshotFolder}/document-library-mobile-360.png` });
   const search = reader.getByRole("searchbox", { name: "在此版本中搜索原文" });
   await search.focus();
@@ -388,6 +388,7 @@ test("阅读台保持文稿位置，资料工具折叠与手机返回目录不�
   const chapter = library.getByRole("list", { name: "文稿列表" }).getByRole("button", { name: /01-北港主线\.md/ });
   await chapter.click();
   const reader = page.locator("#document-library-reader");
+  const readerHeading = reader.getByRole("heading", { level: 4, name: "01-北港主线.md", exact: true });
   const lines = reader.locator(".documentLibraryLines");
   await expect(lines.locator(":scope > li")).toHaveCount(120);
   await lines.evaluate(element => { element.scrollTop = 420; });
@@ -406,13 +407,13 @@ test("阅读台保持文稿位置，资料工具折叠与手机返回目录不�
   await expect(library.getByRole("list", { name: "文稿列表" })).toBeFocused();
   await expect(chapter).toBeVisible();
   await chapter.click();
-  await expect(reader.getByRole("heading")).toBeFocused();
-  const focusedHeading = await reader.getByRole("heading").boundingBox();
+  await expect(readerHeading).toBeFocused();
+  const focusedHeading = await readerHeading.boundingBox();
   const stickyHeader = await page.locator(".topBar").boundingBox();
   expect(focusedHeading!.y, "选稿后的焦点标题不能被固定顶栏遮住").toBeGreaterThanOrEqual(stickyHeader!.y + stickyHeader!.height);
   await expect(reader.getByRole("combobox", { name: "阅读版本" })).toHaveValue("chapter-current");
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
-  await reader.getByRole("heading").scrollIntoViewIfNeeded();
+  await readerHeading.scrollIntoViewIfNeeded();
   await page.screenshot({ path: `${screenshotFolder}/story-library-mobile-375.png` });
   assertReadOnly(state);
 });

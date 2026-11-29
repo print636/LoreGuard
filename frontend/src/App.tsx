@@ -2115,13 +2115,13 @@ export default function App({ identity, onLoggedOut }: AppProps) {
 
   return (
     <>
-      {activeView !== "check" && activeView !== "report" && <div className="ambientDecor" aria-hidden="true">
+      {activeView !== "check" && activeView !== "report" && activeView !== "projects" && <div className="ambientDecor" aria-hidden="true">
         <i />
         <i />
         <i />
         <span>✦</span>
       </div>}
-      <header className={`topBar storyTopBar${activeView === "check" || activeView === "report" ? " creativeWorkspace creativeWorkbenchTop" : ""}`}>
+      <header className={`topBar storyTopBar${activeView === "check" || activeView === "report" || activeView === "projects" ? " creativeWorkspace creativeWorkbenchTop" : ""}`}>
         <button
           className="brand"
           onClick={() => navigateWorkspace("check")}
@@ -2154,7 +2154,7 @@ export default function App({ identity, onLoggedOut }: AppProps) {
           </button>
         </div>
         <div className="topActions">
-          {(activeView === "check" || activeView === "report") && <ThemeToggle />}
+          {(activeView === "check" || activeView === "report" || activeView === "projects") && <ThemeToggle />}
           <button
             className="projectCenterAction"
             onClick={() => browserNavigate("/app")}
@@ -2203,7 +2203,7 @@ export default function App({ identity, onLoggedOut }: AppProps) {
           </button>
         </div>
       </header>
-      <main className={`appShell storyWorkbench ${activeView === "characters" ? "characterMode" : activeView === "projects" ? "documentMode" : activeView === "report" ? "storyReportMode creativeWorkspace creativeReportWorkspace" : activeView === "check" ? "reviewPreparationMode creativeWorkspace creativeReviewWorkspace" : ""}`}>
+      <main className={`appShell storyWorkbench ${activeView === "characters" ? "characterMode" : activeView === "projects" ? "documentMode creativeWorkspace creativeDocumentsWorkspace" : activeView === "report" ? "storyReportMode creativeWorkspace creativeReportWorkspace" : activeView === "check" ? "reviewPreparationMode creativeWorkspace creativeReviewWorkspace" : ""}`}>
         <aside className="sideNav" aria-label="创作工作台导航">
           <div className="sideNavTitle">
             <span>当前作品</span>
@@ -2306,14 +2306,12 @@ export default function App({ identity, onLoggedOut }: AppProps) {
                 <div><h1>{selectedProject?.name || "作品与资料"}</h1>
                   <p>{selectedProject?.description || "把章节、设定和参考资料放在一起，按版本阅读。"}</p></div>
                 <div className="storyDocumentActions">
-                  <button type="button" onClick={() => openMaterialTools("document-upload")}>导入文稿</button>
+                  <button className="creativeDocumentsPrimaryAction" type="button" onClick={() => openMaterialTools("document-upload")}>导入文稿</button>
                   <button type="button" onClick={() => openMaterialTools()}>核对资料身份</button>
                   <button type="button" disabled={!project} onClick={() => navigateWorkspace("check")}>准备审查</button>
                 </div>
               </header>}
-              {activeView === "projects" && sampleGuideAvailable && <GuidedStorySampleGuide workbench
-                onIdentity={() => openMaterialTools()} onReview={() => navigateWorkspace("check")} />}
-                  {activeView === "projects" && (
+              {activeView === "projects" && (
                     <Suspense fallback={<p role="status">正在打开资料库…</p>}>
                       <DocumentLibrary
                         key={sourceSearchOwner}
@@ -2330,6 +2328,8 @@ export default function App({ identity, onLoggedOut }: AppProps) {
                       />
                     </Suspense>
                   )}
+              {activeView === "projects" && sampleGuideAvailable && <GuidedStorySampleGuide workbench
+                onIdentity={() => openMaterialTools()} onReview={() => navigateWorkspace("check")} />}
               {activeView === "projects" && !projectLoading && project && <MaterialImpactCatalog key={project} projectId={project} refreshKey={docs} />}
               {activeView === "projects" && (
                 <details className="projectSetup storyMaterialTools" ref={materialToolsRef} open={!project || docs.length === 0 || importQueue.entries.length > 0 || Boolean(currentImportReview)}>
@@ -3837,7 +3837,7 @@ export default function App({ identity, onLoggedOut }: AppProps) {
         </div>
       )}
       {userGuideSelection && userGuideSelection.scope === evidenceReaderScope && (
-        <div className={activeView === "check" || activeView === "report" ? "creativeWorkspace creativeDialogScope" : undefined}>
+        <div className={activeView === "check" || activeView === "report" || activeView === "projects" ? "creativeWorkspace creativeDialogScope" : undefined}>
           <UserGuide
             key={`${userGuideSelection.scope}:${userGuideSelection.topic}`}
             initialTopic={userGuideSelection.topic}
@@ -3846,8 +3846,10 @@ export default function App({ identity, onLoggedOut }: AppProps) {
           />
         </div>
       )}
-      {metadataEditor && metadataEditor.projectId === project && <ProjectMetadataEditor key={`${identity.user.id}:${identity.workspace.id}:${metadataEditor.projectId}`} projectId={metadataEditor.projectId} trigger={metadataEditor.trigger} onClose={() => setMetadataEditor(null)} onSaved={metadataSaved} />}
-      <footer className={activeView === "check" || activeView === "report" ? "creativeWorkspace creativeWorkbenchFooter" : undefined}>
+      {metadataEditor && metadataEditor.projectId === project && <div className={activeView === "projects" ? "creativeWorkspace creativeDialogScope" : undefined}>
+        <ProjectMetadataEditor key={`${identity.user.id}:${identity.workspace.id}:${metadataEditor.projectId}`} projectId={metadataEditor.projectId} trigger={metadataEditor.trigger} onClose={() => setMetadataEditor(null)} onSaved={metadataSaved} />
+      </div>}
+      <footer className={activeView === "check" || activeView === "report" || activeView === "projects" ? "creativeWorkspace creativeWorkbenchFooter" : undefined}>
         原创演示文本 · 本地项目/版本/运行历史 · Provider 异常时安全降级
       </footer>
     </>

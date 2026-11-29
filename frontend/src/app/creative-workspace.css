@@ -474,6 +474,119 @@ html[data-creative-theme="dark"] .creativeWorkspace {
 .creativeReviewWorkspace .preparationRailEmpty { border-color: var(--creative-edge); border-radius: 7px; }
 .creativeReviewWorkspace .preparationRailEmpty span { display: none; }
 
+/* Manuscript library: catalogue, exact-version reading, then low-frequency identity tools. */
+.creativeWorkspace.creativeDocumentsWorkspace {
+  grid-template-columns: 204px minmax(0, 1fr);
+  gap: 28px;
+  width: min(1540px, 100%);
+  margin-inline: auto;
+  padding: 24px 28px 42px;
+  background: var(--creative-canvas);
+}
+
+.creativeDocumentsWorkspace .sideNav {
+  padding: 3px 18px 12px 0;
+  border: 0;
+  border-right: 1px solid var(--creative-line);
+  border-radius: 0;
+  background: transparent;
+}
+.creativeDocumentsWorkspace .sideNavTitle { padding: 7px 0 12px; border-color: var(--creative-line); }
+.creativeDocumentsWorkspace .storyNavGroup > button { color: var(--creative-muted); border-radius: 6px; }
+.creativeDocumentsWorkspace .storyNavGroup > button:hover:not(:disabled),
+.creativeDocumentsWorkspace .storyNavGroup > button.active { color: var(--creative-ink); border-color: transparent; background: var(--creative-tint); }
+.creativeDocumentsWorkspace .storyNavGroup > button.active { box-shadow: inset 2px 0 var(--creative-action); }
+.creativeDocumentsWorkspace .storyNavGroup small { color: var(--creative-action); }
+.creativeDocumentsWorkspace .navProvider,
+.creativeDocumentsWorkspace .sampleShelf { border-color: var(--creative-line); background: transparent; }
+
+.creativeDocumentsWorkspace .mainCanvas { padding: 0; border-radius: 0; background: transparent; }
+.creativeDocumentsWorkspace .projectPanel.workspaceView { padding: 0; border: 0; border-radius: 0; background: transparent; box-shadow: none; }
+.creativeDocumentsWorkspace button {
+  color: var(--creative-muted);
+  border-color: var(--creative-control);
+  border-radius: 7px;
+  background: var(--creative-surface);
+  box-shadow: none;
+  text-shadow: none;
+}
+.creativeDocumentsWorkspace button:hover:not(:disabled) { color: var(--creative-ink); border-color: var(--creative-action); background: var(--creative-tint); transform: none; }
+.creativeDocumentsWorkspace :is(input, select, textarea) { color: var(--creative-ink); border-color: var(--creative-control); background: var(--creative-surface); }
+.creativeDocumentsWorkspace .storyOperationMessage { position: static; margin-bottom: 10px; border-color: var(--creative-line); background: var(--creative-tint); }
+
+.creativeDocumentsWorkspace .storyDocumentHeader {
+  align-items: end;
+  margin-bottom: 16px;
+  padding: 2px 0 18px;
+  border-bottom: 1px solid var(--creative-line);
+}
+.creativeDocumentsWorkspace .storyDocumentHeader h1 { margin: 0 0 5px; font-family: var(--creative-heading); font-size: clamp(30px, 3.2vw, 42px); line-height: 1.25; letter-spacing: -.02em; }
+.creativeDocumentsWorkspace .storyDocumentHeader p { color: var(--creative-muted); }
+.creativeDocumentsWorkspace .storyDocumentActions { max-width: 52%; }
+.creativeDocumentsWorkspace .storyDocumentActions .creativeDocumentsPrimaryAction { color: var(--creative-on-action); border-color: var(--creative-action); background: var(--creative-action); }
+.creativeDocumentsWorkspace .storyDocumentActions .creativeDocumentsPrimaryAction:hover:not(:disabled) { color: var(--creative-on-action); background: color-mix(in srgb, var(--creative-action), var(--creative-on-action) 9%); }
+
+.creativeDocumentsWorkspace .documentLibraryHeading { margin-bottom: 12px; }
+.creativeDocumentsWorkspace .documentLibraryHeading h3 { font-family: var(--creative-heading); font-size: 21px; }
+.creativeDocumentsWorkspace .documentLibrarySurface {
+  border-color: var(--creative-line);
+  border-radius: 9px;
+  background: var(--creative-surface);
+  box-shadow: 0 18px 42px color-mix(in srgb, var(--color-shadow), transparent 50%);
+}
+.creativeDocumentsWorkspace .documentLibrary:not(.documentLibraryReaderOnly) .documentLibrarySurface { grid-template-columns: clamp(232px, 20vw, 262px) minmax(0, 1fr); }
+.creativeDocumentsWorkspace .documentLibraryCatalog { border-color: var(--creative-line); background: var(--creative-field); }
+.creativeDocumentsWorkspace .documentLibraryListHeading { border-color: var(--creative-line); }
+.creativeDocumentsWorkspace .documentLibrary .documentLibraryList button.selected { color: var(--creative-ink); border-left-color: var(--creative-action); background: var(--creative-tint); box-shadow: none; }
+.creativeDocumentsWorkspace .documentLibraryReader { padding: 20px 22px 22px; background: var(--creative-surface); }
+.creativeDocumentsWorkspace .documentLibraryReaderHeading { align-items: center; padding-bottom: 13px; border-bottom: 1px solid var(--creative-line); }
+.creativeDocumentsWorkspace .documentLibraryReaderHeading h4 { font-family: var(--creative-heading); font-size: 22px; }
+.creativeDocumentsWorkspace .documentLibraryReaderStatus span { border-color: var(--creative-line); border-radius: 4px; background: var(--creative-field); }
+.creativeDocumentsWorkspace .documentLibrary:not(.documentLibraryReaderOnly) .documentLibraryReaderLayout { display: grid; grid-template-columns: minmax(0, 1fr) clamp(208px, 18vw, 236px); gap: 22px; align-items: start; }
+.creativeDocumentsWorkspace .documentLibrary:not(.documentLibraryReaderOnly) .documentLibraryReadingPane { min-width: 0; }
+.creativeDocumentsWorkspace .documentLibrary:not(.documentLibraryReaderOnly) .documentLibraryInspector {
+  margin-top: 0;
+  padding: 0 0 0 20px;
+  border-top: 0;
+  border-left: 1px solid var(--creative-line);
+}
+.creativeDocumentsWorkspace .documentLibrary:not(.documentLibraryReaderOnly) .documentLibraryInspector h5 { margin-bottom: 13px; font-family: var(--creative-heading); font-size: 16px; }
+.creativeDocumentsWorkspace .documentLibrary:not(.documentLibraryReaderOnly) .documentLibraryVersionPicker { display: grid; align-items: stretch; gap: 9px; }
+.creativeDocumentsWorkspace .documentLibrary:not(.documentLibraryReaderOnly) .documentLibraryVersionPicker label { min-width: 0; }
+.creativeDocumentsWorkspace .documentLibrary:not(.documentLibraryReaderOnly) .documentLibraryMetadata { display: grid; gap: 0; margin: 16px 0; padding: 0; border-top: 1px solid var(--creative-line); border-bottom: 0; }
+.creativeDocumentsWorkspace .documentLibrary:not(.documentLibraryReaderOnly) .documentLibraryMetadata > div { padding: 10px 0; border-bottom: 1px solid var(--creative-line); }
+.creativeDocumentsWorkspace .documentLibrary:not(.documentLibraryReaderOnly) .documentLibraryTextSearch { padding-bottom: 13px; border-bottom: 1px solid var(--creative-line); }
+.creativeDocumentsWorkspace .documentLibraryLines { max-height: 66dvh; border-color: var(--creative-line); }
+.creativeDocumentsWorkspace .documentLibraryLines > li { line-height: 1.9; }
+.creativeDocumentsWorkspace .documentLibraryLineNumber { color: var(--creative-faint); }
+.creativeDocumentsWorkspace .documentLibraryPagination { border-color: var(--creative-line); }
+
+.creativeDocumentsWorkspace .projectSourceSearch { border-color: var(--creative-line); }
+.creativeDocumentsWorkspace .projectSourceSearch > summary { color: var(--creative-action); }
+.creativeDocumentsWorkspace .projectSourceSearchHits li,
+.creativeDocumentsWorkspace .projectSourceSearchHits blockquote { border-color: var(--creative-line); }
+.creativeDocumentsWorkspace .projectSourceSearchHits blockquote { background: var(--creative-field); }
+.creativeDocumentsWorkspace .guidedStorySampleWorkbench,
+.creativeDocumentsWorkspace .materialImpactCatalog,
+.creativeDocumentsWorkspace .storyMaterialTools { border-color: var(--creative-line); border-radius: 8px; background: var(--creative-surface); box-shadow: none; }
+.creativeDocumentsWorkspace .guidedStorySampleWorkbench { margin-top: 18px; margin-bottom: 0; border-left-color: var(--creative-action); }
+.creativeDocumentsWorkspace .guidedStorySampleSteps:not([open]) { border-bottom: 0; }
+.creativeDocumentsWorkspace .materialImpactCatalog { margin-block: 18px 0; }
+.creativeDocumentsWorkspace .storyMaterialTools { margin-top: 18px; }
+.creativeDocumentsWorkspace .storyMaterialTools > summary { color: var(--creative-ink); }
+.creativeDocumentsWorkspace .storyMaterialTools[open] > summary { border-color: var(--creative-line); }
+.creativeDocumentsWorkspace .contextWorkbench { border-color: var(--creative-line); border-radius: 7px; background: var(--creative-surface); box-shadow: none; }
+.creativeDocumentsWorkspace .contextWorkbenchLayout,
+.creativeDocumentsWorkspace .contextDocumentList,
+.creativeDocumentsWorkspace .contextEditor,
+.creativeDocumentsWorkspace .contextInferenceReview { border-color: var(--creative-line); background: var(--creative-surface); }
+.creativeDocumentsWorkspace .contextDocumentList button.selected,
+.creativeDocumentsWorkspace .contextOrigin,
+.creativeDocumentsWorkspace .contextDraftNotice,
+.creativeDocumentsWorkspace .contextObsoleteNotice,
+.creativeDocumentsWorkspace .contextInferenceReview li { background: var(--creative-tint); }
+.creativeDocumentsWorkspace .contextPublishDialog { color: var(--creative-ink); border-color: var(--creative-edge); background: var(--creative-surface); }
+
 .creativeWorkbenchFooter {
   color: var(--creative-muted);
   border-color: var(--creative-line);
@@ -482,6 +595,7 @@ html[data-creative-theme="dark"] .creativeWorkspace {
 
 .creativeDialogScope { background: transparent; }
 .creativeDialogScope .userGuide,
+.creativeDialogScope :is(.projectMetadataEditor, .loginReminder),
 .creativeProjectCenter .userGuide,
 .creativeGuestCenter .userGuide,
 .creativePublicHome .userGuide,
@@ -835,6 +949,14 @@ html[data-creative-theme="dark"] .creativeWorkspace {
   .creativeWorkspace.creativeReportWorkspace { grid-template-columns: 184px minmax(0, 1fr); gap: 18px; padding-inline: 20px; }
   .creativeReportWorkspace .storyReportSummary { grid-template-columns: repeat(4, minmax(100px, 1fr)); }
   .creativeReportWorkspace .storyReportSummary > button { grid-column: 1 / -1; justify-self: start; margin-block: 10px 14px; }
+  .creativeWorkspace.creativeDocumentsWorkspace { grid-template-columns: 184px minmax(0, 1fr); gap: 18px; padding-inline: 20px; }
+  .creativeDocumentsWorkspace .storyDocumentActions { max-width: 100%; justify-content: flex-start; }
+}
+
+@media (max-width: 1199px) {
+  .creativeDocumentsWorkspace .documentLibrary:not(.documentLibraryReaderOnly) .documentLibraryReaderLayout { grid-template-columns: minmax(0, 1fr); }
+  .creativeDocumentsWorkspace .documentLibrary:not(.documentLibraryReaderOnly) .documentLibraryInspector { margin-top: 18px; padding: 16px 0 0; border-top: 1px solid var(--creative-line); border-left: 0; }
+  .creativeDocumentsWorkspace .documentLibrary:not(.documentLibraryReaderOnly) .documentLibraryMetadata { grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 18px; }
 }
 
 @media (max-width: 1023px) {
@@ -848,6 +970,10 @@ html[data-creative-theme="dark"] .creativeWorkspace {
   .creativeWorkspace.creativeReportWorkspace { display: block; width: 100%; height: auto; padding: 12px 16px 30px; }
   .creativeReportWorkspace .sideNav { padding: 7px; border: 1px solid var(--creative-line); border-radius: 7px; background: var(--creative-surface); }
   .creativeReportWorkspace .mainCanvas { margin-top: 12px; }
+  .creativeWorkspace.creativeDocumentsWorkspace { display: block; width: 100%; height: auto; padding: 12px 16px 30px; }
+  .creativeDocumentsWorkspace .sideNav { padding: 7px; border: 1px solid var(--creative-line); border-radius: 7px; background: var(--creative-surface); }
+  .creativeDocumentsWorkspace .mainCanvas { margin-top: 12px; }
+  .creativeDocumentsWorkspace .documentLibrary:not(.documentLibraryReaderOnly) .documentLibrarySurface { grid-template-columns: 230px minmax(0, 1fr); }
   .creativeReportWorkspace .storyReportIssues .storyCurrentIssue:not([hidden]) {
     grid-template-columns: minmax(0, 1fr);
     grid-template-areas: "brief" "reader" "feedback";
@@ -908,6 +1034,12 @@ html[data-creative-theme="dark"] .creativeWorkspace {
   .creativeReviewWorkspace .storyNavigation { grid-template-columns: repeat(4, minmax(0, 1fr)); }
   .creativeWorkbenchTop .topActions > .creativeThemeToggle { display: inline-flex !important; }
 
+  .creativeDocumentsWorkspace .storyDocumentHeader { padding-bottom: 14px; }
+  .creativeDocumentsWorkspace .storyDocumentHeader h1 { font-size: 30px; }
+  .creativeDocumentsWorkspace .documentLibraryReader { padding: 16px; }
+  .creativeDocumentsWorkspace .documentLibraryReaderHeading { align-items: flex-start; }
+  .creativeDocumentsWorkspace .documentLibrary:not(.documentLibraryReaderOnly) .documentLibraryMetadata { grid-template-columns: minmax(0, 1fr); }
+
   .creativeReportWorkspace .reportHelpHeading { grid-template-columns: minmax(0, 1fr); gap: 12px; }
   .creativeReportWorkspace .creativeReportTitle h1 { font-size: 30px; }
   .creativeReportWorkspace .creativeReportHelpActions { justify-content: stretch; }
@@ -931,6 +1063,19 @@ html[data-creative-theme="dark"] .creativeWorkspace {
   .creativeReportWorkspace .compactUnchangedImpact > details { grid-column: 1 / -1; }
   .creativeReportWorkspace .reportFrozenInputs li { grid-template-columns: minmax(76px, auto) minmax(0, 1fr); }
   .creativeReportWorkspace .reportFrozenInputs li > small { grid-column: 2; }
+}
+
+@media (max-width: 767px) {
+  .creativeDocumentsWorkspace .storyDocumentActions { grid-template-columns: repeat(2, minmax(0, 1fr)); width: 100%; }
+  .creativeDocumentsWorkspace .storyDocumentActions button { width: 100%; }
+  .creativeDocumentsWorkspace .storyDocumentActions button:last-child { grid-column: 1 / -1; }
+  .creativeDocumentsWorkspace .documentLibrary:not(.documentLibraryReaderOnly) .documentLibrarySurface { grid-template-columns: minmax(0, 1fr); }
+  .creativeDocumentsWorkspace .documentLibrary:not(.documentLibraryReaderOnly) .documentLibraryReaderLayout { display: block; }
+  .creativeDocumentsWorkspace .documentLibraryReaderStatus { width: 100%; }
+  .creativeDocumentsWorkspace .documentLibrary:not(.documentLibraryReaderOnly) .documentLibraryInspector { margin-top: 16px; }
+  .creativeDocumentsWorkspace .documentLibrarySearch > div { flex-wrap: wrap; }
+  .creativeDocumentsWorkspace .documentLibrarySearch input { flex: 1 1 100%; }
+  .creativeDocumentsWorkspace .guidedStorySampleWorkbench { padding: 14px; }
 }
 
 @media (prefers-reduced-motion: reduce) {

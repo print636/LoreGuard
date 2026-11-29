@@ -170,7 +170,12 @@ test("author report distinguishes a processed draft without a matching observati
   for (const [width, height] of [[375, 812], [812, 375]]) {
     await page.setViewportSize({ width, height });
     await expect(scope).toBeVisible();
-    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    // A viewport change and the responsive style/layout do not always settle
+    // on the same frame. Still require no overflow at the exact target width.
+    await expect.poll(() => page.evaluate(() => ({
+      viewport: innerWidth,
+      overflow: Math.max(0, document.documentElement.scrollWidth - innerWidth),
+    }))).toEqual({ viewport: width, overflow: 0 });
     if (process.env.LOREGUARD_E2E_VISUAL_QA === "1") {
       await scope.screenshot({ path: testInfo.outputPath(`target-summary-${width}.png`) });
     }
