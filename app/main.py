@@ -25,7 +25,8 @@ from starlette.types import Scope
 
 from .config import CHARACTER_TARGET_FOCUS_POLICY_V1, CLAIM_RESOLUTION_POLICY_V1, HABIT_ACTION_SELECTION_POLICY_V1, HABIT_OBJECT_CHAIN_POLICY_V1, HABIT_SCENE_POLICY_V1, HABIT_SCOPE_POLICY_V2, SELECTED_CLAIM_RESOLUTION_POLICY_V3, get_settings
 from .character_claim_resolution import CLAIM_RESOLUTION_KEY
-from .config import NARRATIVE_TIME_KNOWLEDGE_POLICY_V1, SEMANTIC_STATE_POLICY_V1, NARRATIVE_TIME_SCOPE_POLICY_V1
+from .config import (ITEM_EVENT_ORDER_POLICY_V1, NARRATIVE_TIME_KNOWLEDGE_POLICY_V1,
+                     NARRATIVE_TIME_SCOPE_POLICY_V1, SEMANTIC_STATE_POLICY_V1)
 from .config import KNOWLEDGE_ACQUISITION_PROOF_POLICY_V2
 from .config import CHARACTER_EXPLANATION_ASSERTIONS_POLICY_V1, CHARACTER_GROWTH_DIRECTION_POLICY_V1, HABIT_PRIOR_SCENE_POLICY_V1, PREFERENCE_CONTINUATION_POLICY_V1
 from .auth import (
@@ -115,6 +116,7 @@ from .story_samples import (
     foggy_ferry_info,
 )
 from .review_input_plan import build_review_input_plan
+from .item_event_order_storage import ITEM_EVENT_ORDER_REFS_KEY
 from .report_evidence_preview import (
     HABIT_SCOPE_REFS_KEY,
     EvidencePreviewKind,
@@ -6343,6 +6345,7 @@ def start_analysis(
         coverage["knowledge_acquisition_proof_policy"] = KNOWLEDGE_ACQUISITION_PROOF_POLICY_V2
         coverage["semantic_state_policy"] = SEMANTIC_STATE_POLICY_V1
         coverage["narrative_time_scope_policy"] = NARRATIVE_TIME_SCOPE_POLICY_V1
+        coverage["item_event_order_policy"] = ITEM_EVENT_ORDER_POLICY_V1
         if timing is not None:
             coverage[EXECUTION_LIMITS_KEY] = timing
         provider_runtime = account_provider_runtime(
@@ -6808,6 +6811,7 @@ def start_recheck(
         coverage["knowledge_acquisition_proof_policy"] = KNOWLEDGE_ACQUISITION_PROOF_POLICY_V2
         coverage["semantic_state_policy"] = SEMANTIC_STATE_POLICY_V1
         coverage["narrative_time_scope_policy"] = NARRATIVE_TIME_SCOPE_POLICY_V1
+        coverage["item_event_order_policy"] = ITEM_EVENT_ORDER_POLICY_V1
         timing = execution_limits_payload(settings)
         if timing is not None:
             coverage[EXECUTION_LIMITS_KEY] = timing
@@ -7668,7 +7672,7 @@ def _without_private_character_metadata(payload):
         return {
             key: _without_private_character_metadata(value)
             for key, value in payload.items()
-            if key not in {"target_focus_review_v1", "failure_diagnostic_v1", "explanation_assertion_refs_v1", "growth_direction_refs_v1", "habit_prior_scene_refs_v1", "assertion_binding_v1", "semantic_state_refs_v1", "semantic_state", "narrative_time_scope_refs_v1", "narrative_time_scope"}
+            if key not in {"target_focus_review_v1", "failure_diagnostic_v1", "explanation_assertion_refs_v1", "growth_direction_refs_v1", "habit_prior_scene_refs_v1", "assertion_binding_v1", "semantic_state_refs_v1", "semantic_state", "narrative_time_scope_refs_v1", "narrative_time_scope", ITEM_EVENT_ORDER_REFS_KEY}
         }
     if isinstance(payload, list):
         return [_without_private_character_metadata(value) for value in payload]

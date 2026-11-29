@@ -25,6 +25,7 @@ from .semantic_state import SEMANTIC_STATE_REFS_KEY
 from .semantic_state_storage import semantic_state_storage_payload
 from .narrative_time_scope import TIME_SCOPE_REFS_KEY
 from .narrative_time_scope_storage import time_scope_storage_payload
+from .item_event_order_storage import ITEM_EVENT_ORDER_REFS_KEY, item_event_order_storage_payload
 from .config import CHARACTER_EXPLANATION_ASSERTIONS_POLICY_V1, CHARACTER_GROWTH_DIRECTION_POLICY_V1, HABIT_PRIOR_SCENE_POLICY_V1
 from .character_habit_scope_review import HABIT_SCOPE_SYSTEM_PROMPT
 from .character_habit_scope_review_v2 import HABIT_SCOPE_SYSTEM_PROMPT_V2, HABIT_SCOPE_MAX_COMPLETION_TOKENS_V2
@@ -4123,6 +4124,12 @@ def execute_analysis(
             result.diagnostics.pop(TIME_SCOPE_REFS_KEY, None)
             if time_scope_refs is not None:
                 result.diagnostics[TIME_SCOPE_REFS_KEY] = time_scope_refs
+            result.diagnostics.pop(ITEM_EVENT_ORDER_REFS_KEY, None)
+            item_order_refs = item_event_order_storage_payload(
+                db, run=run, records=record_rows, directives=result.directives,
+            )
+            if item_order_refs is not None:
+                result.diagnostics[ITEM_EVENT_ORDER_REFS_KEY] = item_order_refs
             db.execute(delete(IssueRow).where(IssueRow.run_id == run_id))
             db.execute(
                 delete(AnalysisRecordRow).where(AnalysisRecordRow.run_id == run_id)

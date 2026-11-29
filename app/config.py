@@ -29,8 +29,19 @@ KNOWLEDGE_ACQUISITION_PROOF_POLICY_V1 = "knowledge-acquisition-proof-v1"
 KNOWLEDGE_ACQUISITION_PROOF_POLICY_V2 = "knowledge-acquisition-proof-v2"
 SEMANTIC_STATE_POLICY_V1 = "semantic-state-v1"
 NARRATIVE_TIME_SCOPE_POLICY_V1 = "narrative-time-scope-v1"
+ITEM_EVENT_ORDER_POLICY_V1 = "item-event-order-v1"
 HABIT_SCENE_CALL_TIMEOUT_SECONDS = 60.0
 HABIT_SCENE_PACKAGE_DEADLINE_SECONDS = 180.0
+
+
+def item_event_order_policy_enabled(coverage: object) -> bool:
+    """This projection is written only for a compatible, server-frozen run."""
+    return isinstance(coverage, dict) and (
+        coverage.get("item_event_order_policy") == ITEM_EVENT_ORDER_POLICY_V1
+        and coverage.get("narrative_time_scope_policy") == NARRATIVE_TIME_SCOPE_POLICY_V1
+        and coverage.get("narrative_time_knowledge_policy") == NARRATIVE_TIME_KNOWLEDGE_POLICY_V1
+        and coverage.get("semantic_state_policy") == SEMANTIC_STATE_POLICY_V1
+    )
 
 
 _SENSITIVE_SETTING_INPUTS = frozenset(

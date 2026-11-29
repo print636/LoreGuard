@@ -7,9 +7,11 @@ from __future__ import annotations
 
 from sqlalchemy import func, select
 
+from .config import item_event_order_policy_enabled
 from .db import (AnalysisDiagnosticRow, AnalysisRecordRow, AnalysisRunInputContextRow,
                  AnalysisRunInputRow, IssueRow)
 from .domain import ParsedDirective
+from .item_event_order_storage import ITEM_EVENT_ORDER_REFS_KEY, ITEM_EVENT_ORDER_SCHEMA, item_event_order_receipt
 from .narrative_relations import _absolute, _clock, compare_time_points
 from .narrative_time_scope import TIME_SCOPE_REFS_KEY, TIME_SCOPE_SCHEMA, member_matches
 from .narrative_time_scope_storage import time_scope_storage_payload
@@ -124,6 +126,8 @@ class _Snapshot:
         self.payload = diagnostic.payload if diagnostic and isinstance(diagnostic.payload, dict) else {}
         self.state_refs = _receipts(self.payload, SEMANTIC_STATE_REFS_KEY, SEMANTIC_STATE_SCHEMA)
         self.scope_refs = _receipts(self.payload, TIME_SCOPE_REFS_KEY, TIME_SCOPE_SCHEMA)
+        self.direct_refs = (_receipts(self.payload, ITEM_EVENT_ORDER_REFS_KEY, ITEM_EVENT_ORDER_SCHEMA)
+                            if item_event_order_policy_enabled(run.batch_coverage) else {})
         self.sources = {source.document_id: source for source in db.scalars(select(AnalysisRunInputRow).where(
             AnalysisRunInputRow.run_id == run.id)).all()}
         self.contexts = {source.id: db.get(AnalysisRunInputContextRow, source.id) for source in self.sources.values()}
@@ -169,6 +173,8 @@ class _Snapshot:
         all_pairs = {frozenset((left.id, right.id)) for index, left in enumerate(selected_records)
                      for right in selected_records[index + 1:]}
         self.blocked_pairs = set()
+        self.direct_orders = {}
+        selected_by_id = {record.id: record for record in selected_records}
         total = self.db.scalar(select(func.count()).select_from(AnalysisRecordRow).where(
             AnalysisRecordRow.run_id == self.run.id,
             AnalysisRecordRow.kind.in_(("narrative_time_scope", "narrative_time_relation"))))
@@ -199,6 +205,15 @@ class _Snapshot:
                                           and (pb is None or _possibly_same_time(pb.attrs.get("time"), right_time))}
             if not relevant_pairs:
                 continue
+            if record.kind == "narrative_time_relation" and row is not None:
+                direct = self._direct_order(record, row, source, selected_by_id)
+                if direct is not None:
+                    pair, checked = direct
+                    if pair in relevant_pairs:
+                        self.direct_orders.setdefault(pair, []).append((record, checked, source))
+                        relevant_pairs = relevant_pairs - {pair}
+                        if not relevant_pairs:
+                            continue
             receipt = self.scope_refs.get(record.id)
             if record.kind != "narrative_time_scope" or row is None or not isinstance(receipt, dict):
                 unavailable += 1
@@ -257,6 +272,32 @@ class _Snapshot:
             self.blocked_pairs.update(all_pairs)
         return valid, unavailable
 
+    def _direct_order(self, record, row, source, selected_by_id):
+        receipt = self.direct_refs.get(record.id)
+        if receipt is None:
+            return None
+        try:
+            ids = [entry["record_id"] for entry in receipt["endpoints"]]
+            if len(ids) != 2 or ids[0] == ids[1] or any(key not in selected_by_id for key in ids):
+                return None
+            endpoints = []
+            for key in ids:
+                endpoint = selected_by_id[key]
+                parsed, frozen_source, supported = self.load(endpoint)
+                if not supported or frozen_source is None or frozen_source.id != source.id:
+                    return None
+                endpoints.append((endpoint, parsed))
+            bound = row.model_copy(update={"narrative_relation": receipt["binding"]})
+            rebuilt = item_event_order_receipt(
+                run=self.run, record=record, relation=bound, endpoints=endpoints,
+                source=source, context=self.contexts[source.id],
+            )
+            if rebuilt == receipt:
+                return frozenset(ids), bound
+        except (AttributeError, TypeError, ValueError, KeyError, IndexError):
+            pass  # A missing/damaged direct proof is the original legacy barrier.
+        return None
+
 
 def _event(record, snapshot):
     row, source, supported = snapshot.load(record)
@@ -301,13 +342,16 @@ def get_item_journey(db, run, item_key, *, offset=0, limit=50):
     events = [_event(row, snapshot) for row in records]
     scopes, unavailable_relations = snapshot.scopes(records)
     relations, unknown, orders = [], 0, {}
+    event_relation_evidence = {}
     for index, left in enumerate(records):
         a, _, supported_a = snapshot.load(left)
         for right in records[index + 1:]:
             b, _, supported_b = snapshot.load(right)
-            order, evidence = (compare_time_points(a, b, [scope[1] for scope in scopes])
+            pair = frozenset((left.id, right.id))
+            direct = snapshot.direct_orders.get(pair, ())
+            order, evidence = (compare_time_points(a, b, [entry[1] for entry in (*scopes, *direct)])
                                if supported_a and supported_b
-                               and frozenset((left.id, right.id)) not in getattr(snapshot, "blocked_pairs", ())
+                               and pair not in snapshot.blocked_pairs
                                else (None, []))
             orders[left.id, right.id] = order
             orders[right.id, left.id] = -order if order is not None else None
@@ -315,9 +359,19 @@ def get_item_journey(db, run, item_key, *, offset=0, limit=50):
                 unknown += 1
             else:
                 evidence_ids = [record.id for record, scope, _ in scopes if scope.evidence in evidence]
+                used_direct = [entry for entry in direct if entry[1].evidence in evidence]
+                if used_direct:
+                    # Also expose both independently verified actions via the
+                    # existing ordinary frozen-record reader.
+                    for related, parsed, source in [*used_direct, *((x, *snapshot.load(x)[:2]) for x in (left, right))]:
+                        evidence_ids.append(related.id)
+                        event_relation_evidence[related.id] = dict(
+                            record_id=related.id, evidence=parsed.evidence.model_dump(mode="json"),
+                            document_version=source.document_version,
+                        )
                 relations.append(dict(left_record_id=left.id, right_record_id=right.id,
                                       order={-1: "before", 0: "same_time", 1: "after"}[order],
-                                      evidence_record_ids=evidence_ids))
+                                      evidence_record_ids=list(dict.fromkeys(evidence_ids))))
     source_missing = sum(event["source_status"] != "verified" for event in events)
     proof_missing = sum(event["semantic_status"] != "supported" for event in events)
     truncated = len(all_rows) > len(records) or all_count > scanned
@@ -354,7 +408,7 @@ def get_item_journey(db, run, item_key, *, offset=0, limit=50):
                 relations=relations,
                 relation_evidence=[dict(record_id=record.id, evidence=row.evidence.model_dump(mode="json"),
                                         document_version=source.document_version)
-                                   for record, row, source in scopes if record.id in used],
+                                    for record, row, source in scopes if record.id in used] + list(event_relation_evidence.values()),
                 coverage=dict(processed_records=len(records), total_records=len(all_rows), truncated=truncated,
                               source_unavailable=source_missing, proof_unavailable=proof_missing,
                               unresolved_time_pairs=unknown, run_partial=run_partial,
