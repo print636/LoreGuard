@@ -2115,13 +2115,13 @@ export default function App({ identity, onLoggedOut }: AppProps) {
 
   return (
     <>
-      {activeView !== "check" && activeView !== "report" && activeView !== "projects" && <div className="ambientDecor" aria-hidden="true">
+      {activeView !== "check" && activeView !== "report" && activeView !== "projects" && activeView !== "characters" && <div className="ambientDecor" aria-hidden="true">
         <i />
         <i />
         <i />
         <span>✦</span>
       </div>}
-      <header className={`topBar storyTopBar${activeView === "check" || activeView === "report" || activeView === "projects" ? " creativeWorkspace creativeWorkbenchTop" : ""}`}>
+      <header className={`topBar storyTopBar${activeView === "check" || activeView === "report" || activeView === "projects" || activeView === "characters" ? " creativeWorkspace creativeWorkbenchTop" : ""}`}>
         <button
           className="brand"
           onClick={() => navigateWorkspace("check")}
@@ -2154,7 +2154,7 @@ export default function App({ identity, onLoggedOut }: AppProps) {
           </button>
         </div>
         <div className="topActions">
-          {(activeView === "check" || activeView === "report" || activeView === "projects") && <ThemeToggle />}
+          {(activeView === "check" || activeView === "report" || activeView === "projects" || activeView === "characters") && <ThemeToggle />}
           <button
             className="projectCenterAction"
             onClick={() => browserNavigate("/app")}
@@ -2203,7 +2203,7 @@ export default function App({ identity, onLoggedOut }: AppProps) {
           </button>
         </div>
       </header>
-      <main className={`appShell storyWorkbench ${activeView === "characters" ? "characterMode" : activeView === "projects" ? "documentMode creativeWorkspace creativeDocumentsWorkspace" : activeView === "report" ? "storyReportMode creativeWorkspace creativeReportWorkspace" : activeView === "check" ? "reviewPreparationMode creativeWorkspace creativeReviewWorkspace" : ""}`}>
+      <main className={`appShell storyWorkbench ${activeView === "characters" ? "characterMode creativeWorkspace creativeCharacterWorkspace" : activeView === "projects" ? "documentMode creativeWorkspace creativeDocumentsWorkspace" : activeView === "report" ? "storyReportMode creativeWorkspace creativeReportWorkspace" : activeView === "check" ? "reviewPreparationMode creativeWorkspace creativeReviewWorkspace" : ""}`}>
         <aside className="sideNav" aria-label="创作工作台导航">
           <div className="sideNavTitle">
             <span>当前作品</span>
@@ -3837,7 +3837,7 @@ export default function App({ identity, onLoggedOut }: AppProps) {
         </div>
       )}
       {userGuideSelection && userGuideSelection.scope === evidenceReaderScope && (
-        <div className={activeView === "check" || activeView === "report" || activeView === "projects" ? "creativeWorkspace creativeDialogScope" : undefined}>
+        <div className={activeView === "check" || activeView === "report" || activeView === "projects" || activeView === "characters" ? "creativeWorkspace creativeDialogScope" : undefined}>
           <UserGuide
             key={`${userGuideSelection.scope}:${userGuideSelection.topic}`}
             initialTopic={userGuideSelection.topic}
@@ -3849,7 +3849,7 @@ export default function App({ identity, onLoggedOut }: AppProps) {
       {metadataEditor && metadataEditor.projectId === project && <div className={activeView === "projects" ? "creativeWorkspace creativeDialogScope" : undefined}>
         <ProjectMetadataEditor key={`${identity.user.id}:${identity.workspace.id}:${metadataEditor.projectId}`} projectId={metadataEditor.projectId} trigger={metadataEditor.trigger} onClose={() => setMetadataEditor(null)} onSaved={metadataSaved} />
       </div>}
-      <footer className={activeView === "check" || activeView === "report" || activeView === "projects" ? "creativeWorkspace creativeWorkbenchFooter" : undefined}>
+      <footer className={activeView === "check" || activeView === "report" || activeView === "projects" || activeView === "characters" ? "creativeWorkspace creativeWorkbenchFooter" : undefined}>
         原创演示文本 · 本地项目/版本/运行历史 · Provider 异常时安全降级
       </footer>
     </>

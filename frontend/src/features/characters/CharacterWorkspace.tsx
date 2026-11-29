@@ -124,6 +124,20 @@ function normalLink(event: MouseEvent<HTMLAnchorElement>): boolean {
   );
 }
 
+function characterMemoryKey(projectId: string, characterId: string): string {
+  return JSON.stringify([projectId, characterId]);
+}
+
+function rememberCharacterSection(
+  memory: Map<string, CharacterRouteState["section"]>,
+  key: string,
+  section: CharacterRouteState["section"],
+) {
+  memory.delete(key);
+  memory.set(key, section);
+  if (memory.size > 80) memory.delete(memory.keys().next().value!);
+}
+
 export default function CharacterWorkspace({
   projectId,
   documentCount,
@@ -142,6 +156,13 @@ export default function CharacterWorkspace({
     () => characterRouteStateFromSearch(routeSearch),
     [routeSearch],
   );
+  const rosterReturnRef = useRef({ projectId, query: route.query, page: 1 });
+  const recentSectionRef = useRef(new Map<string, CharacterRouteState["section"]>());
+  const rememberedRosterPage = rosterReturnRef.current.projectId === projectId &&
+    rosterReturnRef.current.query === route.query
+    ? rosterReturnRef.current.page
+    : 1;
+  const rosterPage = route.characterId ? rememberedRosterPage : route.page;
   const scopeKey = reviewScopeKey(projectId, route.characterId, route.candidateId);
   const reviewScopeRef = useRef({ key: scopeKey, generation: 0 });
   reviewScopeRef.current = advanceReviewScope(reviewScopeRef.current, scopeKey);
@@ -256,6 +277,14 @@ export default function CharacterWorkspace({
   }, [route.query]);
 
   useEffect(() => {
+    if (!route.characterId) {
+      rosterReturnRef.current = { projectId, query: route.query, page: route.page };
+      return;
+    }
+    rememberCharacterSection(recentSectionRef.current, characterMemoryKey(projectId, route.characterId), route.section);
+  }, [projectId, route.characterId, route.page, route.query, route.section]);
+
+  useEffect(() => {
     requestAnimationFrame(() => pageTitleRef.current?.focus());
   }, [projectId]);
 
@@ -288,7 +317,7 @@ export default function CharacterWorkspace({
     setListError("");
     void fetchCharacters(
       projectId,
-      { page: route.page, query: route.query },
+      { page: rosterPage, query: route.query },
       controller.signal,
     )
       .then(setCharacterPage)
@@ -303,7 +332,7 @@ export default function CharacterWorkspace({
   }, [
     projectId,
     projectLoading,
-    route.page,
+    rosterPage,
     route.query,
     listReload,
   ]);
@@ -680,6 +709,23 @@ export default function CharacterWorkspace({
     });
   }
 
+  function selectRosterCharacter(characterId: string) {
+    rosterReturnRef.current = { projectId, query: route.query, page: rosterPage };
+    navigate({
+      characterId,
+      section: recentSectionRef.current.get(characterMemoryKey(projectId, characterId)) || "profile",
+      candidateId: null,
+      page: 1,
+    });
+  }
+
+  function returnToRoster() {
+    if (route.characterId) {
+      rememberCharacterSection(recentSectionRef.current, characterMemoryKey(projectId, route.characterId), route.section);
+    }
+    navigate({ characterId: null, candidateId: null, page: rosterPage });
+  }
+
   async function decide(
     decision: CandidateDecision,
     comment: string,
@@ -935,7 +981,7 @@ export default function CharacterWorkspace({
               selectedId={route.characterId}
               query={route.query}
               searchDraft={searchDraft}
-              page={route.page}
+              page={rosterPage}
               total={characterPage?.total || 0}
               hasMore={Boolean(characterPage?.has_more)}
               loading={listLoading}
@@ -943,8 +989,9 @@ export default function CharacterWorkspace({
               onSearchDraftChange={setSearchDraft}
               onSearch={submitSearch}
               onClearSearch={() => navigate({ query: "", page: 1, characterId: null, candidateId: null })}
-              hrefFor={(characterId) => pathFor({ ...route, characterId, section: "profile", candidateId: null, page: 1 })}
-              onSelect={(characterId) => navigate({ characterId, section: "profile", candidateId: null, page: 1 })}
+              hrefFor={(characterId) => pathFor({ ...route, characterId,
+                section: recentSectionRef.current.get(characterMemoryKey(projectId, characterId)) || "profile", candidateId: null, page: 1 })}
+              onSelect={selectRosterCharacter}
               onPage={(page) => navigate({ page, characterId: null, candidateId: null })}
               onRetry={() => setListReload((value) => value + 1)}
             />
@@ -973,7 +1020,7 @@ export default function CharacterWorkspace({
                   <button
                     className="characterMobileBack"
                     type="button"
-                    onClick={() => navigate({ characterId: null, candidateId: null, page: 1 })}
+                    onClick={returnToRoster}
                   >
                     返回角色列表
                   </button>

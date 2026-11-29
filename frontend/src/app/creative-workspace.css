@@ -474,6 +474,138 @@ html[data-creative-theme="dark"] .creativeWorkspace {
 .creativeReviewWorkspace .preparationRailEmpty { border-color: var(--creative-edge); border-radius: 7px; }
 .creativeReviewWorkspace .preparationRailEmpty span { display: none; }
 
+/* Character archive: an index of people beside one evidence-backed folio. */
+.appShell.characterMode.creativeCharacterWorkspace {
+  grid-template-columns: 204px minmax(0, 1fr);
+  gap: 28px;
+  width: min(1540px, 100%);
+  margin-inline: auto;
+  padding: 24px 28px 42px;
+  background: var(--creative-canvas);
+}
+
+.creativeCharacterWorkspace .sideNav {
+  padding: 3px 18px 12px 0;
+  border: 0;
+  border-right: 1px solid var(--creative-line);
+  border-radius: 0;
+  background: transparent;
+}
+.creativeCharacterWorkspace .sideNavTitle { padding: 7px 0 12px; border-color: var(--creative-line); }
+.creativeCharacterWorkspace .storyNavGroup > button { color: var(--creative-muted); border-radius: 6px; }
+.creativeCharacterWorkspace .storyNavGroup > button:hover:not(:disabled),
+.creativeCharacterWorkspace .storyNavGroup > button.active { color: var(--creative-ink); border-color: transparent; background: var(--creative-tint); }
+.creativeCharacterWorkspace .storyNavGroup > button.active { box-shadow: inset 2px 0 var(--creative-action); }
+.creativeCharacterWorkspace .storyNavGroup small { color: var(--creative-action); }
+.creativeCharacterWorkspace .navProvider,
+.creativeCharacterWorkspace .sampleShelf { border-color: var(--creative-line); background: transparent; }
+.creativeCharacterWorkspace .mainCanvas { padding: 0; border-radius: 0; background: transparent; }
+
+.creativeCharacterWorkspace .characterWorkspace {
+  border-color: var(--creative-line);
+  border-radius: 9px;
+  color: var(--creative-ink);
+  background: var(--creative-surface);
+  box-shadow: 0 18px 42px color-mix(in srgb, var(--color-shadow), transparent 52%);
+}
+.creativeCharacterWorkspace .characterWorkspace :is(button, input, select, textarea) {
+  color: var(--creative-ink);
+  border-color: var(--creative-control);
+  border-radius: 7px;
+  background: var(--creative-surface);
+  box-shadow: none;
+  text-shadow: none;
+}
+.creativeCharacterWorkspace .characterWorkspace button:hover:not(:disabled) { color: var(--creative-ink); border-color: var(--creative-action); background: var(--creative-tint); transform: none; }
+.creativeCharacterWorkspace .characterWorkspace :is(a, button, input, select, textarea, [tabindex="-1"]):focus-visible { outline-color: var(--creative-action); box-shadow: none; }
+
+.creativeCharacterWorkspace .characterWorkspaceHead {
+  align-items: end;
+  padding: 24px 26px 18px;
+  border-color: var(--creative-line);
+  background: var(--creative-surface);
+}
+.creativeCharacterWorkspace .characterWorkspaceHead h1 { margin: 0 0 5px; font-family: var(--creative-heading); font-size: clamp(30px, 3.2vw, 42px); line-height: 1.25; letter-spacing: -.02em; }
+.creativeCharacterWorkspace .characterWorkspaceHead > div > p:last-child { color: var(--creative-muted); }
+.creativeCharacterWorkspace .characterRunRef { color: var(--creative-action); border-color: var(--creative-line); border-radius: 4px; background: var(--creative-field); font-family: inherit; }
+.creativeCharacterWorkspace .characterAnnouncement { border-left-color: var(--creative-action); background: var(--creative-tint); }
+.creativeCharacterWorkspace .characterActionError { border-left-color: var(--creative-danger); background: color-mix(in srgb, var(--creative-danger) 8%, transparent); }
+
+.creativeCharacterWorkspace .characterCoverage { border-color: var(--creative-line); background: var(--creative-field); }
+.creativeCharacterWorkspace .characterCoverage.full { border-left-color: var(--creative-action); }
+.creativeCharacterWorkspace .characterCoverage.partial { border-left-color: var(--creative-caution); }
+.creativeCharacterWorkspace .characterCoverage.rulesOnly,
+.creativeCharacterWorkspace .characterCoverage.unknown { border-left-color: var(--creative-danger); }
+.creativeCharacterWorkspace .characterCoverage :is(b, p) { color: var(--creative-ink); }
+.creativeCharacterWorkspace .characterCoverage p { color: var(--creative-muted); }
+
+.creativeCharacterWorkspace .characterLayout { grid-template-columns: clamp(240px, 20vw, 280px) minmax(0, 1fr); border-color: var(--creative-line); }
+.creativeCharacterWorkspace .characterRoster { border-color: var(--creative-line); background: var(--creative-field); }
+.creativeCharacterWorkspace .characterRosterCount { color: var(--creative-faint); }
+.creativeCharacterWorkspace .characterRosterCount b { color: var(--creative-action); }
+.creativeCharacterWorkspace .characterRosterList,
+.creativeCharacterWorkspace .characterRosterList li { border-color: var(--creative-line); }
+.creativeCharacterWorkspace .characterRosterList a { color: var(--creative-muted); }
+.creativeCharacterWorkspace .characterRosterList a:hover,
+.creativeCharacterWorkspace .characterRosterList a[aria-current="page"] { color: var(--creative-ink); background: var(--creative-tint); }
+.creativeCharacterWorkspace .characterRosterList a[aria-current="page"] { box-shadow: inset 3px 0 var(--creative-action); }
+.creativeCharacterWorkspace .characterRosterIdentity b { color: var(--creative-ink); }
+.creativeCharacterWorkspace .characterRosterIdentity small,
+.creativeCharacterWorkspace .characterRosterSignals small { color: var(--creative-faint); }
+.creativeCharacterWorkspace .characterRosterSignals strong { color: var(--creative-caution); }
+.creativeCharacterWorkspace .characterRosterSignals em { color: var(--creative-danger); }
+.creativeCharacterWorkspace .characterAvatar { color: var(--creative-action); border-color: var(--creative-line); border-radius: 5px; background: var(--creative-surface); font-family: var(--creative-heading); }
+.creativeCharacterWorkspace .characterRosterSkeleton i { background: linear-gradient(90deg, var(--creative-field), var(--creative-tint), var(--creative-field)); background-size: 200% 100%; }
+
+.creativeCharacterWorkspace .characterDetail { background: var(--creative-surface); }
+.creativeCharacterWorkspace .characterIdentity { border-color: var(--creative-line); }
+.creativeCharacterWorkspace .characterIdentity h2 { font-family: var(--creative-heading); }
+.creativeCharacterWorkspace .characterIdentity p,
+.creativeCharacterWorkspace .characterIdentity > span:last-child { color: var(--creative-muted); font-family: inherit; }
+.creativeCharacterWorkspace .characterSectionNav { border-color: var(--creative-line); }
+.creativeCharacterWorkspace .characterSectionNav a { color: var(--creative-muted); border-radius: 6px; }
+.creativeCharacterWorkspace .characterSectionNav a:hover,
+.creativeCharacterWorkspace .characterSectionNav a[aria-current="page"] { color: var(--creative-ink); border-color: var(--creative-line); background: var(--creative-tint); }
+.creativeCharacterWorkspace .characterSectionNav a[aria-current="page"] { box-shadow: inset 0 -2px var(--creative-action); }
+.creativeCharacterWorkspace .characterSectionNav span { color: var(--creative-caution); }
+
+.creativeCharacterWorkspace :is(.characterFilteredEmpty, .characterSectionEmpty, .characterSelectPrompt, .characterPrerequisite, .characterWorkspaceLoading, .characterInlineLoading) { border-color: var(--creative-control); background: var(--creative-field); }
+.creativeCharacterWorkspace .characterPanelError { border-color: color-mix(in srgb, var(--creative-danger) 45%, transparent); border-left-color: var(--creative-danger); background: color-mix(in srgb, var(--creative-danger) 7%, transparent); }
+.creativeCharacterWorkspace .characterProfilePolicy { border-color: var(--creative-line); border-left-color: var(--creative-action); background: var(--creative-tint); }
+.creativeCharacterWorkspace .characterProfileGroups > section,
+.creativeCharacterWorkspace .characterProfileGroups li,
+.creativeCharacterWorkspace .characterWithdrawnArchive,
+.creativeCharacterWorkspace .characterWithdrawnArchive li { border-color: var(--creative-line); }
+.creativeCharacterWorkspace .characterProfileGroups li span,
+.creativeCharacterWorkspace .characterScopeList li,
+.creativeCharacterWorkspace .characterWithdrawnArchive .characterProfileMetadata span { color: var(--creative-muted); border-color: var(--creative-line); background: var(--creative-field); }
+.creativeCharacterWorkspace .characterProfileGroups li > .characterWithdrawConfirm { border-color: color-mix(in srgb, var(--creative-danger) 45%, transparent); background: color-mix(in srgb, var(--creative-danger) 7%, transparent); }
+.creativeCharacterWorkspace .characterWithdrawActions .characterWithdrawDanger { color: #fff; border-color: var(--creative-danger); background: var(--creative-danger); }
+
+.creativeCharacterWorkspace :is(.candidateQueue, .candidateQueue > ul, .candidateQueue > ul li, .candidateStatement, .candidateSourceNeighbors, .candidateSourceGroup, .candidateSourceItem, .characterDriftList > li > article) { border-color: var(--creative-line); }
+.creativeCharacterWorkspace .candidateQueue > ul a:hover,
+.creativeCharacterWorkspace .candidateQueue > ul a.active,
+.creativeCharacterWorkspace .candidateSourceItem:not(.current):hover { background: var(--creative-tint); }
+.creativeCharacterWorkspace .candidateQueue > ul a.active { box-shadow: inset 3px 0 var(--creative-action); }
+.creativeCharacterWorkspace .candidateStatement span { color: var(--creative-action); border-color: var(--creative-line); }
+.creativeCharacterWorkspace .candidateStatement strong { color: var(--creative-caution); background: var(--creative-field); }
+.creativeCharacterWorkspace :is(.candidateTargetPreview, .candidateTraitMetadata, .candidateAxisBinding, .candidateAxisScopeReview, .candidateAxisScopeAcknowledgment, .characterAxisAlignmentPanel) { border-color: var(--creative-line); background: var(--creative-field); }
+.creativeCharacterWorkspace .candidateAxisMode button.active { color: var(--creative-ink); border-color: var(--creative-action); background: var(--creative-tint); }
+.creativeCharacterWorkspace .candidateAxisDefinition { border-left-color: var(--creative-action); background: var(--creative-tint); }
+.creativeCharacterWorkspace :is(.candidateReviewConditions, .candidateLimitations, .candidateSourceNotice) { border-left-color: var(--creative-caution); background: color-mix(in srgb, var(--creative-caution) 7%, transparent); }
+.creativeCharacterWorkspace .characterEvidenceList li { border-color: var(--creative-line); background: var(--creative-field); }
+.creativeCharacterWorkspace .characterEvidenceList blockquote { border-left-color: var(--creative-action); background: var(--creative-surface); }
+.creativeCharacterWorkspace .characterEvidenceGroup.contrary blockquote { border-left-color: var(--creative-caution); }
+.creativeCharacterWorkspace .characterEvidenceTarget { color: var(--creative-ink); border-bottom-color: var(--creative-action); background: var(--creative-tint); }
+.creativeCharacterWorkspace .characterEvidenceContext { text-decoration-color: var(--creative-action); }
+.creativeCharacterWorkspace .candidateDecision { border-color: var(--creative-line); border-left-color: var(--creative-action); background: var(--creative-field); }
+.creativeCharacterWorkspace .candidateDecision.blocked { border-left-color: var(--creative-caution); }
+.creativeCharacterWorkspace .candidateDecision .characterConfirm { color: var(--creative-on-action); border-color: var(--creative-action); background: var(--creative-action); }
+.creativeCharacterWorkspace :is(.candidateAxisError, .candidateAxisErrorSummary) { border-left-color: var(--creative-danger); background: color-mix(in srgb, var(--creative-danger) 7%, transparent); }
+.creativeCharacterWorkspace .characterDriftList > li > article { border-left-color: var(--creative-danger); background: var(--creative-field); }
+.creativeCharacterWorkspace .characterReportLink,
+.creativeCharacterWorkspace .characterAxisAlignOpen { color: var(--creative-action); border-color: var(--creative-control); background: var(--creative-surface); }
+
 /* Manuscript library: catalogue, exact-version reading, then low-frequency identity tools. */
 .creativeWorkspace.creativeDocumentsWorkspace {
   grid-template-columns: 204px minmax(0, 1fr);
@@ -951,6 +1083,7 @@ html[data-creative-theme="dark"] .creativeWorkspace {
   .creativeReportWorkspace .storyReportSummary > button { grid-column: 1 / -1; justify-self: start; margin-block: 10px 14px; }
   .creativeWorkspace.creativeDocumentsWorkspace { grid-template-columns: 184px minmax(0, 1fr); gap: 18px; padding-inline: 20px; }
   .creativeDocumentsWorkspace .storyDocumentActions { max-width: 100%; justify-content: flex-start; }
+  .appShell.characterMode.creativeCharacterWorkspace { grid-template-columns: 184px minmax(0, 1fr); gap: 18px; padding-inline: 20px; }
 }
 
 @media (max-width: 1199px) {
@@ -974,6 +1107,10 @@ html[data-creative-theme="dark"] .creativeWorkspace {
   .creativeDocumentsWorkspace .sideNav { padding: 7px; border: 1px solid var(--creative-line); border-radius: 7px; background: var(--creative-surface); }
   .creativeDocumentsWorkspace .mainCanvas { margin-top: 12px; }
   .creativeDocumentsWorkspace .documentLibrary:not(.documentLibraryReaderOnly) .documentLibrarySurface { grid-template-columns: 230px minmax(0, 1fr); }
+  .appShell.characterMode.creativeCharacterWorkspace { display: block; width: 100%; height: auto; padding: 12px 16px 30px; }
+  .creativeCharacterWorkspace .sideNav { padding: 7px; border: 1px solid var(--creative-line); border-radius: 7px; background: var(--creative-surface); }
+  .creativeCharacterWorkspace .mainCanvas { margin-top: 12px; }
+  .creativeCharacterWorkspace .characterLayout { grid-template-columns: 190px minmax(0, 1fr); }
   .creativeReportWorkspace .storyReportIssues .storyCurrentIssue:not([hidden]) {
     grid-template-columns: minmax(0, 1fr);
     grid-template-areas: "brief" "reader" "feedback";
@@ -1040,6 +1177,9 @@ html[data-creative-theme="dark"] .creativeWorkspace {
   .creativeDocumentsWorkspace .documentLibraryReaderHeading { align-items: flex-start; }
   .creativeDocumentsWorkspace .documentLibrary:not(.documentLibraryReaderOnly) .documentLibraryMetadata { grid-template-columns: minmax(0, 1fr); }
 
+  .creativeCharacterWorkspace .characterWorkspaceHead { padding: 19px 16px 16px; }
+  .creativeCharacterWorkspace .characterWorkspaceHead h1 { font-size: 30px; }
+
   .creativeReportWorkspace .reportHelpHeading { grid-template-columns: minmax(0, 1fr); gap: 12px; }
   .creativeReportWorkspace .creativeReportTitle h1 { font-size: 30px; }
   .creativeReportWorkspace .creativeReportHelpActions { justify-content: stretch; }
@@ -1076,6 +1216,12 @@ html[data-creative-theme="dark"] .creativeWorkspace {
   .creativeDocumentsWorkspace .documentLibrarySearch > div { flex-wrap: wrap; }
   .creativeDocumentsWorkspace .documentLibrarySearch input { flex: 1 1 100%; }
   .creativeDocumentsWorkspace .guidedStorySampleWorkbench { padding: 14px; }
+  .creativeCharacterWorkspace .characterLayout { display: block; }
+  .creativeCharacterWorkspace .characterRoster { padding: 14px; border-right: 0; }
+  .creativeCharacterWorkspace .characterDetail { padding: 16px 14px 24px; }
+  .creativeCharacterWorkspace .characterSectionNav a { min-height: 48px; }
+  .creativeCharacterWorkspace .characterMobileBack,
+  .creativeCharacterWorkspace .candidateMobileBack { color: var(--creative-action); }
 }
 
 @media (prefers-reduced-motion: reduce) {
