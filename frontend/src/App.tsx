@@ -570,7 +570,7 @@ export default function App({ identity, onLoggedOut }: AppProps) {
   const [visualLoading, setVisualLoading] = useState<
     "graph" | "timeline" | null
   >(null);
-  const [visualError, setVisualError] = useState("");
+  const [visualError, setVisualError] = useState<{ kind: "graph" | "timeline"; message: string } | null>(null);
   const [uploadRole, setUploadRole] = useState<DocumentRole | null>(null);
   const [uploadScope, setUploadScope] = useState("");
   const [projectLoading, setProjectLoading] = useState(false);
@@ -847,7 +847,7 @@ export default function App({ identity, onLoggedOut }: AppProps) {
     setGraph(null);
     setTimeline(null);
     setVisualLoading(null);
-    setVisualError("");
+    setVisualError(null);
     setFocusedIssue(null);
   }
   async function loadSelectedProjectSummary(id: string) {
@@ -1251,7 +1251,7 @@ export default function App({ identity, onLoggedOut }: AppProps) {
     setGraph(null);
     setTimeline(null);
     setVisualLoading(null);
-    setVisualError("");
+    setVisualError(null);
     return true;
   }
   function subscribe(
@@ -1378,7 +1378,7 @@ export default function App({ identity, onLoggedOut }: AppProps) {
     setGraph(null);
     setTimeline(null);
     setVisualLoading(null);
-    setVisualError("");
+    setVisualError(null);
     setFocusedIssue(null);
     if (info.status === "completed") {
       if (!await loadCompleted(info.id, epoch)) return;
@@ -1431,7 +1431,7 @@ export default function App({ identity, onLoggedOut }: AppProps) {
       setGraph(null);
       setTimeline(null);
       setVisualLoading(null);
-      setVisualError("");
+      setVisualError(null);
       setFocusedIssue(null);
       setRunInfo(null);
       setAcceptedModelExecution(null);
@@ -1880,24 +1880,29 @@ export default function App({ identity, onLoggedOut }: AppProps) {
       const params = new URLSearchParams(routeSearch); params.set("view", kind);
       browserNavigate(`${workspacePath("visual", project, run)}?${params}`, { replace: true });
     }
-    if (!run || runInfo?.status !== "completed") return;
-    if ((kind === "graph" && graph) || (kind === "timeline" && timeline))
+    if (!run || !reportSelectionCurrent || runInfo?.status !== "completed") return;
+    if ((kind === "graph" && graph?.run_id === run) || (kind === "timeline" && timeline?.run_id === run))
       return;
     const epoch = viewEpochRef.current;
+    const requestedRun = run;
     try {
       setVisualLoading(kind);
-      setVisualError("");
+      setVisualError(null);
       const data = await apiJson<GraphResponse | TimelineResponse>(
-        visualizationPath(run, kind),
+        visualizationPath(requestedRun, kind),
       );
       if (epoch !== viewEpochRef.current) return;
+      if (!data || data.run_id !== requestedRun) {
+        throw new Error("返回内容与当前所选审查不一致，页面没有显示这份投影。请重试。");
+      }
       if (kind === "graph") setGraph(data as GraphResponse);
       else setTimeline(data as TimelineResponse);
     } catch (error) {
       if (epoch === viewEpochRef.current)
-        setVisualError(
-          `加载${kind === "graph" ? "关系图" : "时间线"}失败：${String(error)}`,
-        );
+        setVisualError({
+          kind,
+          message: `加载${kind === "graph" ? "关系图" : "时间线"}失败：${String(error)}`,
+        });
     } finally {
       if (epoch === viewEpochRef.current) setVisualLoading(null);
     }
@@ -2111,7 +2116,7 @@ export default function App({ identity, onLoggedOut }: AppProps) {
 
   const currentReportIssueId = visibleIssues.find(issue => issue.id === focusedIssue)?.id || visibleIssues[0]?.id;
   const reportRevisionIssueId = chapterFilterActive ? currentReportIssueId || null : focusedIssue;
-  const creativeWorkspaceActive = ["check", "report", "projects", "characters", "revision", "diff", "audit"].includes(activeView);
+  const creativeWorkspaceActive = ["check", "report", "projects", "characters", "revision", "diff", "audit", "visual"].includes(activeView);
   const creativeWorkspaceClass = activeView === "characters" ? "characterMode creativeWorkspace creativeCharacterWorkspace"
     : activeView === "projects" ? "documentMode creativeWorkspace creativeDocumentsWorkspace"
     : activeView === "report" ? "storyReportMode creativeWorkspace creativeReportWorkspace"
@@ -2119,8 +2124,12 @@ export default function App({ identity, onLoggedOut }: AppProps) {
     : activeView === "revision" ? "revisionMode creativeWorkspace creativeRevisionWorkspace"
     : activeView === "diff" ? "diffMode creativeWorkspace creativeTraceWorkspace creativeDiffWorkspace"
     : activeView === "audit" ? "auditMode creativeWorkspace creativeTraceWorkspace creativeAuditWorkspace"
+    : activeView === "visual" ? "visualMode creativeWorkspace creativeVisualWorkspace"
     : "";
   const selectedRunResultsVerified = reportSelectionCurrent && runInfo?.status === "completed";
+  const visualRunReady = reportSelectionCurrent && runInfo?.status === "completed";
+  const currentGraph = visualRunReady && graph?.run_id === run ? graph : null;
+  const currentTimeline = visualRunReady && timeline?.run_id === run ? timeline : null;
   useEffect(() => {
     if (activeView !== "report" || !currentReportIssueId || !run) return;
     const key = `${run}:${currentReportIssueId}`;
@@ -2961,71 +2970,73 @@ export default function App({ identity, onLoggedOut }: AppProps) {
           )}
           {!routeProblem && activeView === "visual" && (
             <section className="visualization workspaceView">
-              <div className="sectionHead">
+              <header className="creativeVisualHeader">
                 <div>
-                  <h2>关系与时间</h2>
+                  <p className="eyebrow">叙事轨迹</p>
+                  <h1>关系与时间</h1>
+                  <p>从一份已完成审查中核对物品去向、关系和时点。图与时间线是已保存记录的只读投影，不会补做审查。</p>
                 </div>
-                <div className="visualTabs">
-                  <button type="button" className={visualTab === "items" ? "active" : ""} aria-pressed={visualTab === "items"}
-                    onClick={() => { const selection = journeyRoute(routeSearch); setVisualTab("items"); browserNavigate(`${workspacePath("visual", project || null, run || null)}${journeySearch(selection.item, selection.issue)}`); }}>物品去向</button>
-                  <button
-                    className={visualTab === "graph" && graph ? "active" : ""}
-                    disabled={
-                      !run ||
-                      runInfo?.status !== "completed" ||
-                      visualLoading !== null
-                    }
-                    onClick={() => void loadVisualization("graph")}
-                  >
-                    {visualLoading === "graph"
-                      ? "加载关系图…"
-                      : graph
-                        ? "查看关系图"
-                        : "生成关系图"}
-                  </button>
-                  <button
-                    className={
-                      visualTab === "timeline" && timeline ? "active" : ""
-                    }
-                    disabled={
-                      !run ||
-                      runInfo?.status !== "completed" ||
-                      visualLoading !== null
-                    }
-                    onClick={() => void loadVisualization("timeline")}
-                  >
-                    {visualLoading === "timeline"
-                      ? "加载时间线…"
-                      : timeline
-                        ? "查看时间线"
-                        : "生成时间线"}
-                  </button>
+                <div className={`creativeVisualRun ${visualRunReady ? "ready" : "unavailable"}`}>
+                  <span>所选审查</span>
+                  <b>{reportSelectionCurrent && runInfo ? reviewTimeLabel(runInfo.created_at) : "尚未选择可核实的审查"}</b>
+                  <small>{reportSelectionCurrent && runInfo ? reviewStatusLabel(runInfo.status) : projectLoading ? "正在读取任务" : "关系和时点尚不可核对"}</small>
+                  <button type="button" onClick={() => navigateWorkspace("audit")}>从历史任务选择审查</button>
                 </div>
-              </div>
-              {visualTab !== "items" && visualError && (
-                <div className="visualWarning">{visualError}</div>
-              )}
+              </header>
+              <nav className="visualTabs" aria-label="关系与时间视图">
+                <button type="button" className={visualTab === "items" ? "active" : ""} aria-pressed={visualTab === "items"}
+                  onClick={() => { const selection = journeyRoute(routeSearch); setVisualTab("items"); browserNavigate(`${workspacePath("visual", project || null, run || null)}${journeySearch(selection.item, selection.issue)}`); }}>物品去向</button>
+                <button
+                  type="button"
+                  className={visualTab === "graph" ? "active" : ""}
+                  aria-pressed={visualTab === "graph"}
+                  disabled={!visualRunReady || visualLoading !== null}
+                  onClick={() => void loadVisualization("graph")}
+                >
+                  {visualLoading === "graph" ? "正在加载关系图…" : currentGraph ? "查看关系图" : "加载关系图"}
+                </button>
+                <button
+                  type="button"
+                  className={visualTab === "timeline" ? "active" : ""}
+                  aria-pressed={visualTab === "timeline"}
+                  disabled={!visualRunReady || visualLoading !== null}
+                  onClick={() => void loadVisualization("timeline")}
+                >
+                  {visualLoading === "timeline" ? "正在加载时间线…" : currentTimeline ? "查看时间线" : "加载时间线"}
+                </button>
+              </nav>
+              <p className="creativeVisualBoundary">物品记录按原核对状态读取；关系图和时间线只有在你主动加载时才读取对应投影。位置、相邻与画布距离都不能单独证明剧情先后或关系强弱。</p>
               {visualTab === "items" ? <Suspense fallback={<p role="status">正在打开物品历程…</p>}>
                 <ItemJourney key={`${project}:${run}`} projectId={project} runId={run} createdAt={runInfo?.created_at}
                   status={!projectLoading && runInfo?.id === run && runInfo.project_id === project ? runInfo.status : undefined}
                   search={routeSearch} refreshKey={docs} onChooseRun={() => navigateWorkspace("audit")}
                   onRouteChange={(search, replace) => browserNavigate(`${workspacePath("visual", project, run)}${search}`, { replace })} />
-              </Suspense> : visualTab === "graph" && graph ? (
+              </Suspense> : visualTab === "graph" && visualLoading === "graph" ? <div className="visualEmpty" role="status">正在读取这份审查的关系投影…</div>
+                : visualTab === "timeline" && visualLoading === "timeline" ? <div className="visualEmpty" role="status">正在读取这份审查的时间投影…</div>
+                : visualError?.kind === visualTab ? <div className="visualFailure" role="alert">
+                  <p>{visualError.message}</p>
+                  <button type="button" disabled={!visualRunReady || visualLoading !== null} onClick={() => void loadVisualization(visualTab)}>重新加载{visualTab === "graph" ? "关系图" : "时间线"}</button>
+                </div>
+                : visualTab === "graph" && currentGraph ? (
                 <Suspense
                   fallback={
                     <div className="visualEmpty">正在加载关系图组件…</div>
                   }
                 >
-                  <RelationGraph data={graph} focusedIssueId={focusedIssue} />
+                  <RelationGraph data={currentGraph} focusedIssueId={focusedIssue} />
                 </Suspense>
-              ) : visualTab === "timeline" && timeline ? (
+              ) : visualTab === "timeline" && currentTimeline ? (
                 <NarrativeTimeline
-                  data={timeline}
+                  data={currentTimeline}
                   focusedIssueId={focusedIssue}
                 />
               ) : (
                 <div className="visualEmpty">
-                  关系图和时间线不会自动生成。需要时点击上方按钮，本页才会请求对应数据。
+                  {!visualRunReady
+                    ? "请先选择一份已完成审查。失败、取消、进行中或尚未核实的任务不会在这里显示成空关系或空时间线。"
+                    : visualTab === "graph"
+                      ? "关系图尚未加载。需要时点击“加载关系图”；进入页面或切换主题不会自动请求。"
+                      : "时间线尚未加载。需要时点击“加载时间线”；进入页面或切换主题不会自动请求。"}
                 </div>
               )}
             </section>
@@ -3709,7 +3720,7 @@ export default function App({ identity, onLoggedOut }: AppProps) {
             onOpenReport={() => navigateWorkspace("report")}
           />
         )}
-        {activeView !== "check" && activeView !== "characters" && activeView !== "projects" && activeView !== "revision" && activeView !== "diff" && activeView !== "audit" && (
+        {activeView !== "check" && activeView !== "characters" && activeView !== "projects" && activeView !== "revision" && activeView !== "diff" && activeView !== "audit" && activeView !== "visual" && (
         <aside className="resultRail" aria-label="运行与冲突报告">
           <div className="resultRailHead">
             <div>

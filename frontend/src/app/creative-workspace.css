@@ -617,6 +617,159 @@ html[data-creative-theme="dark"] .creativeWorkspace {
 .creativeAuditWorkspace .recordGrid span { color: var(--creative-action); font-family: inherit; }
 .creativeAuditWorkspace .records details.developerFields { border-color: var(--creative-line); background: var(--creative-surface); }
 
+/* Relationship desk: read saved narrative traces without implying new review work. */
+.appShell.storyWorkbench.creativeVisualWorkspace {
+  grid-template-columns: 204px minmax(0, 1fr);
+  gap: 28px;
+  width: min(1540px, 100%);
+  max-width: none;
+  margin-inline: auto;
+  padding: 24px 28px 42px;
+  background: var(--creative-canvas);
+}
+.creativeVisualWorkspace .sideNav {
+  padding: 3px 18px 12px 0;
+  border: 0;
+  border-right: 1px solid var(--creative-line);
+  border-radius: 0;
+  background: transparent;
+}
+.creativeVisualWorkspace .sideNavTitle { padding: 7px 0 12px; border-color: var(--creative-line); }
+.creativeVisualWorkspace .storyNavGroup > button { color: var(--creative-muted); border-radius: 6px; }
+.creativeVisualWorkspace .storyNavGroup > button:hover:not(:disabled),
+.creativeVisualWorkspace .storyNavGroup > button.active { color: var(--creative-ink); border-color: transparent; background: var(--creative-tint); }
+.creativeVisualWorkspace .storyNavGroup > button.active { box-shadow: inset 2px 0 var(--creative-action); }
+.creativeVisualWorkspace .storyNavGroup small { color: var(--creative-action); }
+.creativeVisualWorkspace .navProvider,
+.creativeVisualWorkspace .sampleShelf { border-color: var(--creative-line); background: transparent; }
+.creativeVisualWorkspace .mainCanvas { min-width: 0; padding: 0; border-radius: 0; background: transparent; }
+.creativeVisualWorkspace .storyOperationMessage { position: static; margin-bottom: 10px; color: var(--creative-muted); border-color: var(--creative-line); background: var(--creative-tint); }
+.creativeVisualWorkspace button {
+  color: var(--creative-muted);
+  border-color: var(--creative-control);
+  border-radius: 7px;
+  background: var(--creative-surface);
+  box-shadow: none;
+  text-shadow: none;
+}
+.creativeVisualWorkspace button:hover:not(:disabled) { color: var(--creative-ink); border-color: var(--creative-action); background: var(--creative-tint); transform: none; }
+.creativeVisualWorkspace :is(input, select, textarea) { color: var(--creative-ink); border-color: var(--creative-control); background: var(--creative-surface); }
+
+.appShell.creativeVisualWorkspace .mainCanvas .visualization {
+  width: 100%;
+  margin: 0;
+  padding: 24px 26px 30px;
+  color: var(--creative-ink);
+  border: 1px solid var(--creative-line);
+  border-radius: 9px;
+  background: var(--creative-surface);
+  box-shadow: none;
+}
+.creativeVisualWorkspace .creativeVisualHeader {
+  position: static;
+  top: auto;
+  z-index: auto;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(260px, 330px);
+  align-items: start;
+  align-content: normal;
+  justify-content: normal;
+  gap: 26px;
+  width: 100%;
+  height: auto;
+  min-height: 0;
+  padding: 0 0 20px;
+  color: inherit;
+  border: 0;
+  border-bottom: 1px solid var(--creative-line);
+  background: transparent;
+  box-shadow: none;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  font-size: inherit;
+  letter-spacing: normal;
+}
+.creativeVisualWorkspace .creativeVisualHeader > div:first-child { display: block; min-width: 0; width: auto; }
+.creativeVisualWorkspace .creativeVisualHeader .eyebrow { margin: 0 0 5px; color: var(--creative-action); font-family: inherit; letter-spacing: 0; }
+.creativeVisualWorkspace .creativeVisualHeader h1 { margin: 0; font-family: var(--creative-heading); font-size: clamp(30px, 3.2vw, 42px); line-height: 1.25; letter-spacing: -.02em; }
+.creativeVisualWorkspace .creativeVisualHeader > div:first-child > p:last-child { max-width: 66ch; margin: 8px 0 0; color: var(--creative-muted); line-height: 1.7; }
+.creativeVisualWorkspace .creativeVisualRun { display: grid; align-items: stretch; justify-content: normal; min-width: 0; width: auto; gap: 5px; padding: 14px 15px; border: 1px solid var(--creative-line); border-left: 3px solid var(--creative-action); background: var(--creative-field); }
+.creativeVisualWorkspace .creativeVisualRun.unavailable { border-left-color: var(--creative-caution); }
+.creativeVisualWorkspace .creativeVisualRun span,
+.creativeVisualWorkspace .creativeVisualRun small { color: var(--creative-muted); font-size: 12px; line-height: 1.55; }
+.creativeVisualWorkspace .creativeVisualRun b { display: block; padding: 0; overflow-wrap: anywhere; color: var(--creative-ink); border-radius: 0; background: transparent; font: inherit; font-weight: 700; letter-spacing: normal; }
+.creativeVisualWorkspace .creativeVisualRun button { min-height: 44px; margin-top: 7px; }
+.creativeVisualWorkspace .visualTabs { display: flex; flex-wrap: wrap; gap: 8px; margin: 18px 0 0; }
+.creativeVisualWorkspace .visualTabs button { flex: 1 1 170px; min-height: 48px; }
+.creativeVisualWorkspace .visualTabs button.active { color: var(--creative-on-action); border-color: var(--creative-action); background: var(--creative-action); box-shadow: none; }
+.creativeVisualWorkspace .creativeVisualBoundary { margin: 12px 0 20px; padding: 11px 13px; color: var(--creative-muted); border-left: 3px solid var(--creative-action); background: var(--creative-tint); line-height: 1.7; }
+.creativeVisualWorkspace .visualFailure,
+.creativeVisualWorkspace .visualEmpty,
+.creativeVisualWorkspace .visualWarning,
+.creativeVisualWorkspace .visualLimit { padding: 14px 15px; color: var(--creative-muted); border: 1px solid var(--creative-line); background: var(--creative-field); line-height: 1.7; }
+.creativeVisualWorkspace .visualFailure,
+.creativeVisualWorkspace .visualWarning,
+.creativeVisualWorkspace .visualLimit { color: var(--creative-caution); border-left: 3px solid var(--creative-caution); }
+.creativeVisualWorkspace .visualFailure p { margin: 0 0 10px; color: inherit; }
+.creativeVisualWorkspace .visualFailure button { min-height: 44px; }
+.creativeVisualWorkspace .visualControls { display: flex; align-items: end; flex-wrap: wrap; gap: 10px 14px; margin: 0 0 14px; color: var(--creative-muted); font-size: 13px; }
+.creativeVisualWorkspace .visualControls > label:not(.visualCheck) { display: grid; min-width: min(230px, 100%); gap: 6px; }
+.creativeVisualWorkspace .visualControls select { width: 100%; min-height: 44px; padding: 8px 11px; color: var(--creative-ink); border-color: var(--creative-control); background: var(--creative-surface); }
+.creativeVisualWorkspace .visualControls .visualCheck { display: inline-flex; align-items: center; min-height: 44px; gap: 7px; }
+.creativeVisualWorkspace .visualControls .visualCheck input { width: 18px; height: 18px; }
+.creativeVisualWorkspace .visualReadingLayout { display: grid; grid-template-columns: minmax(0, 1fr) minmax(260px, .42fr); gap: 20px; align-items: start; min-width: 0; }
+.creativeVisualWorkspace .visualReadingLayout:not(:has(.visualDetail)) .visualPrimary { grid-column: 1 / -1; }
+.creativeVisualWorkspace .visualPrimary { min-width: 0; }
+.creativeVisualWorkspace .visualDetail { position: sticky; top: calc(var(--story-operation-height, 0px) + 8px); min-width: 0; margin: 0; padding: 16px; color: var(--creative-ink); border: 1px solid var(--creative-line); border-left: 3px solid var(--creative-action); background: var(--creative-field); }
+.creativeVisualWorkspace .visualDetailLabel { color: var(--creative-action) !important; font-size: 12px; }
+.creativeVisualWorkspace .visualDetail b,
+.creativeVisualWorkspace .visualDetail span,
+.creativeVisualWorkspace .visualDetail small { display: block; overflow-wrap: anywhere; }
+.creativeVisualWorkspace .visualDetail b { margin-top: 5px; }
+.creativeVisualWorkspace .visualDetail span:not(.visualDetailLabel),
+.creativeVisualWorkspace .visualDetail small { margin-top: 7px; color: var(--creative-muted); font-size: 12px; line-height: 1.65; }
+.creativeVisualWorkspace .visualDetail blockquote { margin: 13px 0 0; padding: 12px; color: var(--creative-ink); border-left: 2px solid var(--creative-action); background: var(--creative-surface); line-height: 1.75; white-space: pre-wrap; overflow-wrap: anywhere; }
+.creativeVisualWorkspace .graphCanvas { width: 100%; border: 1px solid var(--creative-line); background: var(--creative-field); }
+.creativeVisualWorkspace .mainCanvas .visualization .graphCanvas { height: clamp(420px, 52dvh, 620px); min-height: 420px; }
+.creativeVisualWorkspace .graphEdgeIndex { margin-top: 12px; border: 1px solid var(--creative-line); background: var(--creative-surface); }
+.creativeVisualWorkspace .graphEdgeIndex > summary { min-height: 48px; padding: 12px 14px; color: var(--creative-ink); cursor: pointer; }
+.creativeVisualWorkspace .graphEdgeIndex > div { display: grid; gap: 6px; padding: 0 12px 12px; }
+.creativeVisualWorkspace .graphEdgeIndex button { display: grid; width: 100%; min-height: 52px; gap: 4px; padding: 10px 11px; text-align: left; }
+.creativeVisualWorkspace .graphEdgeIndex button[aria-pressed="true"] { color: var(--creative-ink); border-color: var(--creative-action); background: var(--creative-tint); box-shadow: inset 3px 0 var(--creative-action); }
+.creativeVisualWorkspace .graphEdgeIndex :is(b, small, p) { overflow-wrap: anywhere; }
+.creativeVisualWorkspace .graphEdgeIndex small,
+.creativeVisualWorkspace .graphEdgeIndex p { color: var(--creative-muted); font-size: 12px; line-height: 1.6; }
+.creativeVisualWorkspace .graphEdgeIndex > p { margin: 0; padding: 0 14px 14px; }
+.creativeVisualWorkspace .timelineList { margin: 0; border-left-color: var(--creative-line); }
+.creativeVisualWorkspace .timelineList time { color: var(--creative-action); font-family: inherit; font-variant-numeric: tabular-nums; }
+.creativeVisualWorkspace .timelineList button { min-height: 54px; color: var(--creative-ink); border-color: var(--creative-line); background: var(--creative-surface); }
+.creativeVisualWorkspace .timelineList button::before { border-color: var(--creative-action); background: var(--creative-surface); }
+.creativeVisualWorkspace .timelineList button.hasIssue { border-left: 3px solid var(--creative-danger); }
+.creativeVisualWorkspace .timelineList button.focused,
+.creativeVisualWorkspace .timelineList button[aria-pressed="true"] { border-color: var(--creative-action); background: var(--creative-tint); box-shadow: inset 3px 0 var(--creative-action); }
+.creativeVisualWorkspace .timelineList button small { color: var(--creative-muted); line-height: 1.6; }
+.creativeVisualWorkspace .timelineList .unscheduled time { color: var(--creative-caution); }
+
+.creativeVisualWorkspace .itemJourney > p,
+.creativeVisualWorkspace .itemJourney small { color: var(--creative-muted); }
+.creativeVisualWorkspace .itemJourneyContext { margin-bottom: 12px; padding-bottom: 14px; border-bottom: 1px solid var(--creative-line); }
+.creativeVisualWorkspace .itemJourneyContext p { margin: 0; }
+.creativeVisualWorkspace .itemJourneyWorkspace { grid-template-columns: minmax(220px, 260px) minmax(0, 1fr); gap: 28px; }
+.creativeVisualWorkspace .itemJourneyCatalog { padding-right: 22px; border-color: var(--creative-line); }
+.creativeVisualWorkspace .itemJourneyCatalog li > button { color: var(--creative-ink); border-color: var(--creative-line); background: var(--creative-field); }
+.creativeVisualWorkspace .itemJourneyCatalog li > button[aria-pressed="true"] { border-color: var(--creative-action); background: var(--creative-tint); box-shadow: inset 3px 0 var(--creative-action); }
+.creativeVisualWorkspace .itemJourneyCatalogModes > button[aria-pressed="true"] { color: var(--creative-ink); border-color: var(--creative-action); background: var(--creative-tint); }
+.creativeVisualWorkspace .itemJourneySummary,
+.creativeVisualWorkspace .itemJourneyEvents li { border-color: var(--creative-line); }
+.creativeVisualWorkspace .itemJourneyEvents blockquote { color: var(--creative-ink); border-color: var(--creative-action); background: var(--creative-field); }
+.creativeVisualWorkspace .itemJourneyKind,
+.creativeVisualWorkspace .itemProofVerified { color: var(--creative-action) !important; }
+.creativeVisualWorkspace .itemJourneyLimits p,
+.creativeVisualWorkspace .itemJourneyWarning { color: var(--creative-caution) !important; }
+.creativeVisualWorkspace .itemJourneyEmpty { color: var(--creative-muted); border-color: var(--creative-control); }
+.creativeVisualWorkspace .itemJourneyRelations { border-block: 1px solid var(--creative-line); }
+.creativeVisualWorkspace .itemJourneyReader .evidenceReader { border-color: var(--creative-line); background: var(--creative-surface); box-shadow: none; }
+
 /* Revision desk: one proof ledger from the frozen report to an explicit recheck. */
 .appShell.revisionMode.creativeRevisionWorkspace {
   grid-template-columns: 204px minmax(0, 1fr);
@@ -1345,6 +1498,7 @@ html[data-creative-theme="dark"] .creativeWorkspace {
 
 @media (max-width: 1279px) {
   .appShell.storyWorkbench.creativeTraceWorkspace { grid-template-columns: 184px minmax(0, 1fr); gap: 18px; padding-inline: 20px; }
+  .appShell.storyWorkbench.creativeVisualWorkspace { grid-template-columns: 184px minmax(0, 1fr); gap: 18px; padding-inline: 20px; }
   .creativeAuditWorkspace .mainCanvas { grid-template-columns: minmax(300px, 36vw) minmax(0, 1fr); gap: 14px 18px; }
   .creativeWorkspace.creativeReviewWorkspace { grid-template-columns: 184px minmax(0, 1fr); gap: 18px; padding-inline: 20px; }
   .creativeReviewWorkspace .sideNav { grid-row: 1 / 3; }
@@ -1374,6 +1528,9 @@ html[data-creative-theme="dark"] .creativeWorkspace {
   .creativeTraceWorkspace .mainCanvas { display: block; margin-top: 12px; }
   .creativeAuditWorkspace .creativeAuditDetail { display: grid; margin-top: 12px; }
   .creativeAuditWorkspace .projectPanel { padding: 18px; }
+  .appShell.storyWorkbench.creativeVisualWorkspace { display: block; width: 100%; height: auto; padding: 12px 16px 30px; }
+  .creativeVisualWorkspace .sideNav { margin-bottom: 12px; padding: 7px; border: 1px solid var(--creative-line); border-radius: 7px; background: var(--creative-surface); }
+  .creativeVisualWorkspace .mainCanvas { height: auto; margin-top: 0; overflow: visible; }
   .creativeWorkspace.creativeReviewWorkspace { display: block; width: 100%; height: auto; padding: 12px 16px 28px; }
   .creativeReviewWorkspace .sideNav { padding: 7px; border: 1px solid var(--creative-line); border-radius: 7px; background: var(--creative-surface); }
   .creativeReviewWorkspace .mainCanvas { margin-top: 12px; }
@@ -1432,6 +1589,19 @@ html[data-creative-theme="dark"] .creativeWorkspace {
   .creativeAuditWorkspace .snapshotCards,
   .creativeAuditWorkspace .summary { grid-template-columns: minmax(0, 1fr); }
   .creativeAuditWorkspace .runHistoryPager > div { grid-template-columns: minmax(0, 1fr); }
+  .appShell.creativeVisualWorkspace .mainCanvas .visualization { padding: 18px 15px 24px; }
+  .creativeVisualWorkspace .creativeVisualHeader { grid-template-columns: minmax(0, 1fr); gap: 16px; }
+  .creativeVisualWorkspace .creativeVisualHeader h1 { font-size: 30px; }
+  .creativeVisualWorkspace .visualTabs button { flex: 1 1 135px; }
+  .creativeVisualWorkspace .visualReadingLayout { grid-template-columns: minmax(0, 1fr); gap: 12px; }
+  .creativeVisualWorkspace .visualDetail { position: static; }
+  .creativeVisualWorkspace .mainCanvas .visualization .graphCanvas { height: 280px; min-height: 280px; }
+  .creativeVisualWorkspace .timelineList { margin-left: 0; border-left: 0; }
+  .creativeVisualWorkspace .timelineList section { grid-template-columns: minmax(0, 1fr); gap: 6px; margin-left: 0; }
+  .creativeVisualWorkspace .timelineList time { padding: 5px 0 0; text-align: left; }
+  .creativeVisualWorkspace .timelineList button::before { display: none; }
+  .creativeVisualWorkspace .itemJourneyWorkspace { grid-template-columns: minmax(0, 1fr); gap: 18px; }
+  .creativeVisualWorkspace .itemJourneyCatalog { padding-right: 0; padding-bottom: 16px; border-right: 0; border-bottom: 1px solid var(--creative-line); }
   .creativePublicHome .publicHomeHeader { align-items: center; gap: 8px; }
   .creativePublicHome .publicHomeHeader nav { width: 100%; justify-content: flex-end; margin-left: auto; }
   .creativePublicHome .publicHomeHeader nav a { display: none; }
