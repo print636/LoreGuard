@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
+  baselineBuildSummary,
   hasReadyCharacterBaseline,
   normalizeCharacterBaselineStatus,
 } from "../src/features/workflow/baselineStatus.ts";
@@ -49,6 +50,40 @@ test("stale, incomplete, rules-only or unavailable baseline never unlocks review
   assert.equal(hasReadyCharacterBaseline({ id: "run-current" }, status({ model_coverage: "rules_only" })), false);
   assert.equal(hasReadyCharacterBaseline({ id: "run-current" }, status({ readiness: "not_generated" })), false);
   assert.equal(hasReadyCharacterBaseline(null, status()), false);
+});
+
+test("matching partial status explains the same baseline without promoting candidates or leaking diagnostic fields", () => {
+  const parsed = normalizeCharacterBaselineStatus(status({
+    model_coverage: "partial", pending_candidate_count: 4,
+    build_diagnostics: {
+      chunks: { planned: 3, completed: 2 },
+      reasons: [
+        { code: "object_evidence_unverified", count: 8, raw_detail: "not public" },
+        { code: "object_evidence_unverified", count: 9000 },
+        { code: "budget_limited" }, { code: "unknown_code", count: 5 }, { code: "__proto__" },
+      ],
+      document_id: "must-not-be-shown",
+    },
+  }));
+  assert.equal(parsed.pending_candidate_count, 4);
+  assert.equal(parsed.confirmed_trait_count, 3);
+  assert.deepEqual(parsed.build_diagnostics, {
+    chunks: { planned: 3, completed: 2 },
+    reasons: [{ code: "object_evidence_unverified", count: 8 }, { code: "budget_limited" }],
+  });
+  assert.deepEqual(baselineBuildSummary(parsed.build_diagnostics), {
+    progress: "本次建档已完成 2 / 3 个资料分段。",
+    reasons: ["部分描述涉及的对象还未按原文核实。", "受本次模型调用的预算限制，部分资料未处理完。"],
+  });
+  assert.equal(hasReadyCharacterBaseline({ id: "run-current" }, parsed), false);
+});
+
+test("full, legacy or contradictory diagnostics do not suggest causes or progress", () => {
+  const build_diagnostics = { chunks: { planned: 2, completed: 4 }, reasons: [{ code: "other-model-says" }] };
+  assert.equal(normalizeCharacterBaselineStatus(status({ build_diagnostics })).build_diagnostics, undefined);
+  assert.equal(normalizeCharacterBaselineStatus(status({ model_coverage: "partial" })).build_diagnostics, undefined);
+  const invalid = normalizeCharacterBaselineStatus(status({ model_coverage: "partial", build_diagnostics }));
+  assert.deepEqual(baselineBuildSummary(invalid.build_diagnostics), { progress: null, reasons: [] });
 });
 
 test("malformed or contradictory baseline summaries fail closed", () => {

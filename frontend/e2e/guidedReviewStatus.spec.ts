@@ -358,7 +358,7 @@ test("零已确认特征或过期基线不能声称 OOC 就绪，但正式背景
   state.confirmed = 3;
   state.sourceRun = "older-run";
   await page.reload();
-  await expect(review).toContainText("并非来自当前冻结资料的完整运行");
+  await expect(review).toContainText("无法核实这份汇总来自当前角色建档，不能据此开启角色深审");
   await expect(review).toContainText("正式背景已确认，但角色基线尚未达到完整可核对状态");
   await expect(review.getByRole("button", { name: /^开始校验/ })).toBeEnabled();
   expect(state.posts).toEqual([]);

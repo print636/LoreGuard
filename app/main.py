@@ -4269,7 +4269,8 @@ def _character_primary_chunk_coverage(stage: dict) -> str:
 
 
 def _character_coverage_for_run(
-    db, run: AnalysisRunRow | None, *, empty_roster: bool = False
+    db, run: AnalysisRunRow | None, *, empty_roster: bool = False,
+    include_build_diagnostics: bool = False,
 ) -> dict:
     diagnostic = db.get(AnalysisDiagnosticRow, run.id) if run is not None else None
     payload = diagnostic.payload if diagnostic and isinstance(diagnostic.payload, dict) else {}
@@ -4279,6 +4280,14 @@ def _character_coverage_for_run(
     else:
         coverage, detail = "unknown", "该次分析没有可核对的角色一致性执行记录" if run else None
     result = {"model_coverage": coverage, "coverage_detail": detail, "baseline_empty_reason": None}
+    if (
+        include_build_diagnostics and run is not None
+        and run.status == "completed" and run.batch_mode == "baseline_build"
+        and coverage != "full" and isinstance(stage, dict)
+    ):
+        build_diagnostics = _character_build_diagnostics(stage)
+        if build_diagnostics is not None:
+            result["build_diagnostics"] = build_diagnostics
     if not empty_roster or run is None:
         return result
     reason = (
@@ -4301,6 +4310,60 @@ def _character_coverage_for_run(
         if checks:
             result["baseline_evidence_checks"] = checks
     return result
+
+
+def _character_build_diagnostics(stage: dict) -> dict | None:
+    """Project only this run's assessed build diagnostics, not candidate causes."""
+    if stage.get("snapshot_bound") is not True or stage.get("outcome") not in (
+        "completed", "partial", "degraded", "skipped",
+    ):
+        return None
+    primary = _character_primary_chunk_coverage(stage)
+    if primary == "unknown":
+        return None
+    counts = stage.get("counts")
+    reasons = stage.get("reason_counts")
+    reason_code = stage.get("reason_code")
+    items: list[dict] = []
+
+    def validated_count(key: str) -> int | None:
+        count = reasons.get(key) if isinstance(reasons, dict) else None
+        return count if type(count) is int and 0 < count <= 1_000_000 else None
+
+    for code, key in (
+        ("object_evidence_unverified", "key_object_support"),
+        ("evidence_review_unconfirmed", "scope_review_reviewer_rejected"),
+        ("chunk_limit_reached", "chunk_limit"),
+    ):
+        if (count := validated_count(key)) is not None:
+            items.append({"code": code, "count": count})
+
+    for code, keys in (
+        ("budget_limited", ("stage_token_budget", "baseline_coverage_token_budget", "token_budget")),
+        ("provider_configuration", ("not_configured", "unauthorized", "forbidden")),
+        ("provider_unavailable", ("upstream_5xx", "rate_limit", "connect_timeout", "read_timeout", "transport")),
+    ):
+        # The allowed signals can overlap. Do not report a sum as a count of
+        # failed chunks, underlying causes, or provider requests.
+        if (code == "budget_limited" and reason_code == "run_token_budget") or any(
+            validated_count(key) is not None for key in keys
+        ):
+            items.append({"code": code})
+
+    if stage.get("outcome") == "skipped" and reason_code == "no_eligible_frozen_documents":
+        items.append({"code": "no_eligible_sources"})
+    if stage.get("outcome") == "degraded" and reason_code in (
+        "model_stage_unavailable", "internal_failure",
+    ):
+        items.append({"code": "execution_incomplete"})
+
+    result: dict = {"reasons": items}
+    if primary in ("complete", "partial") and isinstance(counts, dict) and "model_completed_chunks" in counts:
+        result["chunks"] = {
+            "planned": counts["planned_chunks"],
+            "completed": counts["model_completed_chunks"],
+        }
+    return result if items or "chunks" in result else None
 
 
 def _baseline_empty_reason(stage: dict) -> str:
@@ -4496,7 +4559,10 @@ def get_character_baseline_status(
             "pending_candidate_count": pending_candidate_count,
             "baseline_run_id": latest.id if latest else None,
             "baseline_run_status": latest.status if latest else None,
-            **_character_coverage_for_run(db, latest, empty_roster=readiness == "not_generated"),
+            **_character_coverage_for_run(
+                db, latest, empty_roster=readiness == "not_generated",
+                include_build_diagnostics=True,
+            ),
             "readiness": readiness,
         }
 

@@ -4,6 +4,7 @@ import type { WorkspaceView } from "../../routing";
 import type { ProviderConnectionView } from "../../providerConnection";
 import { baselineEmptyMessage } from "./baselineEmpty";
 import {
+  baselineBuildSummary,
   fetchCharacterBaselineStatus,
   hasReadyCharacterBaseline,
   type CharacterBaselineStatus,
@@ -48,6 +49,7 @@ type ProfileState = {
   loading: boolean;
   error: string;
   projectId: string | null;
+  owner: string | null;
   requestedRunId: string | null;
   status: CharacterBaselineStatus | null;
 };
@@ -121,6 +123,7 @@ export default function GuidedReviewLaunch({
     loading: false,
     error: "",
     projectId: null,
+    owner: null,
     requestedRunId: null,
     status: null,
   });
@@ -155,33 +158,36 @@ export default function GuidedReviewLaunch({
 
   useEffect(() => {
     if (!projectId || !currentBaselineRun || unresolvedFormal.length) {
-      setProfiles({ loading: false, error: "", projectId: null, requestedRunId: null, status: null });
+      setProfiles({ loading: false, error: "", projectId: null, owner: null, requestedRunId: null, status: null });
       return;
     }
     const controller = new AbortController();
-    setProfiles({ loading: true, error: "", projectId, requestedRunId: currentBaselineRun.id, status: null });
+    setProfiles({ loading: true, error: "", projectId, owner: storageKey, requestedRunId: currentBaselineRun.id, status: null });
     void fetchCharacterBaselineStatus(projectId, currentBaselineRun.id, controller.signal)
       .then((status) => {
+        if (controller.signal.aborted) return;
         setProfiles({
           loading: false,
           error: "",
           projectId,
+          owner: storageKey,
           requestedRunId: currentBaselineRun.id,
           status,
         });
       })
       .catch((error) => {
-        if (error instanceof DOMException && error.name === "AbortError") return;
+        if (controller.signal.aborted || (error instanceof DOMException && error.name === "AbortError")) return;
         setProfiles({
           loading: false,
           error: "暂时无法读取角色基线汇总。未知状态不会视作 OOC 基线已就绪；已确认正式资料仍可用于其他一致性审查。",
           projectId,
+          owner: storageKey,
           requestedRunId: currentBaselineRun.id,
           status: null,
         });
       });
     return () => controller.abort();
-  }, [projectId, currentBaselineRun?.id, unresolvedFormal.length, statusRefresh]);
+  }, [projectId, storageKey, currentBaselineRun?.id, unresolvedFormal.length, statusRefresh]);
 
   useEffect(() => {
     // The component can be reused when the selected project, account, or
@@ -194,12 +200,10 @@ export default function GuidedReviewLaunch({
     };
   }, [projectId, currentBaselineRun?.id, storageKey]);
 
-  const status = profiles.projectId === projectId && profiles.requestedRunId === currentBaselineRun?.id
-    ? profiles.status
-    : null;
-  const profilesLoading = Boolean(currentBaselineRun) && (
-    profiles.loading || profiles.projectId !== projectId || profiles.requestedRunId !== currentBaselineRun?.id
-  );
+  const profileScopeMatches = profiles.projectId === projectId && profiles.owner === storageKey &&
+    profiles.requestedRunId === currentBaselineRun?.id;
+  const status = profileScopeMatches ? profiles.status : null;
+  const profilesLoading = Boolean(currentBaselineRun) && (profiles.loading || !profileScopeMatches);
   const pendingCandidates = status?.pending_candidate_count ?? 0;
   const confirmedItems = status?.confirmed_trait_count ?? 0;
   const draftOnlyAvailable = !projectLoading &&
@@ -224,6 +228,7 @@ export default function GuidedReviewLaunch({
   useEffect(() => { setDeepReviewSelection(null); }, [deepReviewKey]);
   const baselineActionDisabled = projectLoading || busy || Boolean(activeBaselineId) || Boolean(action) || characterReview === "needs_account_model";
   const emptyMessage = baselineEmptyMessage(status?.baseline_empty_reason, status?.baseline_evidence_checks);
+  const buildSummary = baselineBuildSummary(status?.build_diagnostics);
   const formalFallbackAvailable = contextsReady && !profilesReady &&
     (!currentBaselineRun || !profilesLoading);
   const draftsReady = (profilesReady || draftOnlyAvailable || formalFallbackAvailable) &&
@@ -389,12 +394,18 @@ export default function GuidedReviewLaunch({
               <>
                 <p className={`stageNotice ${baselineRunCompleted ? "warning" : ""}`}>
                   {baselineRunCompleted
-                    ? "正式资料的版本或上下文已变化，旧角色基线不再匹配当前冻结输入，请重新建立。"
+                    ? "旧建档和当前正式资料无法核对为同一次输入：资料可能已更新，或当时的依据未完整保存。旧结果不会作为当前角色深审的基线。"
                     : "正式资料只作为背景输入，不会被当作本次待审新稿。"}
                 </p>
-                <button className="quietPrimary" type="button" disabled={baselineActionDisabled} onClick={() => void startBaseline()}>
-                  {action === "baseline" ? "正在启动…" : baselineRunCompleted ? "重新建立角色基线" : "建立角色基线"}
-                </button>
+                {baselineRunCompleted && <div className="baselineRecoveryActions">
+                  <button type="button" onClick={() => onNavigate("audit")}>前往任务与记录</button>
+                </div>}
+                <div className="baselineRebuildAction">
+                  <button className="quietPrimary" type="button" disabled={baselineActionDisabled} onClick={() => void startBaseline()}>
+                    {action === "baseline" ? "正在启动…" : baselineRunCompleted ? "重新建立角色基线" : "建立角色基线"}
+                  </button>
+                  {baselineRunCompleted && <small>重新建档会创建新任务，可能使用模型额度。</small>}
+                </div>
               </>
             ) : profilesLoading ? (
               <p className="stageNotice" aria-busy="true">正在读取角色基线状态…</p>
@@ -405,7 +416,7 @@ export default function GuidedReviewLaunch({
               </div>
             ) : !status || status.baseline_run_id !== currentBaselineRun.id || status.baseline_run_status !== "completed" ? (
               <>
-                <p className="stageNotice warning">角色基线汇总并非来自当前冻结资料的完整运行，不能用于解锁新稿审查。</p>
+                <p className="stageNotice warning">无法核实这份汇总来自当前角色建档，不能据此开启角色深审。其他一致性审查仍可按现有条件运行。</p>
                 <button className="quietPrimary" type="button" disabled={baselineActionDisabled} onClick={() => void startBaseline()}>重新建立角色基线</button>
               </>
             ) : status.readiness === "not_generated" && confirmedItems === 0 && pendingCandidates === 0 ? (
@@ -421,11 +432,29 @@ export default function GuidedReviewLaunch({
                 <small>重新建档会创建新任务，可能使用模型额度。</small>
               </div>
             ) : status.model_coverage !== "full" ? (
-              <>
-                <p className="stageNotice warning">角色审查覆盖不完整。可以先核对已有的设定，之后再用现有资料重新建档。</p>
-                {pendingCandidates > 0 && <button type="button" onClick={() => onNavigate("characters")}>核对待确认候选</button>}
-                <button className="quietPrimary" type="button" disabled={baselineActionDisabled} onClick={() => void startBaseline()}>重新建立角色基线</button>
-              </>
+              <div className="stageStatusRecovery">
+                <div className="baselineBuildFacts" role="status">
+                  <p className="stageNotice warning"><strong>{status.model_coverage === "unknown" ? "角色建档范围暂无法核对" : "本次角色建档尚未覆盖完整资料"}。</strong> 这次建档只处理正式资料，还没有做本次新稿的角色深审；其他一致性审查仍可按现有条件运行。</p>
+                  {pendingCandidates > 0 && <p>本次建档保留了 {pendingCandidates} 条待确认候选。它们尚不是正式设定，确认候选也不会补齐未处理的资料。</p>}
+                  {confirmedItems > 0 && <p>项目角色档案已有 {confirmedItems} 条已确认特征；这些既有确认不表示本次建档已覆盖完整。</p>}
+                  {buildSummary.progress && <p>{buildSummary.progress}</p>}
+                  {buildSummary.reasons.length > 0 ? <>
+                    <p>本次建档记录中的原因：</p>
+                    <ul>{buildSummary.reasons.map(reason => <li key={reason}>{reason}</li>)}</ul>
+                  </> : <p>本次记录没有可核对的具体原因。</p>}
+                  <p>这些是运行层面的情况，未定位到具体文稿或行，也不代表某条候选有误。</p>
+                </div>
+                <div className="baselineRecoveryActions" role="group" aria-label="核对本次建档">
+                  {(pendingCandidates > 0 || confirmedItems > 0) && <button type="button" onClick={() => onNavigate("characters")}>前往项目角色档案</button>}
+                  <button type="button" onClick={() => onOpenRun(currentBaselineRun.id)}>查看本次建档记录</button>
+                </div>
+                <div className="baselineRebuildAction">
+                  <button className="quietPrimary" type="button" disabled={baselineActionDisabled} onClick={() => void startBaseline()}>
+                    {action === "baseline" ? "正在启动…" : "用现有资料重新建档"}
+                  </button>
+                  <small>重新建档会创建新任务，可能使用模型额度；不会开始新稿审查。</small>
+                </div>
+              </div>
             ) : status.readiness !== "ready" ? (
               <>
                 <p className="stageNotice warning">角色基线尚未就绪，可以打开本次建档记录查看处理情况。</p>
