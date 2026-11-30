@@ -79,6 +79,15 @@ type PublishReviewRead = {
   value: PublicationReviewStatus | null;
 };
 
+type PendingSaveErrorFocus = {
+  projectId: string;
+  documentId: string;
+  documentVersion: number;
+  generation: number;
+  intentVersion: number;
+  origin: HTMLButtonElement;
+};
+
 function publishFailure(error: unknown): string {
   if (error instanceof ApiError) {
     const payload = error.detail && typeof error.detail === "object"
@@ -247,10 +256,16 @@ export default function NarrativeContextWorkbench({
   const [publishError, setPublishError] = useState("");
   const [publishReviewRead, setPublishReviewRead] = useState<PublishReviewRead | null>(null);
   const [error, setError] = useState("");
+  const [saveErrorFocusEpoch, setSaveErrorFocusEpoch] = useState(0);
   const [inferenceError, setInferenceError] = useState<InferenceFailure | null>(null);
   const [announcement, setAnnouncement] = useState("");
   const [writeNeedsReview, setWriteNeedsReview] = useState(false);
   const errorRef = useRef<HTMLDivElement | null>(null);
+  const saveErrorRef = useRef<HTMLDivElement | null>(null);
+  const saveTriggerRef = useRef<HTMLButtonElement | null>(null);
+  const saveIntentVersionRef = useRef(0);
+  const saveFocusTrackingRef = useRef<number | null>(null);
+  const pendingSaveErrorFocusRef = useRef<PendingSaveErrorFocus | null>(null);
   const publishErrorRef = useRef<HTMLDivElement | null>(null);
   const publishDialogRef = useRef<HTMLDialogElement | null>(null);
   const publishTriggerRef = useRef<HTMLButtonElement | null>(null);
@@ -299,6 +314,39 @@ export default function NarrativeContextWorkbench({
   }, []);
 
   useEffect(() => {
+    const recordPointerOrKeyIntent = (event: Event) => {
+      if (saveFocusTrackingRef.current !== null && event.isTrusted) saveIntentVersionRef.current += 1;
+    };
+    const recordFocusIntent = (event: FocusEvent) => {
+      if (saveFocusTrackingRef.current === null || !event.isTrusted) return;
+      const target = event.target;
+      if (!(target instanceof HTMLElement) || target === document.body || target === document.documentElement ||
+        target === saveTriggerRef.current) return;
+      saveIntentVersionRef.current += 1;
+    };
+    const recordWindowExit = () => {
+      if (saveFocusTrackingRef.current !== null) saveIntentVersionRef.current += 1;
+    };
+    const recordVisibilityExit = () => {
+      if (saveFocusTrackingRef.current !== null && document.visibilityState !== "visible") saveIntentVersionRef.current += 1;
+    };
+    window.addEventListener("pointerdown", recordPointerOrKeyIntent, true);
+    window.addEventListener("keydown", recordPointerOrKeyIntent, true);
+    window.addEventListener("focusin", recordFocusIntent, true);
+    window.addEventListener("blur", recordWindowExit);
+    document.addEventListener("visibilitychange", recordVisibilityExit);
+    return () => {
+      saveFocusTrackingRef.current = null;
+      pendingSaveErrorFocusRef.current = null;
+      window.removeEventListener("pointerdown", recordPointerOrKeyIntent, true);
+      window.removeEventListener("keydown", recordPointerOrKeyIntent, true);
+      window.removeEventListener("focusin", recordFocusIntent, true);
+      window.removeEventListener("blur", recordWindowExit);
+      document.removeEventListener("visibilitychange", recordVisibilityExit);
+    };
+  }, []);
+
+  useEffect(() => {
     if (!dirty && !busyRef.current) return;
     const warn = (event: BeforeUnloadEvent) => { event.preventDefault(); event.returnValue = ""; };
     window.addEventListener("beforeunload", warn);
@@ -313,6 +361,26 @@ export default function NarrativeContextWorkbench({
   function mutationCurrent(project: string, documentId: string, generation: number): boolean {
     return requestCurrent(project, documentId, generation) && currentDocumentRef.current?.id === documentId;
   }
+
+  useLayoutEffect(() => {
+    const pending = pendingSaveErrorFocusRef.current;
+    if (!pending) return;
+    pendingSaveErrorFocusRef.current = null;
+    if (saveFocusTrackingRef.current === pending.generation) saveFocusTrackingRef.current = null;
+    const node = saveErrorRef.current;
+    if (!error || !node || !node.isConnected || node.getClientRects().length === 0 ||
+      document.visibilityState !== "visible" || !document.hasFocus() ||
+      saveIntentVersionRef.current !== pending.intentVersion ||
+      !requestCurrent(pending.projectId, pending.documentId, pending.generation) ||
+      selectedIdRef.current !== pending.documentId || selected?.version !== pending.documentVersion ||
+      currentDocumentRef.current?.id !== pending.documentId ||
+      currentDocumentRef.current?.version !== pending.documentVersion ||
+      loadedDocumentId !== pending.documentId || selectedObsolete || disabled || readOnly) return;
+    const active = document.activeElement;
+    if (active && active !== document.body && active !== document.documentElement &&
+      active !== pending.origin && active !== node) return;
+    node.focus();
+  }, [saveErrorFocusEpoch, error]);
 
   function confirmReplacement(action: string): boolean {
     return !dirtyRef.current || window.confirm(`${action}将放弃本页尚未保存的资料身份修改，不会自动合并。确定继续吗？`);
@@ -504,9 +572,13 @@ export default function NarrativeContextWorkbench({
       draftSnapshot.publicationStatus,
     )) {
       setError("当前草稿不能通过普通保存直接转成已发布。请先保存其他改动，再使用下方“作者定稿并发布”入口确认。");
-      requestAnimationFrame(() => errorRef.current?.focus());
+      requestAnimationFrame(() => saveErrorRef.current?.focus());
       return;
     }
+    const focusOrigin = saveTriggerRef.current;
+    pendingSaveErrorFocusRef.current = null;
+    saveFocusTrackingRef.current = focusOrigin ? generation : null;
+    const focusIntentVersion = saveIntentVersionRef.current;
     try {
       setSaving(true);
       setError("");
@@ -556,11 +628,24 @@ export default function NarrativeContextWorkbench({
       }
       const unknown = dispatched && writeResultUnknown(reason);
       if (unknown) setWriteNeedsReview(true);
+      if (focusOrigin) {
+        pendingSaveErrorFocusRef.current = {
+          projectId: targetProject,
+          documentId: document.id,
+          documentVersion: document.version,
+          generation,
+          intentVersion: focusIntentVersion,
+          origin: focusOrigin,
+        };
+      }
       setError(unknown
         ? "保存结果待核对：请求可能已写入服务器，本页输入仍保留。请重新读取最新资料身份后核对，不要直接重复保存。"
         : requestMessage(reason));
-      requestAnimationFrame(() => errorRef.current?.focus());
+      if (focusOrigin) setSaveErrorFocusEpoch(current => current + 1);
     } finally {
+      if (pendingSaveErrorFocusRef.current?.generation !== generation && saveFocusTrackingRef.current === generation) {
+        saveFocusTrackingRef.current = null;
+      }
       if (requestCurrent(targetProject, document.id, generation)) setSaving(false);
     }
   }
@@ -803,7 +888,7 @@ export default function NarrativeContextWorkbench({
             </section>
           )}
           {error && (
-            <div ref={errorRef} className="contextError" role="alert" tabIndex={-1}>
+            <div ref={saveErrorRef} className="contextError" role="alert" tabIndex={-1}>
               <b>{writeNeedsReview ? "保存结果待核对" : "资料身份操作未完成"}</b>
               <p>{error}</p>
               <button type="button" disabled={readOnly || navigationLocked || loading || selectedObsolete} onClick={reread}>重新读取</button>
@@ -957,7 +1042,7 @@ export default function NarrativeContextWorkbench({
               )}
 
               <div className="contextActions">
-                <button className="quietPrimary" type="button" disabled={editorDisabled || writeNeedsReview} onClick={() => void save()}>
+                <button ref={saveTriggerRef} className="quietPrimary" type="button" disabled={editorDisabled || writeNeedsReview} onClick={() => void save()}>
                   {saving ? "保存中…" : draft.confirmed ? "保存并确认" : "保存草稿"}
                 </button>
                 {!error && inferenceError?.recovery !== "reload" && <button type="button" disabled={editorDisabled} onClick={reread}>重新读取</button>}

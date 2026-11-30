@@ -56,6 +56,7 @@ function fixture() {
     contextReads: [] as string[], saves: [] as { documentId: string; payload: SavePayload }[],
     inferences: [] as { documentId: string; payload: { expected_revision: number } }[],
     uploads: [] as string[], saveFailure: false, contextReadUnavailable: false,
+    delaySaveFailure: false, releaseSaveFailure: undefined as (() => void) | undefined,
     contextMalformed: false, documentsUnavailable: false,
     delayedDocument: "", releaseDelayed: undefined as (() => void) | undefined,
     delayedFulfilled: false, dropOldOnUpload: false,
@@ -135,7 +136,13 @@ async function mockApi(page: Page, state: Fixture) {
       const selected = state.documents.find((item) => item.id === id);
       const payload = request.postDataJSON() as SavePayload;
       state.saves.push({ documentId: id, payload });
-      if (state.saveFailure) { await fulfill(route, { detail: "资料服务暂时不可用，请稍后重试。" }, 503); return; }
+      if (state.saveFailure) {
+        if (state.delaySaveFailure) {
+          await new Promise<void>((resolve) => { state.releaseSaveFailure = resolve; });
+        }
+        await fulfill(route, { detail: "资料服务暂时不可用，请稍后重试。" }, 503);
+        return;
+      }
       if (!selected?.active || selected.narrative_context.revision !== payload.expected_revision) {
         await fulfill(route, { detail: { code: "narrative_context_revision_conflict", message: "资料已更新。" } }, 409); return;
       }
@@ -382,13 +389,50 @@ test("保存错误保留草稿与离开保护；375px键盘焦点和字段可阅
   await page.setViewportSize({ width: 375, height: 812 });
   await open(page, state);
   await editAll(page);
-  await editor(page).getByRole("button", { name: "保存并确认", exact: true }).click();
+  const save = editor(page).getByRole("button", { name: "保存并确认", exact: true });
+  await save.focus();
+  await expect(save).toBeFocused();
+  await page.keyboard.press("Enter");
   await expect(editor(page).getByRole("alert")).toContainText("保存结果待核对");
   await expect(editor(page).getByRole("alert")).toBeFocused();
   await expectAllDraft(page);
   await capture(page, "context-editor-mobile-375.png");
   await confirmation(page, () => documentButton(page).click(), false);
   await expectAllDraft(page);
+  expect(state.saves).toHaveLength(1);
+  expect(state.documents[0].narrative_context.resolution_state).toBe("unresolved");
+  assertIsolated(state);
+});
+
+test("保存回包较晚时不夺回作者已经移开的焦点，仍能看到错误并保留输入", async ({ page }) => {
+  const state = fixture();
+  state.saveFailure = true;
+  state.delaySaveFailure = true;
+  await page.setViewportSize({ width: 375, height: 812 });
+  await open(page, state);
+  await editAll(page);
+  const save = editor(page).getByRole("button", { name: "保存并确认", exact: true });
+  await save.focus();
+  await page.keyboard.press("Enter");
+  await expect.poll(() => Boolean(state.releaseSaveFailure)).toBe(true);
+  try {
+    await expect(editor(page).getByRole("button", { name: "保存中…", exact: true })).toBeDisabled();
+    const otherFocus = page.getByRole("button", { name: "项目中心", exact: true });
+    await otherFocus.focus();
+    await expect(otherFocus).toBeFocused();
+    state.releaseSaveFailure?.();
+    const alert = editor(page).getByRole("alert");
+    await expect(alert).toContainText("保存结果待核对");
+    // Give a queued frame callback a chance to run before asserting it did not steal focus.
+    await page.evaluate(() => new Promise<void>((resolve) =>
+      requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+    ));
+    await expect(otherFocus).toBeFocused();
+    await expect(alert).not.toBeFocused();
+    await expectAllDraft(page);
+  } finally {
+    state.releaseSaveFailure?.();
+  }
   expect(state.saves).toHaveLength(1);
   expect(state.documents[0].narrative_context.resolution_state).toBe("unresolved");
   assertIsolated(state);
