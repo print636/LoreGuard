@@ -1,14 +1,18 @@
 from __future__ import annotations
 
 from hashlib import sha256
+import json
+import os
+from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import event
 
 from app import story_source_search
-from app.db import engine
+from app.db import DocumentContextRow, DocumentRow, ProjectRow, SessionLocal, engine
 from app.main import app
+from app.narrative_context import add_context_revision
 from tests.test_review_batch import _document, _project, _register, _required_auth, _scope
 
 
@@ -180,6 +184,148 @@ def test_budget_is_partial_independently_of_matched_pagination(owner, monkeypatc
     assert not last["page"]["has_more"] and last["scan"]["partial"]
 
 
+def test_activity_filter_precedes_real_budget_and_keeps_exact_source_cursor(owner, monkeypatch):
+    activity, other = "Night-Patrol", "Spring-Parade"
+    needle = "铜钟航线"
+    history = "巡船停在旧汊。\n铜钟航线仍走外湾。"
+    current = "潮灯馆当日巡夜簿。\n铜钟航线改到东汊，备份航标不动。\n潮纹公用标。"
+    workspace = owner.get("/api/v1/auth/me").json()["workspace"]["id"]
+
+    def put(db, name, body, *, role="canon", publication="published", key=None,
+            state="confirmed", version=1, active=True):
+        row = DocumentRow(project_id=project_id, name=name, content=body, version=version, active=active)
+        db.add(row)
+        db.flush()
+        db.add(DocumentContextRow(document_id=row.id, document_role=role, story_scope="global"))
+        set_activity(db, row, key, role, publication, state)
+        return row
+
+    def set_activity(db, row, key, role="chapter", publication="published", state="confirmed"):
+        scope = {"timeline_key": "main", **({"activity_key": key} if key is not None else {})}
+        add_context_revision(db, project_id=project_id, document_id=row.id, document_role=role,
+                             resolution_state=state, publication_status=publication, scope=scope,
+                             origin="explicit", created_by_user_id=None)
+
+    with SessionLocal() as db:
+        project_row = ProjectRow(workspace_id=workspace, name="潮灯馆资料检索试用")
+        db.add(project_row)
+        db.flush()
+        project_id = project_row.id
+        # All 120 earlier entries are real eligible official sources. Neither
+        # current query can pull a document outside that unfiltered window.
+        for index in range(120):
+            put(db, f"a{index:03}-馆藏.md", "潮纹公用标。" if index in (0, 1) else "潮位记录。",
+                key=other if index == 0 else None)
+        original = put(db, "z-夜巡路线.md", history, role="chapter", key=activity, active=False)
+        target = put(db, "z-夜巡路线.md", current, role="chapter", key=activity, version=2)
+        reference = put(db, "b-夜巡参考.md", "仅供图案参考。", role="reference", key=activity)
+        put(db, "b-夜巡便笺.md", "铜钟航线或许改了。", role="chapter", publication="draft",
+            key=activity, state="unresolved")
+        ids = {"original": original.id, "target": target.id, "reference": reference.id}
+        db.commit()
+
+    project = {"id": project_id}
+    path = _search_path(project)
+    prefix = f"/api/v1/projects/{project_id}"
+    payload = {"q": needle, "scope": "official", "offset": 0, "limit": 20}
+    observations = []
+
+    def call(label, method, route, *, body=None, query=None, expected=200):
+        response = owner.request(method, route, json=body, params=query)
+        assert response.status_code == expected, response.text
+        if route == path:
+            assert response.headers["Cache-Control"] == "private, no-store"
+        if label:
+            observations.append((label, method, route, body, query, response))
+        return response.json()
+
+    body_queries = []
+    def only_reads(_connection, _cursor, sql, values, _context, _many):
+        assert sql.lstrip().upper().startswith("SELECT"), sql
+        if "length(documents.content)" in sql:
+            body_queries.append(values)
+
+    event.listen(engine, "before_cursor_execute", only_reads)
+    try:
+        whole = call("whole-project", "POST", path, body=payload)
+        assert all(ids["target"] not in values for values in body_queries)
+        assert whole["items"] == [] and whole["page"]["total"] == 0
+        assert whole["scan"] == {"eligible_documents": 121, "scanned_documents": 120, "partial": True,
+                                 "max_documents": 120, "max_characters": 2_000_000}
+        assert "activity_key" not in whole
+        assert call(None, "POST", path, body={**payload, "activity_key": None}) == whole
+        body_queries.clear()
+        active_body = {**payload, "activity_key": activity}
+        active = call("selected-activity", "POST", path, body=active_body)
+        assert len(body_queries) == 2 and all(ids["target"] in values for values in body_queries)
+        assert all(ids["reference"] not in values and ids["original"] not in values for values in body_queries)
+        assert active["activity_key"] == activity and active["scan"]["partial"] is False
+        assert active["scan"]["eligible_documents"] == active["scan"]["scanned_documents"] == 1
+        assert active["snapshot_token"] != whole["snapshot_token"]
+        [hit] = active["items"]
+        assert (hit["document_id"], hit["document_version"], hit["line_number"]) == (ids["target"], 2, 2)
+        assert hit["resolution_state"] == "confirmed" and hit["narrative_scope"]["activity_key"] == activity
+        assert hit["excerpt"] == current.splitlines()[1] and hit["content_sha256"] == sha256(current.encode()).hexdigest()
+        preview = call("selected-preview", "GET", f"{prefix}/documents/{ids['target']}/preview", query={"offset":0,"limit":120})
+        assert preview["document"]["content_sha256"] == hit["content_sha256"]
+        assert preview["lines"][1] == {"line_number": 2, "text": hit["excerpt"]}
+        historical = call("historical-preview", "GET", f"{prefix}/documents/{ids['original']}/preview", query={"offset":0,"limit":120})
+        assert historical["document"]["version"] == 1 and historical["lines"][1]["text"] == history.splitlines()[1]
+        call("project-metadata", "GET", prefix + "/metadata")
+        call("project-documents", "GET", prefix + "/documents")
+        call("project-catalog", "GET", "/api/v1/project-catalog")
+        empty = call("activity-empty-drafts", "POST", path, body={**active_body, "scope": "drafts"})
+        assert empty["activity_key"] == activity and empty["items"] == [] and empty["scan"]["eligible_documents"] == 0
+        broad = call(None, "POST", path, body={**active_body, "scope": "all"})
+        assert broad["scan"]["eligible_documents"] == 2 and [item["document_id"] for item in broad["items"]] == [ids["target"]]
+        scoped_marks = call(None, "POST", path, body={**active_body, "q": "潮纹公用标"})
+        assert [item["document_id"] for item in scoped_marks["items"]] == [ids["target"]]
+        assert len(call(None, "POST", path, body={**payload, "q": "潮纹公用标"})["items"]) == 2
+        absent = call("activity-not-found", "POST", path, body={**payload, "activity_key": activity.lower()}, expected=422)
+        assert absent["detail"]["code"] == "source_search_activity_unavailable"
+        assert call(None, "POST", path, body={**active_body, "snapshot_token": active["snapshot_token"]}) == active
+        for change in ({"activity_key": other}, {"activity_key": None}, {"q": "别的词"}, {"scope": "drafts"}):
+            stale = call(None, "POST", path, body={**active_body, **change, "offset":1, "snapshot_token":active["snapshot_token"]}, expected=409)
+            assert stale["detail"]["code"] == "source_search_changed"
+        with monkeypatch.context() as limited:
+            limited.setattr(story_source_search, "MAX_SEARCH_CHARACTERS", len(current)-1)
+            partial = call(None, "POST", path, body=active_body)
+            assert partial["items"] == [] and partial["scan"]["partial"] is True and partial["scan"]["scanned_documents"] == 0
+    finally:
+        event.remove(engine, "before_cursor_execute", only_reads)
+
+    with SessionLocal() as db:  # Fixture-only metadata change before another real read.
+        set_activity(db, db.get(DocumentRow, ids["target"]), other)
+        db.commit()
+    stale = call("activity-changed", "POST", path, body={**active_body, "offset":1, "snapshot_token":active["snapshot_token"]}, expected=409)
+    assert stale["detail"]["code"] == "source_search_changed"
+    assert call(None, "POST", path, body=active_body)["snapshot_token"] != active["snapshot_token"]  # still a reference here
+    with SessionLocal() as db:
+        row = db.get(DocumentRow, ids["reference"])
+        row.active = False
+        db.commit()
+    moved = call(None, "POST", path, body={**active_body, "snapshot_token":active["snapshot_token"]}, expected=409)
+    assert moved["detail"]["code"] == "source_search_changed"
+    assert call(None, "POST", path, body=active_body, expected=422)["detail"]["code"] == "source_search_activity_unavailable"
+    assert owner.post(path, headers={"X-CSRF-Token":""}, json=active_body).status_code == 403
+    with TestClient(app) as outsider:
+        assert outsider.post(path, json=active_body).status_code == 401
+        outsider.headers.update(_register(outsider, "source-search-other-activity"))
+        assert outsider.post(path, json=active_body).status_code == 404
+
+    if os.environ.get("LOREGUARD_CAPTURE_ACTIVITY_SOURCE_SEARCH") == "1":
+        output = Path(__file__).resolve().parents[1] / "artifacts/activity-source-search/backend-observed"
+        response_dir = output / "responses"
+        response_dir.mkdir(parents=True, exist_ok=False)
+        index = []
+        for label, method, route, request_body, query, response in observations:
+            relative = f"responses/{label}.json"
+            (output / relative).write_bytes(response.content)
+            index.append({"label":label,"method":method,"path":route,"body":request_body,"query":query or {},
+                          "response_file":relative,"status":response.status_code,"sha256":sha256(response.content).hexdigest()})
+        (output / "http-index.json").write_text(json.dumps(index, ensure_ascii=False, indent=2)+"\n", encoding="utf-8")
+
+
 @pytest.mark.parametrize("request_body", [
     {"q": "  "},
     {"q": "字" * 161},
@@ -189,6 +335,10 @@ def test_budget_is_partial_independently_of_matched_pagination(owner, monkeypatc
     {"q": "剧情", "limit": True},
     {"q": "剧情", "scope": "unknown"},
     {"q": "剧情", "snapshot_token": "invalid"},
+    {"q": "剧情", "activity_key": ""},
+    {"q": "剧情", "activity_key": " Night-Patrol"},
+    {"q": "剧情", "activity_key": "A" * 81},
+    {"q": "剧情", "activity_key": False},
 ])
 def test_invalid_source_search_requests_fail_validation(owner, request_body):
     project = _project(owner)

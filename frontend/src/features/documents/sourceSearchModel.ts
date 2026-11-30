@@ -11,20 +11,20 @@ export type SourceSearchHit = {
   line_number: number; excerpt: string; excerpt_has_before: boolean; excerpt_has_after: boolean;
   content_sha256: string;
 };
-export type SourceSearchRequest = { q: string; scope: SourceSearchScope; offset: number; limit: number; snapshot_token?: string };
+export type SourceSearchRequest = { q: string; scope: SourceSearchScope; offset: number; limit: number; snapshot_token?: string; activity_key?: string };
 export type SourceSearchPage = {
-  project_id: string; q: string; scope: SourceSearchScope; snapshot_token: string; items: SourceSearchHit[];
+  project_id: string; q: string; scope: SourceSearchScope; activityKey: string | null; snapshot_token: string; items: SourceSearchHit[];
   page: { offset: number; limit: number; total: number; has_more: boolean };
   scan: { eligible_documents: number; scanned_documents: number; partial: boolean; max_documents: number; max_characters: number };
 };
 export type SourceSearchState = {
-  owner: string; open: boolean; query: string; scope: SourceSearchScope;
+  owner: string; open: boolean; query: string; scope: SourceSearchScope; activityKey: string | null;
   page: SourceSearchPage | null; hit: { item: SourceSearchHit; offset: number } | null;
   focusHit: string | null; changed: boolean;
 };
 
 export function initialSourceSearch(owner: string): SourceSearchState {
-  return { owner, open: false, query: "", scope: "official", page: null, hit: null, focusHit: null, changed: false };
+  return { owner, open: false, query: "", scope: "official", activityKey: null, page: null, hit: null, focusHit: null, changed: false };
 }
 
 export function sourceHitKey(hit: SourceSearchHit): string {
@@ -39,9 +39,11 @@ export function sourceSearchPath(projectId: string): string {
   return `/api/v1/projects/${encodeURIComponent(projectId)}/source-search`;
 }
 
-export function sourceSearchRequest(q: string, scope: SourceSearchScope, page?: SourceSearchPage, offset = 0): SourceSearchRequest {
-  if (!page) return { q: q.trim(), scope, offset: 0, limit: SOURCE_SEARCH_PAGE_SIZE };
-  return { q: page.q, scope: page.scope, offset, limit: page.page.limit, snapshot_token: page.snapshot_token };
+export function sourceSearchRequest(q: string, scope: SourceSearchScope, page?: SourceSearchPage, offset = 0, activityKey: string | null = null): SourceSearchRequest {
+  if (!page) return { q: q.trim(), scope, offset: 0, limit: SOURCE_SEARCH_PAGE_SIZE,
+    ...(activityKey ? { activity_key: activityKey } : {}) };
+  return { q: page.q, scope: page.scope, offset, limit: page.page.limit, snapshot_token: page.snapshot_token,
+    ...(page.activityKey ? { activity_key: page.activityKey } : {}) };
 }
 
 function row(value: unknown): Record<string, unknown> | null {
@@ -74,7 +76,10 @@ const badResult = () => new TypeError("返回的查找结果范围或版本无�
 /** Keep only the verified response shape; the browser never derives matches from its cached directory. */
 export function normalizeSourceSearch(value: unknown, projectId: string, request: SourceSearchRequest): SourceSearchPage {
   const result = row(value), page = row(result?.page), scan = row(result?.scan);
+  const requestedActivity = request.activity_key ?? null;
+  const responseHasActivity = result ? Object.prototype.hasOwnProperty.call(result, "activity_key") : false;
   if (!result || !page || !scan || result.project_id !== projectId || result.q !== request.q || result.scope !== request.scope ||
+    (requestedActivity === null ? responseHasActivity : result.activity_key !== requestedActivity) ||
     typeof result.snapshot_token !== "string" || !/^[a-f0-9]{64}$/.test(result.snapshot_token) ||
     (request.snapshot_token !== undefined && result.snapshot_token !== request.snapshot_token) ||
     page.offset !== request.offset || page.limit !== request.limit || !integer(page.total) || typeof page.has_more !== "boolean" ||
@@ -89,6 +94,7 @@ export function normalizeSourceSearch(value: unknown, projectId: string, request
     if (!item || !lineOrText(item.document_id, 200) || !lineOrText(item.document_name, 255) || !integer(item.document_version, 1) ||
       !lineOrText(item.document_role, 64) || !lineOrText(item.publication_status, 64) || !lineOrText(item.resolution_state, 64) ||
       typeof item.story_scope !== "string" || item.story_scope.length > 400 || !narrative ||
+      (requestedActivity !== null && (item.resolution_state !== "confirmed" || narrative.activity_key !== requestedActivity)) ||
       !integer(item.line_number, 1) || !lineOrText(item.excerpt, 260) ||
       typeof item.excerpt_has_before !== "boolean" || typeof item.excerpt_has_after !== "boolean" ||
       typeof item.content_sha256 !== "string" || !/^[a-f0-9]{64}$/.test(item.content_sha256)) throw badResult();
@@ -105,7 +111,7 @@ export function normalizeSourceSearch(value: unknown, projectId: string, request
     return hit;
   });
   return {
-    project_id: projectId, q: request.q, scope: request.scope, snapshot_token: result.snapshot_token, items,
+    project_id: projectId, q: request.q, scope: request.scope, activityKey: requestedActivity, snapshot_token: result.snapshot_token, items,
     page: { offset: request.offset, limit: request.limit, total: page.total, has_more: page.has_more },
     scan: { eligible_documents: scan.eligible_documents, scanned_documents: scan.scanned_documents, partial: scan.partial,
       max_documents: scan.max_documents, max_characters: scan.max_characters },

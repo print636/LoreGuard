@@ -5,7 +5,7 @@ import { revealWorkbenchTarget } from "../workbench/revealTarget";
 import ProjectSourceSearch from "./ProjectSourceSearch";
 import { sourceHitKey, sourceSearchReturn, type SourceSearchHit, type SourceSearchState } from "./sourceSearchModel";
 import {
-  activityFilterValue, documentMatchesLibraryFilters, documentPreviewPath, filterDocumentGroups, groupDocuments, initialLibraryState,
+  activityFilterValue, currentLibraryActivityOptions, documentMatchesLibraryFilters, documentPreviewPath, filterDocumentGroups, groupDocuments, initialLibraryState,
   isCurrentPreviewRequest, libraryActivityOptions, libraryPage, libraryPlacementLabels, literalHighlightSegments,
   normalizeDocumentPreview, preferredGroupVersion, PREVIEW_PAGE_SIZE,
   PREVIEW_QUERY_LIMIT, publicationLabel,
@@ -80,6 +80,7 @@ export default function DocumentLibrary({ projectId, documents, loading, state: 
   const groups = useMemo(() => groupDocuments(documents, projectId), [documents, projectId]);
   const filtered = useMemo(() => filterDocumentGroups(groups, state), [groups, state.appliedFilenameQuery, state.roleFilter, state.versionFilter, state.activityFilter]);
   const activityOptions = useMemo(() => libraryActivityOptions(groups), [groups]);
+  const sourceSearchActivityOptions = useMemo(() => currentLibraryActivityOptions(groups), [groups]);
   const activeActivityKey = state.activityFilter.startsWith("activity:") ? state.activityFilter.slice("activity:".length) : null;
   const page = libraryPage(filtered, state.page);
   const searchHit = readerOnly ? null : sourceSearch?.hit ?? null;
@@ -263,7 +264,8 @@ export default function DocumentLibrary({ projectId, documents, loading, state: 
         {!loading && projectId && <span>{groups.length} 份文稿，{documents.filter((document) => document.project_id === projectId).length} 个版本</span>}
       </div>
       {!hit && projectId && sourceSearch && onSourceSearchChange && <ProjectSourceSearch projectId={projectId}
-        disabled={loading} state={sourceSearch} update={onSourceSearchChange} onHit={openSearchHit} />}
+        disabled={loading} state={sourceSearch} activityOptions={sourceSearchActivityOptions}
+        update={onSourceSearchChange} onHit={openSearchHit} />}
       </>}
       <div className={`documentLibrarySurface ${(hit || readingOnMobile && selected) ? "readingOnMobile" : ""}`}>
         {!readerOnly && <div className="documentLibraryCatalog">

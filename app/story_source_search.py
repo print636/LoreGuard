@@ -10,7 +10,7 @@ from sqlalchemy import case, func, select
 from sqlalchemy.orm import aliased
 
 from .db import DocumentContextRow, DocumentNarrativeContextRevisionRow, DocumentRow
-from .narrative_context import classify_character_source_kind, context_snapshot_payload, payload_sha256
+from .narrative_context import NarrativeScopeV1, classify_character_source_kind, context_snapshot_payload, payload_sha256
 
 MAX_SEARCH_DOCUMENTS = 120
 MAX_SEARCH_CHARACTERS = 2_000_000
@@ -22,6 +22,7 @@ class StorySourceSearchIn(BaseModel):
 
     q: str
     scope: Literal["official", "drafts", "all"] = "official"
+    activity_key: str | None = Field(default=None, strict=True)
     offset: int = Field(default=0, ge=0, strict=True)
     limit: int = Field(default=20, ge=1, le=50, strict=True)
     snapshot_token: str | None = Field(default=None, pattern=r"^[a-f0-9]{64}$")
@@ -34,6 +35,15 @@ class StorySourceSearchIn(BaseModel):
             raise ValueError("查询去掉首尾空白后应为 1 至 160 字")
         return value
 
+    @field_validator("activity_key")
+    @classmethod
+    def validate_activity_key(cls, value: str | None) -> str | None:
+        if value is not None:
+            # Use the story identity's own key rules without trimming or
+            # folding. “Not selected” is only omission/None, never an empty key.
+            NarrativeScopeV1(activity_key=value)
+        return value
+
     @model_validator(mode="after")
     def require_pagination_binding(self):
         if self.offset and self.snapshot_token is None:
@@ -43,6 +53,10 @@ class StorySourceSearchIn(BaseModel):
 
 class StorySourceSearchChanged(ValueError):
     """The previous result order or the just-captured document set is unavailable."""
+
+
+class StorySourceSearchActivityUnavailable(ValueError):
+    """An explicit activity is not present in this project's confirmed active sources."""
 
 
 def _character_count(db):
@@ -147,7 +161,15 @@ def _literal_excerpt(line: str, folded_length: int, start: int, end: int) -> tup
 def search_story_sources(db, project_id: str, request: StorySourceSearchIn) -> dict:
     size = _character_count(db)
     manifest = _current_manifest(db, project_id)
-    eligible = [row for row in manifest if _in_scope(row, request.scope)]
+    selected = manifest
+    if request.activity_key is not None:
+        selected = [row for row in manifest if row["identity"]["resolution_state"] == "confirmed"
+                    and row["identity"]["scope"].get("activity_key") == request.activity_key]
+        if not selected:
+            if request.snapshot_token is not None:
+                raise StorySourceSearchChanged
+            raise StorySourceSearchActivityUnavailable
+    eligible = [row for row in selected if _in_scope(row, request.scope)]
     window = eligible[:MAX_SEARCH_DOCUMENTS]
     window_ids = [row["document_id"] for row in window]
     # Do not read/measure the whole project's content on SQLite. Only the
@@ -167,9 +189,12 @@ def search_story_sources(db, project_id: str, request: StorySourceSearchIn) -> d
         budget -= characters
     bodies = _read_planned_bodies(db, project_id, plan, size)
     digests = {key: sha256(row.content.encode("utf-8")).hexdigest() for key, row in bodies.items()}
-    snapshot_token = payload_sha256({"schema": "story-source-search-v1", "project_id": project_id,
+    snapshot = {"schema": "story-source-search-v1", "project_id": project_id,
         "query": request.q, "scope": request.scope, "manifest": manifest, "lengths": lengths,
-        "plan": [{"id": row["document_id"], "sha256": digests[row["document_id"]]} for row in plan]})
+        "plan": [{"id": row["document_id"], "sha256": digests[row["document_id"]]} for row in plan]}
+    if request.activity_key is not None:
+        snapshot["activity_key"] = request.activity_key
+    snapshot_token = payload_sha256(snapshot)
     if request.snapshot_token is not None and request.snapshot_token != snapshot_token:
         raise StorySourceSearchChanged
 
@@ -193,10 +218,13 @@ def search_story_sources(db, project_id: str, request: StorySourceSearchIn) -> d
                     "excerpt": excerpt, "excerpt_has_before": before, "excerpt_has_after": after,
                     "content_sha256": digests[document_id]})
             total += 1
-    return {"project_id": project_id, "q": request.q, "scope": request.scope,
+    result = {"project_id": project_id, "q": request.q, "scope": request.scope,
         "snapshot_token": snapshot_token, "items": items, "page": {
             "offset": request.offset, "limit": request.limit, "total": total,
             "has_more": request.offset + len(items) < total,
         }, "scan": {"eligible_documents": len(eligible), "scanned_documents": len(plan),
             "partial": len(plan) != len(eligible), "max_documents": MAX_SEARCH_DOCUMENTS,
             "max_characters": MAX_SEARCH_CHARACTERS}}
+    if request.activity_key is not None:
+        result["activity_key"] = request.activity_key
+    return result

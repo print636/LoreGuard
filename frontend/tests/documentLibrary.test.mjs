@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
-  activityFilterValue, documentMatchesLibraryFilters, documentNameKey, documentPreviewPath, filterDocumentGroups, groupDocuments,
+  activityFilterValue, currentLibraryActivityOptions, documentMatchesLibraryFilters, documentNameKey, documentPreviewPath, filterDocumentGroups, groupDocuments,
   initialLibraryState, isCurrentPreviewRequest, libraryActivityOptions, libraryPage, libraryPlacementLabels, literalHighlightSegments,
   matchingVersions, normalizeDocumentPreview, preferredGroupVersion, publicationLabel,
 } from "../src/features/documents/libraryModel.ts";
@@ -72,6 +72,7 @@ test("activity is matched per exact confirmed file revision, independently of re
   const other = document({ id: "foreign", project_id: "project-2", narrative_context: storyContext("别的作品", "3.1") });
   const groups = groupDocuments([currentB, historicalA, inferred, global, legacy, other], "project-1");
   assert.deepEqual(new Set(libraryActivityOptions(groups)), new Set(["夏灯", "冬灯"]));
+  assert.deepEqual(currentLibraryActivityOptions(groups), ["冬灯"]);
   const state = { ...initialLibraryState("project-1"), activityFilter: activityFilterValue("activity:夏灯") };
   const onlyA = filterDocumentGroups(groups, state);
   assert.equal(onlyA.length, 1);

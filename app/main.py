@@ -105,7 +105,9 @@ from .character_consistency_stage import (
 )
 from .document_diff import build_document_diff
 from .document_preview import build_document_preview
-from .story_source_search import StorySourceSearchChanged, StorySourceSearchIn, search_story_sources
+from .story_source_search import (
+    StorySourceSearchActivityUnavailable, StorySourceSearchChanged, StorySourceSearchIn, search_story_sources,
+)
 from .story_samples import (
     SAMPLE_PATH as FOGGY_FERRY_PATH,
     StorySampleOperationConflict,
@@ -2666,6 +2668,9 @@ def search_project_sources(
             raise HTTPException(404, "项目不存在", headers=headers)
         try:
             return search_story_sources(db, project_id, payload)
+        except StorySourceSearchActivityUnavailable:
+            raise HTTPException(422, detail={"code": "source_search_activity_unavailable",
+                "message": "这部作品没有已确认的当前资料属于所选活动，请重新选择。"}, headers=headers) from None
         except StorySourceSearchChanged:
             raise HTTPException(409, detail={"code": "source_search_changed",
                 "message": "作品资料或搜索条件已变化，请从第一页重新搜索。"}, headers=headers) from None

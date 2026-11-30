@@ -20,6 +20,24 @@ test("only the POST body carries the literal query; pagination keeps the prior q
   assert.equal("snapshot_token" in sourceSearchRequest("蓝徽", "drafts"), false);
   assert.equal(page.scan.partial, true);
   assert.equal(page.page.has_more, false);
+  assert.equal(page.activityKey, null);
+});
+
+test("activity search is explicit, echoed exactly, and retained by its own snapshot pages", () => {
+  const request = sourceSearchRequest(" 蓝徽 ", "official", undefined, 0, "夜巡");
+  assert.deepEqual(request, { q: "蓝徽", scope: "official", offset: 0, limit: 20, activity_key: "夜巡" });
+  const taggedPayload = { ...payload, activity_key: "夜巡" };
+  const page = normalizeSourceSearch(taggedPayload, "project", request);
+  assert.equal(page.activityKey, "夜巡");
+  assert.deepEqual(sourceSearchRequest("ignored", "all", page, 20),
+    { q: "蓝徽", scope: "official", offset: 20, limit: 20, snapshot_token: token, activity_key: "夜巡" });
+  for (const invalid of [
+    payload,
+    { ...taggedPayload, activity_key: "别的活动" },
+    { ...taggedPayload, items: [{ ...hit, resolution_state: "inferred" }] },
+    { ...taggedPayload, items: [{ ...hit, narrative_scope: { ...hit.narrative_scope, activity_key: "别的活动" } }] },
+  ]) assert.throws(() => normalizeSourceSearch(invalid, "project", request), TypeError);
+  assert.throws(() => normalizeSourceSearch({ ...payload, activity_key: "夜巡" }, "project", first), TypeError);
 });
 
 test("result integrity protects project, page and frozen hit, and retains only labelled narrative scope", () => {

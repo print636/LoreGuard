@@ -83,7 +83,7 @@
 .projectSourceSearch > summary:focus-visible { outline: 2px solid var(--color-focus); outline-offset: 2px; }
 .projectSourceSearchBody { padding-block: 0 var(--space-4); }
 .projectSourceSearchBody p, .projectSourceSearchPinned, .projectSourceSearchNotice { color: var(--color-text-secondary); font-size: 14px; line-height: 1.7; overflow-wrap: anywhere; }
-.projectSourceSearchForm { display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr) auto; align-items: end; gap: var(--space-3); }
+.projectSourceSearchForm { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(0, .8fr) minmax(0, .9fr) auto; align-items: end; gap: var(--space-3); }
 .projectSourceSearchForm button { justify-self: start; }
 .projectSourceSearchNotice { padding: var(--space-2) var(--space-3); border-left: 2px solid var(--color-warning); }
 .projectSourceSearchHits { margin: var(--space-3) 0; padding: 0; list-style: none; }

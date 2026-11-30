@@ -95,6 +95,19 @@ function confirmedLibraryScope(document: LibraryDocument) {
   return document.narrative_context?.resolution_state === "confirmed" ? libraryScope(document.narrative_context.scope) : null;
 }
 
+/** Search activities come only from exact, active current documents. Historical
+ * labels stay available to the directory filter but never become search scope. */
+export function currentLibraryActivityOptions(groups: DocumentGroup[]): string[] {
+  const options = new Set<string>();
+  for (const group of groups) {
+    const current = group.current;
+    if (!current?.active) continue;
+    const activity = confirmedLibraryScope(current)?.activity_key;
+    if (activity) options.add(activity);
+  }
+  return Array.from(options).sort((a, b) => a.localeCompare(b, "zh-CN", { numeric: true }) || (a > b ? 1 : -1));
+}
+
 export function activityFilterValue(value: string): ActivityFilter {
   return value === "all" || value === "untagged" || value === "pending" ||
     (value.startsWith("activity:") && validScopeKey(value.slice("activity:".length))) ? value as ActivityFilter : "all";
