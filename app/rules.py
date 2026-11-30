@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from bisect import bisect_right
 from collections import defaultdict
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
 from datetime import datetime
 from itertools import combinations
 import re
@@ -345,6 +345,7 @@ def _draft_preferred_pairs(
 def detect_issues(
     directives: list[ParsedDirective], *, require_explicit_knowledge_bound: bool = False,
     semantic_state_policy: bool = False, target_document_ids: frozenset[str] | None = None,
+    frozen_sources: Mapping[str, str] | None = None,
 ) -> list[ConsistencyIssue]:
     issues: list[ConsistencyIssue] = []
 
@@ -643,7 +644,7 @@ def detect_issues(
 
     if semantic_state_policy:
         from .semantic_state import custody_comparisons
-        issues.extend(custody_comparisons(directives)[0])
+        issues.extend(custody_comparisons(directives, frozen_sources=frozen_sources)[0])
     from .narrative_relations import relation_issues
     issues.extend(relation_issues(directives))
     return issues

@@ -29,8 +29,17 @@ KNOWLEDGE_ACQUISITION_PROOF_POLICY_V1 = "knowledge-acquisition-proof-v1"
 KNOWLEDGE_ACQUISITION_PROOF_POLICY_V2 = "knowledge-acquisition-proof-v2"
 SEMANTIC_STATE_POLICY_V1 = "semantic-state-v1"
 NARRATIVE_TIME_SCOPE_POLICY_V1 = "narrative-time-scope-v1"
+BOUNDED_CHINESE_CUSTODY_POLICY_KEY = "bounded_chinese_custody_policy"
+BOUNDED_CHINESE_CUSTODY_POLICY_V1 = "bounded-chinese-custody-v1"
 HABIT_SCENE_CALL_TIMEOUT_SECONDS = 60.0
 HABIT_SCENE_PACKAGE_DEADLINE_SECONDS = 180.0
+
+
+def bounded_chinese_custody_scope(batch_mode: str | None, coverage: object) -> bool:
+    """This date proof belongs only to ordinary, semantic-state draft review."""
+    return (batch_mode == "draft_review" and isinstance(coverage, dict)
+            and coverage.get("character_review_enabled", False) is False
+            and coverage.get("semantic_state_policy") == SEMANTIC_STATE_POLICY_V1)
 
 
 _SENSITIVE_SETTING_INPUTS = frozenset(
@@ -221,6 +230,7 @@ class Settings(BaseSettings):
     _knowledge_acquisition_proof_policy: str | None = PrivateAttr(default=None)
     _semantic_state_policy: str | None = PrivateAttr(default=None)
     _narrative_time_scope_policy: str | None = PrivateAttr(default=None)
+    _bounded_chinese_custody_policy: str | None = PrivateAttr(default=None)
     provider_max_completion_tokens: int | None = Field(default=None, gt=0)
     # Tightly bound successful upstream response bodies independently of model
     # token controls, which compatible relays may ignore. ``None`` disables

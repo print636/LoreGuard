@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+from collections.abc import Mapping
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -195,7 +196,8 @@ def supported_semantic_state(row: ParsedDirective) -> bool:
                 and row.attrs.get("retention_scope") != "unclear")
 
 
-def custody_comparisons(directives: list[ParsedDirective]) -> tuple[list, int]:
+def custody_comparisons(directives: list[ParsedDirective], *,
+                        frozen_sources: Mapping[str, str] | None = None) -> tuple[list, int]:
     """Compare physical states without treating an observed holder as transfer.
 
     No transitive ownership history is inferred. A single sourced handover may
@@ -206,12 +208,14 @@ def custody_comparisons(directives: list[ParsedDirective]) -> tuple[list, int]:
     from .semantic_quality import eligible_for_deterministic_rules
     from .narrative_relations import compare_time_points
     from .rules import _scopes_compatible
+    from .bounded_chinese_custody import ChineseCustodySourceProof
 
     rows = [d for d in directives if d.kind in {"item", "uses"} and eligible_for_deterministic_rules(d)]
     relations = [d for d in directives if d.kind in {"narrative_time_relation", "narrative_time_scope"}]
     observations = [d for d in rows if d.kind == "uses" or d.attrs.get("state_kind") in {"observed_possession", "transfer"}]
     states = [d for d in rows if d.kind == "item" and d.attrs.get("state_kind") != "observed_possession"]
     issues, unknown, seen = [], 0, set()
+    chinese = ChineseCustodySourceProof(frozen_sources) if frozen_sources is not None else None
 
     def sourced_handover_ends(state, observation, *, require_start: bool) -> bool:
         for transfer in states:
@@ -246,11 +250,22 @@ def custody_comparisons(directives: list[ParsedDirective]) -> tuple[list, int]:
                 if not state.attrs.get("time"):
                     unknown += 1
                     continue
-                start_order, start_evidence = compare_time_points(state, observation, relations)
+                bound_points = (chinese.pair(state, observation) if chinese is not None
+                                and state.attrs.get("retention_scope") == "bounded" else None)
+                if bound_points is None:
+                    start_order, start_evidence = compare_time_points(state, observation, relations)
+                else:
+                    start, through, activity = bound_points
+                    start_order, start_evidence = compare_time_points(
+                        state, observation, relations, source_bound_points=(start, activity))
                 end_order, end_evidence = 0, []
                 if state.attrs.get("retention_scope") == "bounded":
                     end = state.model_copy(update={"attrs": {**state.attrs, "time": state.attrs["through_time"]}})
-                    end_order, end_evidence = compare_time_points(observation, end, relations)
+                    if bound_points is None:
+                        end_order, end_evidence = compare_time_points(observation, end, relations)
+                    else:
+                        end_order, end_evidence = compare_time_points(
+                            observation, end, relations, source_bound_points=(activity, through))
                 if start_order is None or end_order is None:
                     unknown += 1
                     continue

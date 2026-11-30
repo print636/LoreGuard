@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 import hashlib
 import json
@@ -70,12 +71,14 @@ class RuleChecker:
         self.semantic_state_policy = semantic_state_policy
         self.target_document_ids = target_document_ids
 
-    def check(self, directives: list[ParsedDirective]) -> list[ConsistencyIssue]:
+    def check(self, directives: list[ParsedDirective], *,
+              frozen_sources: Mapping[str, str] | None = None) -> list[ConsistencyIssue]:
         return detect_issues(directives, require_explicit_knowledge_bound=self.require_explicit_knowledge_bound,
                              semantic_state_policy=self.semantic_state_policy,
-                             target_document_ids=self.target_document_ids)
+                             target_document_ids=self.target_document_ids,
+                             **({"frozen_sources": frozen_sources} if frozen_sources is not None else {}))
 
-    def check_with_candidates(self, directives, candidate_pairs):
+    def check_with_candidates(self, directives, candidate_pairs, *, frozen_sources=None):
         compatible = {
             frozenset(("fact", "fact")): "fact_evidence_shortlist",
             frozenset(("event", "event")): "location_evidence_shortlist",
@@ -93,7 +96,8 @@ class RuleChecker:
                 consumed=bool(family),
             ))
         # Exact canonical rules remain direct and cannot be lost to a retrieval top-k.
-        return self.check(directives), traces
+        issues = self.check(directives) if frozen_sources is None else self.check(directives, frozen_sources=frozen_sources)
+        return issues, traces
 
 
 class AnalysisPipeline:
@@ -116,10 +120,16 @@ class AnalysisPipeline:
         *,
         target_document_ids: frozenset[str] | None = None,
     ):
-        from .config import get_settings, NARRATIVE_TIME_KNOWLEDGE_POLICY_V1, SEMANTIC_STATE_POLICY_V1
+        from .config import (
+            BOUNDED_CHINESE_CUSTODY_POLICY_V1, NARRATIVE_TIME_KNOWLEDGE_POLICY_V1,
+            SEMANTIC_STATE_POLICY_V1, get_settings,
+        )
         from .provider import OpenAICompatibleProvider
 
         self.settings = settings or get_settings()
+        self._bounded_chinese_custody_enabled = (
+            getattr(self.settings, "_bounded_chinese_custody_policy", None) == BOUNDED_CHINESE_CUSTODY_POLICY_V1
+        )
         if extractor is None:
             from .model_extractor import ModelEnhancedExtractor
 
@@ -296,7 +306,13 @@ class AnalysisPipeline:
         index_ms = (perf_counter() - index_started) * 1000
         emit("index", 45, f"已建立 {len(result.directives)} 条可追溯状态记录")
         check_started = perf_counter()
-        if hasattr(self.checker, "check_with_candidates"):
+        frozen_sources = ({document.id: document.content for document in documents}
+                          if (self._bounded_chinese_custody_enabled
+                              and type(self.checker) is RuleChecker and self.checker.semantic_state_policy) else None)
+        if frozen_sources is not None:
+            checked, retrieval_traces = self.checker.check_with_candidates(
+                result.directives, candidate_pairs, frozen_sources=frozen_sources)
+        elif hasattr(self.checker, "check_with_candidates"):
             checked, retrieval_traces = self.checker.check_with_candidates(result.directives, candidate_pairs)
         else:
             checked = self.checker.check(result.directives)
@@ -543,7 +559,7 @@ class AnalysisPipeline:
         }
         if getattr(self.checker, "semantic_state_policy", False):
             from .semantic_state import custody_comparisons
-            unresolved = custody_comparisons(result.directives)[1]
+            unresolved = custody_comparisons(result.directives, frozen_sources=frozen_sources)[1]
             result.diagnostics["semantic_state_comparison"] = {"unresolved_pairs": unresolved}
             if unresolved:
                 result.warnings.append(f"有 {unresolved} 组物品状态缺少可比较时序或交接依据，未作正式判断。")

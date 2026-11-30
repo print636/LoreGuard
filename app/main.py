@@ -25,7 +25,11 @@ from starlette.types import Scope
 
 from .config import CHARACTER_TARGET_FOCUS_POLICY_V1, CLAIM_RESOLUTION_POLICY_V1, HABIT_ACTION_SELECTION_POLICY_V1, HABIT_OBJECT_CHAIN_POLICY_V1, HABIT_SCENE_POLICY_V1, HABIT_SCOPE_POLICY_V2, SELECTED_CLAIM_RESOLUTION_POLICY_V3, get_settings
 from .character_claim_resolution import CLAIM_RESOLUTION_KEY
-from .config import NARRATIVE_TIME_KNOWLEDGE_POLICY_V1, SEMANTIC_STATE_POLICY_V1, NARRATIVE_TIME_SCOPE_POLICY_V1
+from .config import (
+    BOUNDED_CHINESE_CUSTODY_POLICY_KEY, BOUNDED_CHINESE_CUSTODY_POLICY_V1,
+    NARRATIVE_TIME_KNOWLEDGE_POLICY_V1, SEMANTIC_STATE_POLICY_V1, NARRATIVE_TIME_SCOPE_POLICY_V1,
+    bounded_chinese_custody_scope,
+)
 from .config import KNOWLEDGE_ACQUISITION_PROOF_POLICY_V2
 from .config import CHARACTER_EXPLANATION_ASSERTIONS_POLICY_V1, CHARACTER_GROWTH_DIRECTION_POLICY_V1, HABIT_PRIOR_SCENE_POLICY_V1, PREFERENCE_CONTINUATION_POLICY_V1
 from .auth import (
@@ -6448,6 +6452,8 @@ def start_analysis(
         coverage["knowledge_acquisition_proof_policy"] = KNOWLEDGE_ACQUISITION_PROOF_POLICY_V2
         coverage["semantic_state_policy"] = SEMANTIC_STATE_POLICY_V1
         coverage["narrative_time_scope_policy"] = NARRATIVE_TIME_SCOPE_POLICY_V1
+        if bounded_chinese_custody_scope(request.mode, coverage):
+            coverage[BOUNDED_CHINESE_CUSTODY_POLICY_KEY] = BOUNDED_CHINESE_CUSTODY_POLICY_V1
         if timing is not None:
             coverage[EXECUTION_LIMITS_KEY] = timing
         provider_runtime = account_provider_runtime(
@@ -6913,6 +6919,8 @@ def start_recheck(
         coverage["knowledge_acquisition_proof_policy"] = KNOWLEDGE_ACQUISITION_PROOF_POLICY_V2
         coverage["semantic_state_policy"] = SEMANTIC_STATE_POLICY_V1
         coverage["narrative_time_scope_policy"] = NARRATIVE_TIME_SCOPE_POLICY_V1
+        if bounded_chinese_custody_scope(batch_mode, coverage):
+            coverage[BOUNDED_CHINESE_CUSTODY_POLICY_KEY] = BOUNDED_CHINESE_CUSTODY_POLICY_V1
         timing = execution_limits_payload(settings)
         if timing is not None:
             coverage[EXECUTION_LIMITS_KEY] = timing

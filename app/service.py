@@ -19,7 +19,11 @@ from .config import (
 from .account_provider import runtime_for_analysis_run
 from .config import PREFERENCE_CONTINUATION_POLICY_V1
 from .character_preference_continuation import PREFERENCE_CONTINUATION_SYSTEM
-from .config import NARRATIVE_TIME_KNOWLEDGE_POLICY_V1, SEMANTIC_STATE_POLICY_V1, NARRATIVE_TIME_SCOPE_POLICY_V1
+from .config import (
+    BOUNDED_CHINESE_CUSTODY_POLICY_KEY, BOUNDED_CHINESE_CUSTODY_POLICY_V1,
+    NARRATIVE_TIME_KNOWLEDGE_POLICY_V1, SEMANTIC_STATE_POLICY_V1, NARRATIVE_TIME_SCOPE_POLICY_V1,
+    bounded_chinese_custody_scope,
+)
 from .config import KNOWLEDGE_ACQUISITION_PROOF_POLICY_V1, KNOWLEDGE_ACQUISITION_PROOF_POLICY_V2
 from .semantic_state import SEMANTIC_STATE_REFS_KEY
 from .semantic_state_storage import semantic_state_storage_payload
@@ -3495,6 +3499,12 @@ def _narrative_settings_for_run(settings, run: AnalysisRunRow):
     local._narrative_time_scope_policy = (
         NARRATIVE_TIME_SCOPE_POLICY_V1
         if coverage.get("narrative_time_scope_policy") == NARRATIVE_TIME_SCOPE_POLICY_V1
+        else None
+    )
+    local._bounded_chinese_custody_policy = (
+        BOUNDED_CHINESE_CUSTODY_POLICY_V1
+        if (coverage.get(BOUNDED_CHINESE_CUSTODY_POLICY_KEY) == BOUNDED_CHINESE_CUSTODY_POLICY_V1
+            and bounded_chinese_custody_scope(run.batch_mode, coverage))
         else None
     )
     return local

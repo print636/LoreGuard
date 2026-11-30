@@ -8,6 +8,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+from dataclasses import dataclass
 from datetime import datetime
 from typing import Literal
 
@@ -144,11 +145,12 @@ def relation_is_certain(row: ParsedDirective) -> bool:
                 and row.attrs.get("knowledge_scope") != "unclear")
 
 
-def _point_matches(point: dict, row: ParsedDirective) -> bool:
+def _point_matches(point: dict, row: ParsedDirective, *, alternate_time: str | None = None) -> bool:
     span = row.evidence
     return bool(point["document_id"] == span.document_id
                 and point["line_start"] == span.line_start and point["line_end"] == span.line_end
-                and point["time"] == row.attrs.get("time")
+                and (point["time"] == row.attrs.get("time") or
+                     (alternate_time is not None and point["time"] == alternate_time))
                 and point["text_sha256"] == _digest(span.text))
 
 
@@ -169,10 +171,48 @@ def _absolute(value: str) -> datetime | None:
         return None
 
 
+@dataclass(frozen=True)
+class SourceBoundTimePoint:
+    """Private additive calendar evidence, never a replacement for raw refs."""
+
+    calendar: datetime
+    source: ParsedDirective
+    start: int
+    end: int
+
+    @property
+    def exact_time(self) -> str:
+        return self.source.evidence.text[self.start:self.end]
+
+
+def _scope_may_affect_replaced_endpoint(relation, refs, rows) -> bool:
+    """The synthetic interval end cannot re-use its original start proof.
+
+    If a verified scope reaches that exact overlapping time occurrence, do not
+    silently discard it just because the temporary end view has a new time.
+    Such a relation is a conservative barrier, not a newly accepted order.
+    """
+    from .narrative_time_scope import member_matches, valid_time_scope
+
+    if all(ref.source is row for ref, row in zip(refs, rows, strict=True)) or not valid_time_scope(relation):
+        return False
+    members = relation.narrative_time_scope["members"]
+    return all(any(member_matches(member, ref.source)
+                   and max(member["time_ref"]["start"], ref.start) < min(member["time_ref"]["end"], ref.end)
+                   for member in members) for ref in refs)
+
+
 def compare_time_points(left: ParsedDirective, right: ParsedDirective,
-                        relations: list[ParsedDirective]) -> tuple[int | None, list[EvidenceSpan]]:
+                        relations: list[ParsedDirective], *,
+                        source_bound_points: tuple[SourceBoundTimePoint, SourceBoundTimePoint] | None = None
+                        ) -> tuple[int | None, list[EvidenceSpan]]:
     """-1/0/1 only from absolute dates or direct grounded relations, no closure."""
     absolute_left, absolute_right = (_absolute(row.attrs.get("time", "")) for row in (left, right))
+    alternate_left = alternate_right = None
+    if source_bound_points is not None:
+        a, b = source_bound_points
+        absolute_left, absolute_right = a.calendar, b.calendar
+        alternate_left, alternate_right = a.exact_time, b.exact_time
     conclusions: set[int] = set()
     evidence = []
     unknown = False
@@ -193,12 +233,18 @@ def compare_time_points(left: ParsedDirective, right: ParsedDirective,
                     same_day = True
                     if absolute_left is not None and absolute_right is not None and absolute_left.date() != absolute_right.date():
                         unknown = True
+            elif source_bound_points is not None and _scope_may_affect_replaced_endpoint(
+                relation, source_bound_points, (left, right)
+            ):
+                unknown = True
             continue
         if not valid_relation(relation):
             continue
         points = relation.narrative_relation["points"]
-        forward = _point_matches(points[0], left) and _point_matches(points[1], right)
-        backward = _point_matches(points[1], left) and _point_matches(points[0], right)
+        forward = (_point_matches(points[0], left, alternate_time=alternate_left)
+                   and _point_matches(points[1], right, alternate_time=alternate_right))
+        backward = (_point_matches(points[1], left, alternate_time=alternate_left)
+                    and _point_matches(points[0], right, alternate_time=alternate_right))
         if not (forward or backward):
             continue
         if not relation_is_certain(relation):
@@ -208,6 +254,14 @@ def compare_time_points(left: ParsedDirective, right: ParsedDirective,
         order = {"before": -1, "after": 1, "same_time": 0}.get(kind)
         if kind == "same_day":
             same_day = True
+            if source_bound_points is not None:
+                if absolute_left.date() != absolute_right.date():
+                    unknown = True
+                    continue
+                order = (absolute_left > absolute_right) - (absolute_left < absolute_right)
+                evidence.append(relation.evidence)
+                conclusions.add(order)
+                continue
             a, b = _clock(left.attrs.get("time", "")), _clock(right.attrs.get("time", ""))
             if a is None or b is None:
                 unknown = True
@@ -215,6 +269,8 @@ def compare_time_points(left: ParsedDirective, right: ParsedDirective,
             order = (a > b) - (a < b)
         elif kind == "different_day":
             different_day = True
+            if source_bound_points is not None and absolute_left.date() == absolute_right.date():
+                unknown = True
             continue
         elif backward and order is not None:
             order = -order
