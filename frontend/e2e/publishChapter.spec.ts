@@ -20,6 +20,8 @@ type MockState = {
   role: "chapter" | "reference";
   posts: unknown[];
   contextReads: number;
+  reviewReads: string[];
+  reviewUnavailable?: boolean;
   conflict?: string;
   unexpected: string[];
 };
@@ -35,7 +37,7 @@ function initialState(): MockState {
       scope: { schema_version: 1, timeline_key: "main" },
     },
     role: "chapter",
-    posts: [], contextReads: 0, unexpected: [],
+    posts: [], contextReads: 0, reviewReads: [], unexpected: [],
   };
 }
 
@@ -74,6 +76,17 @@ async function mockApi(page: Page, state: MockState) {
       state.contextReads += 1;
       body = { document_id: documentId, current: state.context, revision_count: state.context.revision };
     }
+    else if (path === `${root}/documents/${documentId}/publication-review-status` && method === "GET") {
+      state.reviewReads.push(url.search);
+      if (state.reviewUnavailable) {
+        await route.fulfill({ status: 503, json: { detail: "mock status unavailable" } });
+        return;
+      }
+      body = {
+        project_id: projectId, document_id: documentId, document_version: 1,
+        context_revision: state.context.revision, status: "not_found", report: null,
+      };
+    }
     else if (path === `${root}/documents/${documentId}/publish` && method === "POST") {
       state.posts.push(route.request().postDataJSON());
       if (state.conflict) {
@@ -110,11 +123,14 @@ test("作者明确确认后才发布章节；没有审查报告也不自动阻�
   const publish = workbench.getByRole("button", { name: "作者定稿并发布…" });
   await expect(publish).toBeEnabled();
   await expect(workbench.getByLabel("发布状态").getByRole("option", { name: "已发布" })).toHaveCount(0);
+  expect(state.reviewReads).toEqual([]);
   await publish.click();
   const dialog = page.getByRole("dialog", { name: "确认由作者定稿并发布" });
   await expect(dialog).toBeVisible();
   await expect(dialog).toContainText("发布是作者决定，不表示系统认定剧情无误");
-  await expect(dialog).toContainText("没有审查报告、覆盖不完整或报告仍有问题线索");
+  await expect(dialog).toContainText(/未找到.*本版/);
+  await expect(dialog.getByRole("button", { name: "确认发布此章节" })).toBeEnabled();
+  expect(state.reviewReads).toEqual(["?document_version=1&context_revision=2"]);
   await dialog.press("Escape");
   await expect(dialog).not.toBeVisible();
   expect(state.posts).toEqual([]);
@@ -134,6 +150,7 @@ test("作者明确确认后才发布章节；没有审查报告也不自动阻�
 test("版本冲突时不重复发布；375px 弹窗可键盘取消、错误可恢复", async ({ page }, testInfo) => {
   const state = initialState();
   state.conflict = "narrative_context_revision_conflict";
+  state.reviewUnavailable = true;
   await mockApi(page, state);
   await page.setViewportSize({ width: 375, height: 812 });
   await page.emulateMedia({ reducedMotion: "reduce" });
@@ -144,6 +161,8 @@ test("版本冲突时不重复发布；375px 弹窗可键盘取消、错误可�
   await publish.press("Enter");
   const dialog = page.getByRole("dialog", { name: "确认由作者定稿并发布" });
   await expect(dialog).toBeVisible();
+  await expect(dialog).toContainText("暂无法核实");
+  await expect(dialog.getByRole("button", { name: "确认发布此章节" })).toBeEnabled();
   if (process.env.LOREGUARD_E2E_VISUAL_QA === "1") {
     await dialog.screenshot({ path: testInfo.outputPath("publish-confirm-mobile-375.png") });
   }
@@ -155,6 +174,7 @@ test("版本冲突时不重复发布；375px 弹窗可键盘取消、错误可�
   await expect(dialog).not.toBeVisible();
   await expect.poll(() => state.contextReads).toBeGreaterThan(contextReadsBeforeRecovery);
   expect(state.posts).toEqual([{ expected_revision: 2, expected_document_version: 1 }]);
+  expect(state.reviewReads).toEqual(["?document_version=1&context_revision=2"]);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
   expect(state.unexpected).toEqual([]);
 });
@@ -175,5 +195,6 @@ test("待确认章节不能发布，导入既有历史仍可独立标注已发�
   await expect(page.getByRole("button", { name: "作者定稿并发布…" })).toHaveCount(0);
   await expect(page.locator(".contextWorkbench").getByLabel("发布状态").getByRole("option", { name: "已发布" })).toHaveCount(1);
   expect(state.posts).toEqual([]);
+  expect(state.reviewReads).toEqual([]);
   expect(state.unexpected).toEqual([]);
 });

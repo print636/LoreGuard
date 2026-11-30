@@ -218,6 +218,12 @@
 .contextPublishDialog::backdrop { background: rgba(4, 3, 15, .76); }
 .contextPublishDialog h4 { margin: 0 0 10px; font-size: 19px; }
 .contextPublishDialog > p { margin: 0 0 12px; color: var(--color-text-secondary, var(--text-2)); line-height: 1.65; }
+.contextPublishReviewStatus { margin: 14px 0; padding: 12px 14px; border: 1px solid var(--color-border-strong, var(--line-strong)); border-left-width: 3px; border-radius: 10px; background: var(--color-subtle, rgba(183,162,255,.08)); }
+.contextPublishReviewStatus.is-checking { border-left-color: var(--color-focus, var(--cyan)); }
+.contextPublishReviewStatus.is-found { border-left-color: var(--color-success, var(--success)); }
+.contextPublishReviewStatus:is(.is-unknown, .is-not-found) { border-left-color: var(--color-warning, var(--warning)); }
+.contextPublishReviewStatus h5 { margin: 0; color: var(--color-text, var(--text)); font-size: 14px; line-height: 1.5; }
+.contextPublishReviewStatus p { margin: 5px 0 0; color: var(--color-text-secondary, var(--text-2)); font-size: 13px; line-height: 1.6; }
 .contextPublishDialog .contextPublishWarning { padding: 11px 13px; color: var(--color-warning, var(--warning)); border-left: 3px solid currentColor; background: var(--color-subtle, rgba(183,162,255,.08)); }
 .contextPublishDialogActions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 10px; margin-top: 20px; }
 .contextPublishDialogActions button { min-height: 44px; margin: 0; }

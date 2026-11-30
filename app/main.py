@@ -3260,6 +3260,39 @@ def create_document_narrative_context_revision(
         }
 
 
+@app.get("/api/v1/projects/{project_id}/documents/{document_id}/publication-review-status")
+def get_publication_review_status(
+    project_id: str,
+    document_id: str,
+    response: Response,
+    document_version: Annotated[int, Query(ge=1)],
+    context_revision: Annotated[int, Query(ge=1)],
+    context: AuthContext = Depends(get_auth_context),
+) -> dict:
+    from .publish_review_status import (
+        PublicationReviewContextChanged, PublicationReviewDocumentMissing, publication_review_status,
+    )
+
+    headers = {"Cache-Control": "private, no-store"}
+    response.headers.update(headers)
+    with SessionLocal() as db:
+        if db.get_bind().dialect.name == "sqlite":
+            db.connection().exec_driver_sql("BEGIN")
+        project = db.scalar(select(ProjectRow.id).where(
+            ProjectRow.id == project_id, ProjectRow.workspace_id == context.workspace_id,
+        ).with_for_update(read=True))
+        if project is None:
+            raise HTTPException(404, "项目不存在", headers=headers)
+        try:
+            return publication_review_status(db, project_id=project_id, document_id=document_id,
+                document_version=document_version, context_revision=context_revision)
+        except PublicationReviewDocumentMissing:
+            raise HTTPException(404, "文档不存在", headers=headers) from None
+        except PublicationReviewContextChanged:
+            raise HTTPException(409, detail={"code": "publication_review_status_changed",
+                "message": "当前章节版本或资料身份已变化，请重新核对。"}, headers=headers) from None
+
+
 @app.post(
     "/api/v1/projects/{project_id}/documents/{document_id}/publish",
     status_code=201,

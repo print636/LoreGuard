@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { ApiError, apiJson, SESSION_EXPIRED_EVENT } from "../../api/client";
 import { documentRoles } from "../../documentContext";
 import { registerBrowserNavigationBlocker, type BrowserNavigationApproval } from "../../routing";
@@ -21,6 +21,12 @@ import {
   type NarrativeContext,
   type NarrativeContextDraft,
 } from "./guidedReview";
+import {
+  normalizePublicationReviewStatus,
+  publicationReviewPresentation,
+  publicationReviewStatusPath,
+  type PublicationReviewStatus,
+} from "./publishReviewStatusModel";
 
 type ContextResponse = {
   document_id: string;
@@ -65,6 +71,12 @@ type PublishedContext = NarrativeContext & {
   document_id: string;
   document_role: string;
   document_version: number;
+};
+
+type PublishReviewRead = {
+  key: string;
+  phase: "loading" | "ready" | "unknown";
+  value: PublicationReviewStatus | null;
 };
 
 function publishFailure(error: unknown): string {
@@ -233,6 +245,7 @@ export default function NarrativeContextWorkbench({
   const [publishing, setPublishing] = useState(false);
   const [publishTarget, setPublishTarget] = useState<PublishTarget | null>(null);
   const [publishError, setPublishError] = useState("");
+  const [publishReviewRead, setPublishReviewRead] = useState<PublishReviewRead | null>(null);
   const [error, setError] = useState("");
   const [inferenceError, setInferenceError] = useState<InferenceFailure | null>(null);
   const [announcement, setAnnouncement] = useState("");
@@ -242,6 +255,7 @@ export default function NarrativeContextWorkbench({
   const publishDialogRef = useRef<HTMLDialogElement | null>(null);
   const publishTriggerRef = useRef<HTMLButtonElement | null>(null);
   const publishInFlightRef = useRef(false);
+  const publishReviewGenerationRef = useRef(0);
   const projectIdRef = useRef(projectId);
   projectIdRef.current = projectId;
   const aliveRef = useRef(true);
@@ -392,6 +406,59 @@ export default function NarrativeContextWorkbench({
     void loadContext(selected, controller.signal);
     return () => controller.abort();
   }, [projectId, selected?.id]);
+
+  useLayoutEffect(() => {
+    if (!publishTarget) return;
+    if (publishInFlightRef.current) return;
+    const targetIsCurrent = !selectedObsolete && projectId === publishTarget.projectId &&
+      selected?.id === publishTarget.documentId &&
+      selected?.version === publishTarget.documentVersion &&
+      contextRevision(remoteContext || undefined) === publishTarget.contextRevision;
+    if (targetIsCurrent) return;
+    if (publishDialogRef.current?.open) publishDialogRef.current.close();
+    setPublishTarget(null);
+    setPublishError("");
+  }, [publishTarget, projectId, selected?.id, selected?.version, selectedObsolete, remoteContext, publishing]);
+
+  useEffect(() => {
+    if (!publishTarget) {
+      publishReviewGenerationRef.current += 1;
+      setPublishReviewRead(null);
+      return;
+    }
+    const target = {
+      projectId: publishTarget.projectId,
+      documentId: publishTarget.documentId,
+      documentVersion: publishTarget.documentVersion,
+      contextRevision: publishTarget.contextRevision,
+    };
+    const key = JSON.stringify([target.projectId, target.documentId, target.documentVersion, target.contextRevision]);
+    const generation = ++publishReviewGenerationRef.current;
+    const controller = new AbortController();
+    let alive = true;
+    let timedOut = false;
+    const timeout = window.setTimeout(() => {
+      timedOut = true;
+      controller.abort();
+    }, 8_000);
+    setPublishReviewRead({ key, phase: "loading", value: null });
+    void apiJson<unknown>(publicationReviewStatusPath(target), { signal: controller.signal }).then(raw => {
+      const value = normalizePublicationReviewStatus(raw, target);
+      if (alive && publishReviewGenerationRef.current === generation) {
+        setPublishReviewRead({ key, phase: "ready", value });
+      }
+    }).catch(reason => {
+      if (!alive || publishReviewGenerationRef.current !== generation || (controller.signal.aborted && !timedOut)) return;
+      // apiJson already dispatches the existing session-expired recovery for 401.
+      if (reason instanceof ApiError && reason.status === 401) return;
+      setPublishReviewRead({ key, phase: "unknown", value: null });
+    }).finally(() => window.clearTimeout(timeout));
+    return () => {
+      alive = false;
+      window.clearTimeout(timeout);
+      controller.abort();
+    };
+  }, [publishTarget?.projectId, publishTarget?.documentId, publishTarget?.documentVersion, publishTarget?.contextRevision]);
 
   useEffect(() => {
     // A route or selected-document change must not keep a confirmation dialog
@@ -561,6 +628,7 @@ export default function NarrativeContextWorkbench({
       loadedDocumentId !== selected.id
     ) return;
     setPublishError("");
+    setPublishReviewRead(null);
     setPublishTarget({
       projectId,
       documentId: selected.id,
@@ -664,6 +732,19 @@ export default function NarrativeContextWorkbench({
     !writeNeedsReview &&
     !editorDisabled,
   );
+  const publishReviewKey = publishTarget
+    ? JSON.stringify([publishTarget.projectId, publishTarget.documentId, publishTarget.documentVersion, publishTarget.contextRevision])
+    : null;
+  const visiblePublishReview = publishReviewKey && publishReviewRead?.key === publishReviewKey
+    ? publishReviewRead
+    : null;
+  const publishReview = publishTarget ? publicationReviewPresentation(
+    visiblePublishReview?.phase === "ready" && visiblePublishReview.value
+      ? visiblePublishReview.value
+      : visiblePublishReview?.phase === "unknown"
+        ? "request_unknown"
+        : "loading",
+  ) : null;
   const authorityChangeNotice = dirty && !editorDisabled && !writeNeedsReview
     ? contextAuthorityChangeNotice(
         selected.document_role,
@@ -912,14 +993,25 @@ export default function NarrativeContextWorkbench({
                 aria-labelledby="context-publish-title"
                 onCancel={(event) => { if (publishInFlightRef.current) event.preventDefault(); }}
                 onClose={() => {
+                  publishReviewGenerationRef.current += 1;
                   setPublishTarget(null);
                   setPublishError("");
+                  setPublishReviewRead(null);
                   publishTriggerRef.current?.focus();
                 }}
               >
                 <h4 id="context-publish-title">确认由作者定稿并发布</h4>
                 <p>将“{publishTarget?.documentName || selected.name}”v{publishTarget?.documentVersion || selected.version} 标为已发布，保留原有时间线与分支。此后它可作为后续新稿的正式历史背景。</p>
-                <p className="contextPublishWarning">发布是作者决定，不表示系统认定剧情无误。即使没有审查报告、覆盖不完整或报告仍有问题线索，你仍可自行决定；请先自行核对文稿。</p>
+                {publishReview && (
+                  <section className={`contextPublishReviewStatus is-${publishReview.tone}`} role="region"
+                    aria-label="本版审查状态" aria-busy={visiblePublishReview?.phase === "loading" || !visiblePublishReview}>
+                    <div role="status" aria-live="polite" aria-atomic="true">
+                      <h5>{publishReview.title}</h5>
+                      <p>{publishReview.detail}</p>
+                    </div>
+                  </section>
+                )}
+                <p className="contextPublishWarning">发布是作者决定，不表示系统认定剧情无误；以上状态只供核稿参考，你仍须自行核对文稿。</p>
                 {publishError && (
                   <div ref={publishErrorRef} className="contextError" role="alert" tabIndex={-1}>
                     <b>发布状态未确认</b>
