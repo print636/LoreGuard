@@ -760,6 +760,282 @@ th {
   line-height: 1.65;
 }
 
+.creativeAuditWorkspace .storyKnowledgeQuery {
+  margin-top: 14px;
+  padding: 0;
+  border: 1px solid var(--creative-line);
+  border-left: 3px solid var(--creative-action);
+  border-radius: 7px;
+  background: var(--creative-field);
+}
+
+.creativeAuditWorkspace .storyKnowledgeQuery > summary {
+  min-height: 44px;
+  padding: 11px 13px;
+  color: var(--creative-ink);
+  font-family: var(--creative-heading);
+  cursor: pointer;
+}
+
+.creativeAuditWorkspace .storyKnowledgeQueryBody {
+  display: grid;
+  gap: 16px;
+  padding: 0 13px 15px;
+}
+
+.creativeAuditWorkspace .storyKnowledgeBoundary,
+.creativeAuditWorkspace .storyKnowledgeEmpty {
+  margin: 0;
+  color: var(--creative-muted);
+  font-size: 13px;
+  line-height: 1.65;
+}
+
+.creativeAuditWorkspace .storyKnowledgeEmpty {
+  padding: 12px;
+  border-left: 3px solid var(--creative-caution);
+  background: color-mix(in srgb, var(--creative-caution) 7%, transparent);
+}
+
+.creativeAuditWorkspace .storyKnowledgeCandidatePicker,
+.creativeAuditWorkspace .storyKnowledgeCutoff > label:not(.storyKnowledgeMode) {
+  display: grid;
+  gap: 7px;
+  color: var(--creative-ink);
+  font-weight: 650;
+}
+
+.creativeAuditWorkspace .storyKnowledgeQuery :is(select, input[type="text"]) {
+  width: 100%;
+  min-width: 0;
+  min-height: 44px;
+  color: var(--creative-ink);
+  border-color: var(--creative-line);
+  background: var(--creative-surface);
+}
+
+.creativeAuditWorkspace .storyKnowledgeQuery option {
+  color: var(--creative-ink);
+  background: var(--creative-surface);
+}
+
+.creativeAuditWorkspace :is(.storyKnowledgeCandidates, .storyKnowledgeCutoff) {
+  min-width: 0;
+  margin: 0;
+  padding: 14px;
+  border: 1px solid var(--creative-line);
+  border-radius: 6px;
+  background: var(--creative-surface);
+}
+
+.creativeAuditWorkspace :is(.storyKnowledgeCandidates, .storyKnowledgeCutoff) > legend {
+  padding-inline: 6px;
+  color: var(--creative-ink);
+  font-family: var(--creative-heading);
+  font-weight: 700;
+}
+
+.creativeAuditWorkspace .storyKnowledgeCandidates > p,
+.creativeAuditWorkspace .storyKnowledgeCutoff small {
+  margin: 0 0 10px;
+  color: var(--creative-muted);
+  font-size: 12px;
+  line-height: 1.6;
+}
+
+.creativeAuditWorkspace .storyKnowledgeCandidateList {
+  display: grid;
+  gap: 10px;
+}
+
+.creativeAuditWorkspace .storyKnowledgeCandidate,
+.creativeAuditWorkspace .storyKnowledgeResultEntry {
+  min-width: 0;
+  padding: 12px;
+  border: 1px solid var(--creative-line);
+  border-radius: 6px;
+  background: var(--creative-field);
+}
+
+.creativeAuditWorkspace .storyKnowledgeCandidate > label {
+  display: grid;
+  grid-template-columns: 22px minmax(0, 1fr);
+  gap: 9px;
+  min-height: 44px;
+  cursor: pointer;
+}
+
+.creativeAuditWorkspace .storyKnowledgeCandidate input[type="checkbox"],
+.creativeAuditWorkspace .storyKnowledgeMode input[type="radio"] {
+  width: 18px;
+  height: 18px;
+  margin: 3px 0 0;
+  accent-color: var(--creative-action);
+}
+
+.creativeAuditWorkspace .storyKnowledgeCandidate label > span,
+.creativeAuditWorkspace .storyKnowledgeResultEntry {
+  display: grid;
+  gap: 4px;
+}
+
+.creativeAuditWorkspace .storyKnowledgeCandidate :is(b, strong),
+.creativeAuditWorkspace .storyKnowledgeResultEntry b {
+  color: var(--creative-ink);
+}
+
+.creativeAuditWorkspace .storyKnowledgeCandidate small,
+.creativeAuditWorkspace .storyKnowledgeResultEntry :is(span, small) {
+  color: var(--creative-muted);
+  overflow-wrap: anywhere;
+}
+
+.creativeAuditWorkspace .storyKnowledgeAnchor {
+  display: inline-flex;
+  width: fit-content;
+  margin: 7px 0 0 31px;
+  padding: 3px 7px;
+  color: var(--creative-action);
+  border: 1px solid var(--creative-action);
+  border-radius: 999px;
+  font-size: 12px;
+}
+
+.creativeAuditWorkspace .storyKnowledgeCandidate blockquote,
+.creativeAuditWorkspace .storyKnowledgeResultEntry blockquote {
+  margin-top: 9px;
+  color: var(--creative-muted);
+  border-left-color: var(--creative-action);
+  background: var(--creative-surface);
+}
+
+.creativeAuditWorkspace .storyKnowledgeSourceAction {
+  display: flex;
+  justify-content: flex-start;
+  margin-top: 9px;
+}
+
+.creativeAuditWorkspace .storyKnowledgeSourceAction button {
+  min-height: 44px;
+}
+
+.creativeAuditWorkspace .storyKnowledgeCutoff {
+  display: grid;
+  gap: 10px;
+}
+
+.creativeAuditWorkspace .storyKnowledgeMode {
+  display: grid;
+  grid-template-columns: 22px minmax(0, 1fr);
+  align-items: start;
+  gap: 8px;
+  min-height: 44px;
+  padding: 9px 10px;
+  color: var(--creative-ink);
+  border: 1px solid var(--creative-line);
+  border-radius: 6px;
+  cursor: pointer;
+}
+
+.creativeAuditWorkspace .storyKnowledgeMode:has(input:checked) {
+  border-color: var(--creative-action);
+  background: var(--creative-tint);
+}
+
+.creativeAuditWorkspace .storyKnowledgeQueryAction {
+  display: grid;
+  gap: 8px;
+  justify-items: start;
+}
+
+.creativeAuditWorkspace .storyKnowledgeQueryAction > button {
+  min-height: 44px;
+}
+
+.creativeAuditWorkspace .storyKnowledgeQueryAction > [role="alert"] {
+  margin: 0;
+  color: var(--creative-danger);
+  line-height: 1.6;
+}
+
+.creativeAuditWorkspace .storyKnowledgeResult {
+  display: grid;
+  gap: 13px;
+  padding: 15px;
+  border: 1px solid var(--creative-line);
+  border-top: 3px solid var(--creative-action);
+  border-radius: 7px;
+  background: var(--creative-surface);
+}
+
+.creativeAuditWorkspace .storyKnowledgeResult > :is(h4, p),
+.creativeAuditWorkspace .storyKnowledgeResult h5,
+.creativeAuditWorkspace .storyKnowledgeConflict > :is(p, b) {
+  margin: 0;
+}
+
+.creativeAuditWorkspace .storyKnowledgeResult h4,
+.creativeAuditWorkspace .storyKnowledgeResult h5 {
+  color: var(--creative-ink);
+  font-family: var(--creative-heading);
+}
+
+.creativeAuditWorkspace :is(.storyKnowledgeIncluded, .storyKnowledgeUnplaced, .storyKnowledgeTimeBasis) {
+  display: grid;
+  gap: 9px;
+}
+
+.creativeAuditWorkspace .storyKnowledgeConflict {
+  padding: 12px;
+  color: var(--creative-ink);
+  border-left: 3px solid var(--creative-caution);
+  background: color-mix(in srgb, var(--creative-caution) 8%, transparent);
+}
+
+.creativeAuditWorkspace .storyKnowledgeConflict ul,
+.creativeAuditWorkspace .storyKnowledgeTimeBasis ul {
+  margin: 8px 0 0;
+  padding-left: 20px;
+}
+
+.creativeAuditWorkspace .storyKnowledgeConflict li,
+.creativeAuditWorkspace .storyKnowledgeTimeBasis li {
+  margin-top: 7px;
+  overflow-wrap: anywhere;
+}
+
+.creativeAuditWorkspace .storyKnowledgeLater,
+.creativeAuditWorkspace .storyKnowledgeTimeBasis {
+  margin: 0;
+  color: var(--creative-muted);
+  line-height: 1.6;
+}
+
+.creativeAuditWorkspace .storyKnowledgeTimeBasis li {
+  display: grid;
+  gap: 7px;
+}
+
+.creativeAuditWorkspace .storyKnowledgeTimeBasis button {
+  justify-self: start;
+  min-height: 44px;
+}
+
+@media (max-width: 600px) {
+  .creativeAuditWorkspace .storyKnowledgeQueryBody,
+  .creativeAuditWorkspace :is(.storyKnowledgeCandidates, .storyKnowledgeCutoff, .storyKnowledgeResult) {
+    padding-inline: 10px;
+  }
+
+  .creativeAuditWorkspace .storyKnowledgeQueryAction,
+  .creativeAuditWorkspace .storyKnowledgeQueryAction > button,
+  .creativeAuditWorkspace .storyKnowledgeSourceAction,
+  .creativeAuditWorkspace .storyKnowledgeSourceAction > button,
+  .creativeAuditWorkspace .storyKnowledgeTimeBasis button {
+    width: 100%;
+  }
+}
+
 .records details.developerFields {
   margin-top: 10px;
   padding: 9px 10px;

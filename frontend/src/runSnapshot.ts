@@ -10,8 +10,15 @@ export type RunInputSnapshot = {
   narrative_context?: {
     context_revision?: number;
     resolution_state?: string;
+    authority_tier?: string;
     publication_status?: string;
     scope_sha256?: string;
+    scope?: {
+      schema_version?: number;
+      timeline_key?: string;
+      activity_key?: string;
+      branch?: { path: string[]; exclusive_group?: string };
+    };
   };
   narrative_context_sha256?: string;
   narrative_context_payload_sha256?: string;

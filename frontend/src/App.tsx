@@ -78,6 +78,11 @@ import {
   parseAccountModelProvider,
 } from "./app/modelProviderSettings";
 import IssueEvidenceReview from "./components/IssueEvidenceReview";
+import StoryKnowledgeQuery from "./features/evidence/StoryKnowledgeQuery";
+import {
+  storyKnowledgeEntries,
+  type StoryTimeLink,
+} from "./features/evidence/storyKnowledgeModel";
 import { revisionRouteStateFromSearch, revisionSearch } from "./revisionWorkflow";
 import {
   describeIssueEvidenceReview,
@@ -562,6 +567,10 @@ export default function App({ identity, onLoggedOut }: AppProps) {
     scan_limited: false,
   });
   const [records, setRecords] = useState<RecordRow[]>([]);
+  const [storyTimeLinks, setStoryTimeLinks] = useState<{
+    scope: string;
+    links: StoryTimeLink[];
+  } | null>(null);
   const [recordReviewFilters, setRecordReviewFilters] =
     useState<Record<string, RecordReviewFilter>>({});
   const [warnings, setWarnings] = useState<string[]>([]);
@@ -1237,12 +1246,13 @@ export default function App({ identity, onLoggedOut }: AppProps) {
     feedbackReadRef.current?.controller.abort();
     feedbackReadRef.current = null;
     setFeedbackReadPhase("loading");
+    setStoryTimeLinks(null);
     void loadProvisionalClues(runId, epoch);
     void loadReviewClues(runId, epoch);
     const paths = completedResultPaths(runId);
     const [loadedIssues, rec, status, diag, reviewItems] = await Promise.all([
       apiJson<Issue[]>(paths.issues),
-      apiJson<{ records: RecordRow[]; warnings: string[] }>(paths.records),
+      apiJson<{ records: RecordRow[]; warnings: string[]; story_time_links?: unknown }>(paths.records),
       apiJson<RunInfo>(paths.status),
       apiJson<Diagnostics>(paths.diagnostics),
       apiJson<ClarificationView[]>(paths.clarifications),
@@ -1278,6 +1288,10 @@ export default function App({ identity, onLoggedOut }: AppProps) {
     setIssues(loadedIssues);
     setClarifications(reviewItems);
     setRecords(rec.records);
+    setStoryTimeLinks({
+      scope: JSON.stringify([identity.user.id, identity.workspace.id, projectId, runId]),
+      links: Array.isArray(rec.story_time_links) ? rec.story_time_links as StoryTimeLink[] : [],
+    });
     setWarnings(rec.warnings);
     setRunInfo(status);
     setDiagnostics(diag);
@@ -2022,6 +2036,22 @@ export default function App({ identity, onLoggedOut }: AppProps) {
     return version === null ? null : recordSourceTrigger(row, version);
   }
 
+  function storyTimeEvidenceTrigger(recordId: string) {
+    const matches = records.filter(row => row.id === recordId && row.kind === "narrative_time_scope");
+    if (matches.length !== 1) return null;
+    const row = matches[0];
+    const input = reportInputById.get(row.evidence.document_id);
+    if (!input || input.document_name !== row.evidence.document_name ||
+      !Number.isSafeInteger(input.document_version) || input.document_version < 1) return null;
+    const lines = row.evidence.line_end === row.evidence.line_start
+      ? `L${row.evidence.line_start}`
+      : `L${row.evidence.line_start}–${row.evidence.line_end}`;
+    return {
+      label: `${row.evidence.document_name} · v${input.document_version} · ${lines}`,
+      source: recordSourceTrigger(row, input.document_version),
+    };
+  }
+
   function openImportedReview(entry: ImportEntry, trigger: HTMLButtonElement) {
     const receipt = entry.receipt;
     if (entry.status !== "succeeded" || !receipt || !project || receipt.project_id !== project ||
@@ -2254,6 +2284,15 @@ export default function App({ identity, onLoggedOut }: AppProps) {
     () => selectedRunResultsVerified ? filterRecordsForReview(records, "knowledge") : [],
     [records, selectedRunResultsVerified],
   );
+  const storyKnowledgeQueryEntries = useMemo(
+    () => selectedRunResultsVerified && runInfo
+      ? storyKnowledgeEntries(records, runSnapshotDocuments(runInfo))
+      : [],
+    [records, runInfo, selectedRunResultsVerified],
+  );
+  const currentStoryTimeLinks = selectedRunResultsVerified && storyTimeLinks?.scope === runRelationScope
+    ? storyTimeLinks.links
+    : [];
   const visibleReviewRecords = selectedRunResultsVerified
     ? recordReviewFilter === "knowledge" ? knowledgeRecords : records
     : [];
@@ -3051,6 +3090,16 @@ export default function App({ identity, onLoggedOut }: AppProps) {
                       “角色知情”只筛选本次已返回的知识获得、知识声称和知情约束。知识获得不等于首次知道；角色自述不等于事实已证实；单一渠道结论不等于总体知情结论。
                     </p>
                   </div>
+                )}
+                {selectedRunResultsVerified && recordReviewFilter === "knowledge" && knowledgeRecords.length > 0 && (
+                  <StoryKnowledgeQuery
+                    key={runRelationScope}
+                    entries={storyKnowledgeQueryEntries}
+                    links={currentStoryTimeLinks}
+                    unavailableCount={knowledgeRecords.length - storyKnowledgeQueryEntries.length}
+                    renderSource={entry => knowledgeRecordSourceTrigger(entry.row)}
+                    renderTimeEvidence={storyTimeEvidenceTrigger}
+                  />
                 )}
                 {!selectedRunResultsVerified || records.length === 0 ? (
                   <div className="inlineEmpty">
