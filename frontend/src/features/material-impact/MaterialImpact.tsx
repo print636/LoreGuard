@@ -3,7 +3,7 @@ import { apiJson } from "../../api/client";
 import { browserNavigate, workspacePath } from "../../routing";
 import { revisionSearch } from "../../revisionWorkflow";
 import { catalogMatchesRequest, runCatalogPath, runItemStatusNames, type RunCatalog } from "../run-history/runHistoryModel";
-import { canCompactUnchangedImpact, canPrepareRecheck, impactChangeNames, impactHeadline, sourceLabel, sourceContext, IMPACT_PAGE_SIZE, type ImpactPage } from "./materialImpactModel";
+import { canCompactUnchangedImpact, canOpenReviewPreparation, canPrepareRecheck, impactChangeNames, impactHeadline, recheckReason, sourceLabel, sourceContext, IMPACT_PAGE_SIZE, type ImpactPage } from "./materialImpactModel";
 import { useMaterialImpact } from "./useMaterialImpact";
 import { revealWorkbenchTarget } from "../workbench/revealTarget";
 import "./material-impact.css";
@@ -15,19 +15,7 @@ function WorkspaceLink({ href, children }: { href: string; children: ReactNode }
     if (browserNavigate(href) && href.includes("#")) requestAnimationFrame(() => revealWorkbenchTarget(document.getElementById(href.split("#")[1])));
   }}>{children}</a>;
 }
-export function recheckReason(reason: string | null | undefined): string {
-  const names: Record<string, string> = {
-    no_document_changes: "当前可用于复检的输入与原报告相同。未纳入的新稿可从审查页另行选择。",
-    run_not_completed: "原任务未完成，不能作为复检起点。可从审查页准备新任务。",
-    snapshot_unavailable: "原报告冻结输入不完整，暂不能据此复检。",
-    logical_target_missing: "原目标文稿没有明确接续版本，请先核对资料。",
-    missing_draft_review_targets: "原目标文稿没有明确接续版本，请先核对资料。",
-    no_documents: "尚无可用于复检的资料。",
-    current_sources_unavailable: "当前资料未能完整核对，请刷新后重试。",
-    character_profile_snapshot_limit_exceeded: "当前角色档案超过本次可读取范围，暂不能准备复检。",
-  };
-  return names[reason || ""] || "当前资料暂不能复检，请先核对目标稿件与比对依据。";
-}
+export { recheckReason } from "./materialImpactModel";
 function Pagination({ page, label, onOffset }: { page: ImpactPage<unknown>; label: string; onOffset: (n: number) => void }) {
   if (page.total <= IMPACT_PAGE_SIZE && page.offset === 0) return null;
   return <nav className="materialImpactPagination" aria-label={label}>
@@ -42,6 +30,7 @@ export function MaterialImpactView({ model, showPrepare = true, expanded = false
   const [detailsOpen, setDetailsOpen] = useState(expanded);
   const value = model.value;
   const compact = compactUnchanged && canCompactUnchangedImpact(value);
+  const canCheckNextReview = showPrepare && canOpenReviewPreparation(value);
   return <section className={`materialImpact${compact ? " compactUnchangedImpact" : ""}`} aria-label="资料变化提示" aria-busy={model.loading}>
     <div className="materialImpactHeading"><h2>资料变化提示</h2><button type="button" disabled={model.loading} onClick={model.refresh}>重新核对</button></div>
     {model.loading ? <p role="status">正在对照这份报告的原输入与当前资料…</p>
@@ -85,7 +74,10 @@ export function MaterialImpactView({ model, showPrepare = true, expanded = false
         <div className="materialImpactActions">
           {showPrepare && canPrepareRecheck(value) && <WorkspaceLink href={`${workspacePath("revision", value.project_id, value.run_id)}${revisionSearch({ step: "run", issueId: null, documentId: null, recheckRunId: null, outcome: "all", generateGraph: false, generateTimeline: false, page: 1 })}`}>准备复检</WorkspaceLink>}
           {!canPrepareRecheck(value) && <p>{recheckReason(value.recheck.reason)}</p>}
-          <small>读取提示和进入准备页不会启动审查；确认范围后点击“开始复检”才可能使用模型额度。</small>
+          {canCheckNextReview && <WorkspaceLink href={workspacePath("check", value.project_id)}>前往准备审查核对用稿</WorkspaceLink>}
+          <small>{canCheckNextReview
+            ? "前往准备审查不会自动选稿或启动任务；选择待审稿后，请核对实际背景与未纳入原因。"
+            : "读取提示和进入准备页不会启动审查；确认范围后点击“开始复检”才可能使用模型额度。"}</small>
         </div>
       </>}
   </section>;

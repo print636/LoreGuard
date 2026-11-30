@@ -58,6 +58,30 @@ export function canPrepareRecheck(value: MaterialImpact | null): boolean {
   return value?.comparison_status === "complete" && value.recheck.can_prepare === true && value.recheck.inputs_changed === true;
 }
 
+/** A report may point to the next input preview without claiming that any
+ * currently unincluded material will be selected there. */
+export function canOpenReviewPreparation(value: MaterialImpact | null): boolean {
+  return value?.comparison_status === "complete" &&
+    value.recheck.inputs_changed === false &&
+    value.recheck.can_prepare === false &&
+    value.recheck.reason === "no_document_changes" &&
+    value.summary.not_included_sources > 0;
+}
+
+export function recheckReason(reason: string | null | undefined): string {
+  const names: Record<string, string> = {
+    no_document_changes: "当前可用于复检的输入与原报告相同。其他未纳入资料是否适用于下一次审查，请以准备审查中的用稿清单为准。",
+    run_not_completed: "原任务未完成，不能作为复检起点。可从审查页准备新任务。",
+    snapshot_unavailable: "原报告冻结输入不完整，暂不能据此复检。",
+    logical_target_missing: "原目标文稿没有明确接续版本，请先核对资料。",
+    missing_draft_review_targets: "原目标文稿没有明确接续版本，请先核对资料。",
+    no_documents: "尚无可用于复检的资料。",
+    current_sources_unavailable: "当前资料未能完整核对，请刷新后重试。",
+    character_profile_snapshot_limit_exceeded: "当前角色档案超过本次可读取范围，暂不能准备复检。",
+  };
+  return names[reason || ""] || "当前资料暂不能复检，请先核对目标稿件与比对依据。";
+}
+
 /** Presentation only: the bounded comparison found no changes or unresolved sources.
  * A compact summary is not evidence of narrative consistency or full semantic impact.
  */

@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { normalizeMaterialImpact, materialImpactPath, canPrepareRecheck, canCompactUnchangedImpact, impactHeadline, sourceLabel, sourceContext } from "../src/features/material-impact/materialImpactModel.ts";
+import { normalizeMaterialImpact, materialImpactPath, canOpenReviewPreparation, canPrepareRecheck, canCompactUnchangedImpact, impactHeadline, recheckReason, sourceLabel, sourceContext } from "../src/features/material-impact/materialImpactModel.ts";
 
 function result() {
   return {
@@ -65,6 +65,26 @@ test("unselected materials and missing references remain limitations rather than
   assert.match(impactHeadline(raw), /尚未纳入/);
   raw.summary.changed_sources = 0; raw.summary.not_included_sources = 0;
   assert.equal(impactHeadline(raw), "未发现明确的输入变化");
+});
+test("only a completed unchanged report with unincluded material can offer the next input preview", () => {
+  const raw = result();
+  raw.recheck = { inputs_changed: false, can_prepare: false, reason: "no_document_changes" };
+  raw.summary.not_included_sources = 2;
+  assert.equal(canOpenReviewPreparation(raw), true);
+  assert.match(recheckReason(raw.recheck.reason), /其他未纳入资料/);
+  assert.doesNotMatch(recheckReason(raw.recheck.reason), /未纳入的新稿/);
+  for (const mutate of [
+    r => { r.comparison_status = "unavailable"; },
+    r => { r.recheck.inputs_changed = true; },
+    r => { r.recheck.inputs_changed = null; },
+    r => { r.recheck.can_prepare = true; },
+    r => { r.recheck.reason = "current_sources_unavailable"; },
+    r => { r.summary.not_included_sources = 0; },
+  ]) {
+    const blocked = structuredClone(raw);
+    mutate(blocked);
+    assert.equal(canOpenReviewPreparation(blocked), false);
+  }
 });
 test("malformed relation, review class, counts and proof-like scope upgrades are rejected", () => {
   for (const mutate of [r => { r.sources.items[0].changes = ["guessed_rename"]; }, r => { r.affected_issues.items[0].report_class = "conflict"; },
