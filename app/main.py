@@ -7600,6 +7600,8 @@ def get_records(
     run_id: str,
     context: AuthContext = Depends(get_auth_context),
 ) -> dict:
+    from .story_time_knowledge import story_time_links
+
     with SessionLocal() as db:
         run = _run_in_workspace(db, run_id, context.workspace_id)
         if not run:
@@ -7621,7 +7623,11 @@ def get_records(
             {"id": row.id, "kind": row.kind, "attrs": row.attrs, "evidence": row.evidence}
             for row in rows
         ]
-        return {"records": records, "warnings": warnings, "record_count": len(records)}
+        payload = {"records": records, "warnings": warnings, "record_count": len(records)}
+        links = story_time_links(db, run, rows)
+        if links:
+            payload["story_time_links"] = links
+        return payload
 
 
 @app.get(
