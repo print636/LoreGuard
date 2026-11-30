@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {
   clarificationKindName, completedResultPaths, recordDeveloperFields,
   filterRecordsForReview, summarizeRecord, visualizationPath, recordKindName,
-  knowledgeRecordSnapshotVersion,
+  knowledgeRecordSnapshotVersion, tentativeSourceWording,
 } from '../src/reviewPresentation.ts';
 
 const evidence = {document_id:'d1', document_name:'chapter.md', line_start:7,
@@ -102,4 +102,25 @@ test('record review filters only the knowledge family while preserving returned 
     ['event', 'knows', 'time', 'claim', 'unknown', 'constraint']);
   assert.deepEqual(filterRecordsForReview(rows, 'knowledge').map(row => row.id),
     ['knows', 'claim', 'constraint']);
+});
+
+test('tentative source wording requires the exact server marker and frozen input identity', () => {
+  const input = {document_id:'d1', document_name:'chapter.md', document_version:2};
+  const row = {id:'tentative', kind:'tentative_fact', evidence, attrs:{predicate:'需求'},
+    source_wording:{text:'不需要', document_version:2}};
+  assert.deepEqual(tentativeSourceWording(row, input), {text:'不需要', documentVersion:2});
+  for (const invalid of [
+    {...row, kind:'fact'},
+    {...row, source_wording:undefined},
+    {...row, source_wording:{text:'禁止', document_version:2}},
+    {...row, source_wording:{text:['不需要'], document_version:2}},
+    {...row, source_wording:{text:'不需要', document_version:2, internal:'hidden'}},
+    {...row, source_wording:{text:'不需要', document_version:0}},
+  ]) assert.equal(tentativeSourceWording(invalid, input), null);
+  assert.equal(tentativeSourceWording(row), null);
+  assert.equal(tentativeSourceWording({...row, attrs:{predicate:'不需要'},
+    evidence:{...evidence, text:'原文明确写着不需要。'}, source_wording:undefined}, input), null);
+  assert.equal(tentativeSourceWording(row, {...input, document_id:'other'}), null);
+  assert.equal(tentativeSourceWording(row, {...input, document_name:'other.md'}), null);
+  assert.equal(tentativeSourceWording(row, {...input, document_version:3}), null);
 });

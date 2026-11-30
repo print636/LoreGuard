@@ -215,6 +215,7 @@ from .service import (
     frozen_run_source_signature,
     safe_persisted_analysis_error,
 )
+from .tentative_source_wording import TENTATIVE_SOURCE_WORDING_REFS_KEY, project_tentative_source_wording
 from .time_utils import utc_now_naive
 
 @asynccontextmanager
@@ -7657,10 +7658,13 @@ def get_records(
                 )
             ).all()
         ]
-        records = [
-            {"id": row.id, "kind": row.kind, "attrs": row.attrs, "evidence": row.evidence}
-            for row in rows
-        ]
+        wordings = project_tentative_source_wording(db, run, rows)
+        records = []
+        for row in rows:
+            record = {"id": row.id, "kind": row.kind, "attrs": row.attrs, "evidence": row.evidence}
+            if row.id in wordings:
+                record["source_wording"] = wordings[row.id]
+            records.append(record)
         payload = {"records": records, "warnings": warnings, "record_count": len(records)}
         links = story_time_links(db, run, rows)
         if links:
@@ -7779,7 +7783,7 @@ def _without_private_character_metadata(payload):
         return {
             key: _without_private_character_metadata(value)
             for key, value in payload.items()
-            if key not in {"target_focus_review_v1", "failure_diagnostic_v1", "explanation_assertion_refs_v1", "growth_direction_refs_v1", "habit_prior_scene_refs_v1", "assertion_binding_v1", "semantic_state_refs_v1", "semantic_state", "narrative_time_scope_refs_v1", "narrative_time_scope"}
+            if key not in {"target_focus_review_v1", "failure_diagnostic_v1", "explanation_assertion_refs_v1", "growth_direction_refs_v1", "habit_prior_scene_refs_v1", "assertion_binding_v1", "semantic_state_refs_v1", "semantic_state", "narrative_time_scope_refs_v1", "narrative_time_scope", TENTATIVE_SOURCE_WORDING_REFS_KEY}
         }
     if isinstance(payload, list):
         return [_without_private_character_metadata(value) for value in payload]

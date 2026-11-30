@@ -28,6 +28,7 @@ import {
   recordKindName,
   sourceNames,
   summarizeRecord,
+  tentativeSourceWording,
   visualizationPath,
   type ClarificationView,
   type RecordReviewFilter,
@@ -3113,28 +3114,30 @@ export default function App({ identity, onLoggedOut }: AppProps) {
                   </div>
                 ) : (
                   <div className="recordGrid">
-                    {visibleReviewRecords.map((row) => (
-                      <div className="recordCard" key={row.id}>
-                        <span>{recordKindName(row.kind)}</span>
-                        <p>{summarizeRecord(row)}</p>
-                        <small>
-                          {row.evidence.document_name}:{row.evidence.line_start}
-                          {row.evidence.line_end !== row.evidence.line_start
-                            ? `–${row.evidence.line_end}`
-                            : ""}
-                        </small>
-                        <blockquote>{row.evidence.text}</blockquote>
-                        {knowledgeRecordSourceTrigger(row)}
-                        <details className="developerFields">
-                          <summary>查看开发者字段</summary>
-                          {recordDeveloperFields(row).map(([key, value]) => (
-                            <code key={key}>
-                              {key} = {value}
-                            </code>
-                          ))}
-                        </details>
-                      </div>
-                    ))}
+                    {visibleReviewRecords.map((row) => {
+                      const wording = tentativeSourceWording(row, reportInputById.get(row.evidence.document_id));
+                      return <div className="recordCard" key={row.id}>
+                          <span>{recordKindName(row.kind)}</span>
+                          <p>{summarizeRecord(row)}</p>
+                          {wording && <p className="recordSourceWording"><strong>原文写法：</strong>{wording.text}（冻结 v{wording.documentVersion}；本条待核，未用于正式比较）</p>}
+                          <small>
+                            {row.evidence.document_name}:{row.evidence.line_start}
+                            {row.evidence.line_end !== row.evidence.line_start
+                              ? `–${row.evidence.line_end}`
+                              : ""}
+                          </small>
+                          <blockquote>{row.evidence.text}</blockquote>
+                          {knowledgeRecordSourceTrigger(row)}
+                          <details className="developerFields">
+                            <summary>查看开发者字段</summary>
+                            {recordDeveloperFields(row).map(([key, value]) => (
+                              <code key={key}>
+                                {key} = {value}
+                              </code>
+                            ))}
+                          </details>
+                        </div>;
+                    })}
                   </div>
                 )}
                 {reportSelectionCurrent && warnings.length > 0 && (

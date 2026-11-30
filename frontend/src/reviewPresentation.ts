@@ -11,7 +11,35 @@ export type RecordView = {
   kind: string;
   attrs: Record<string, unknown>;
   evidence: EvidenceView;
+  source_wording?: unknown;
 };
+
+type FrozenRecordInput = {
+  document_id: string;
+  document_name: string;
+  document_version: number;
+};
+
+export type TentativeSourceWording = {
+  text: '不需要';
+  documentVersion: number;
+};
+
+/** Show only a server-verified predicate wording that still matches this run's
+ * exact frozen input. Older or malformed record payloads stay unchanged. */
+export function tentativeSourceWording(
+  row: Pick<RecordView, 'kind' | 'evidence' | 'source_wording'>,
+  input?: FrozenRecordInput,
+): TentativeSourceWording | null {
+  const wording = row.source_wording;
+  if (row.kind !== 'tentative_fact' || !wording || typeof wording !== 'object' || Array.isArray(wording)) return null;
+  const value = wording as Record<string, unknown>;
+  if (Object.keys(value).length !== 2 || value.text !== '不需要' ||
+    !Number.isSafeInteger(value.document_version) || Number(value.document_version) < 1 ||
+    !input || input.document_id !== row.evidence.document_id || input.document_name !== row.evidence.document_name ||
+    input.document_version !== value.document_version) return null;
+  return { text: '不需要', documentVersion: value.document_version as number };
+}
 
 export type RecordReviewFilter = 'all' | 'knowledge';
 

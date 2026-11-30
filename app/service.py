@@ -23,6 +23,9 @@ from .config import NARRATIVE_TIME_KNOWLEDGE_POLICY_V1, SEMANTIC_STATE_POLICY_V1
 from .config import KNOWLEDGE_ACQUISITION_PROOF_POLICY_V1, KNOWLEDGE_ACQUISITION_PROOF_POLICY_V2
 from .semantic_state import SEMANTIC_STATE_REFS_KEY
 from .semantic_state_storage import semantic_state_storage_payload
+from .tentative_source_wording import (
+    TENTATIVE_SOURCE_WORDING_REFS_KEY, tentative_source_wording_storage_payload,
+)
 from .narrative_time_scope import TIME_SCOPE_REFS_KEY
 from .narrative_time_scope_storage import time_scope_storage_payload
 from .config import CHARACTER_EXPLANATION_ASSERTIONS_POLICY_V1, CHARACTER_GROWTH_DIRECTION_POLICY_V1, HABIT_PRIOR_SCENE_POLICY_V1
@@ -4117,6 +4120,12 @@ def execute_analysis(
             result.diagnostics.pop(SEMANTIC_STATE_REFS_KEY, None)
             if state_refs is not None:
                 result.diagnostics[SEMANTIC_STATE_REFS_KEY] = state_refs
+            wording_refs = tentative_source_wording_storage_payload(
+                db, run=run, records=record_rows, state_refs=state_refs,
+            )
+            result.diagnostics.pop(TENTATIVE_SOURCE_WORDING_REFS_KEY, None)
+            if wording_refs is not None:
+                result.diagnostics[TENTATIVE_SOURCE_WORDING_REFS_KEY] = wording_refs
             time_scope_refs = time_scope_storage_payload(
                 db, run=run, records=record_rows, directives=result.directives,
             )
