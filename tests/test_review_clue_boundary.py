@@ -210,19 +210,31 @@ def test_clues_are_separate_from_all_formal_surfaces_and_feedback_writes():
             )
             db.add(comparison)
             db.flush()
-            db.add(IssueComparisonItemRow(
+            broken_item = IssueComparisonItemRow(
                 comparison_id=comparison.id, outcome="no_longer_detected",
                 baseline_issue_id=clue_id, provenance={},
-            ))
+            )
+            db.add(broken_item)
+            db.flush()
+            comparison_id, broken_item_id = comparison.id, broken_item.id
             db.commit()
         refreshed = client.get(
             f"/api/v1/analysis-runs/{target_id}/comparison"
         )
-        assert refreshed.status_code == 200
-        assert refreshed.json()["matcher"]["version"] == MATCHER_VERSION
-        assert refreshed.json()["summary"]["total_baseline"] == 1
+        # An unreadable historical comparison stays frozen, rather than being
+        # silently rematerialized as a new formal-only comparison during GET.
+        assert refreshed.status_code == 409
+        assert refreshed.json()["detail"]["code"] == "comparison_unavailable"
         assert clue_id not in refreshed.text
         with SessionLocal() as db:
+            frozen = db.get(AnalysisRunComparisonRow, comparison_id)
+            assert frozen.status == "ready"
+            assert frozen.matcher_version == "issue-match-v1"
+            assert frozen.summary == {"total_baseline": 2}
+            assert frozen.provenance == {"old": True}
+            frozen_item = db.get(IssueComparisonItemRow, broken_item_id)
+            assert frozen_item.baseline_issue_id == clue_id
+            assert frozen_item.outcome == "no_longer_detected"
             fallback_target = AnalysisRunRow(
                 project_id=project["id"], status="completed",
             )

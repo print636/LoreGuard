@@ -186,10 +186,13 @@ from .source_materials_export import SOURCE_MATERIAL_HEADERS, SourceMaterialsUna
 from .runtime_provenance import safe_runtime_provenance
 from .execution_timing import EXECUTION_LIMITS_KEY, execution_limits_payload
 from .run_comparison import (
-    MATCHER_VERSION,
+    COMPARISON_STRATEGY_KEY,
+    LEGACY_V2_MATCHER_VERSION,
+    SIGNED_ORDINARY_COMPARISON_STRATEGY,
     build_input_diff,
     mark_comparison_unverifiable,
     materialize_run_comparison,
+    signed_ordinary_comparison_scope,
 )
 from .run_catalog import (
     NO_STORE_HEADERS as RUN_CATALOG_NO_STORE_HEADERS,
@@ -6980,6 +6983,18 @@ def start_recheck(
             db, row, user_id=context.user_id, base_settings=settings
         )
 
+        # A signing token binds the author's selected documents, not the
+        # comparison policy. The latter is a server decision frozen with the
+        # run and its pending comparison, never assigned on idempotent replay.
+        character_review_requested = character_choice.get(
+            "character_review_enabled", settings.enable_character_consistency
+        )
+        freeze_comparison_strategy = (
+            expected_input_signature is not None
+            and batch_mode == "draft_review"
+            and character_review_requested is False
+        )
+
         def prepare_recheck(created_run: AnalysisRunRow) -> None:
             capture_run_inputs(
                 db,
@@ -6995,21 +7010,22 @@ def start_recheck(
                     .order_by(AnalysisRunInputRow.ordinal)
                 ).all()
             )
+            comparison_provenance = {
+                "matcher_version": LEGACY_V2_MATCHER_VERSION,
+                "input_diff": build_input_diff(baseline_inputs, target_inputs),
+                "semantic_equivalence_guaranteed": False,
+            }
+            if freeze_comparison_strategy:
+                comparison_provenance[COMPARISON_STRATEGY_KEY] = SIGNED_ORDINARY_COMPARISON_STRATEGY
             db.add(
                 AnalysisRunComparisonRow(
                     project_id=baseline.project_id,
                     baseline_run_id=baseline_run_id,
                     target_run_id=created_run.id,
-                    matcher_version=MATCHER_VERSION,
+                    matcher_version=LEGACY_V2_MATCHER_VERSION,
                     status="pending",
                     summary={},
-                    provenance={
-                        "matcher_version": MATCHER_VERSION,
-                        "input_diff": build_input_diff(
-                            baseline_inputs, target_inputs
-                        ),
-                        "semantic_equivalence_guaranteed": False,
-                    },
+                    provenance=comparison_provenance,
                 )
             )
 
@@ -7158,6 +7174,7 @@ def _comparison_feedback_snapshot(provenance: object) -> dict | None:
     created_at = snapshot.get("created_at")
     if (
         not isinstance(identifier, str)
+        or not isinstance(label, str)
         or label not in {"accepted", "false_positive", "resolved"}
         or not isinstance(comment, str)
         or not isinstance(created_at, str)
@@ -7171,6 +7188,85 @@ def _comparison_feedback_snapshot(provenance: object) -> dict | None:
     }
 
 
+def _comparison_in_workspace(
+    db, target_run_id: str, workspace_id: str,
+) -> tuple[AnalysisRunRow, AnalysisRunComparisonRow]:
+    target = _run_in_workspace(db, target_run_id, workspace_id)
+    if target is None:
+        raise HTTPException(404, "分析任务不存在")
+    comparison = db.scalar(
+        select(AnalysisRunComparisonRow).where(
+            AnalysisRunComparisonRow.target_run_id == target_run_id
+        )
+    )
+    if comparison is None:
+        raise HTTPException(404, "该分析任务不是复检任务")
+    baseline = _run_in_workspace(db, comparison.baseline_run_id, workspace_id)
+    if (
+        baseline is None
+        or baseline.project_id != target.project_id
+        or comparison.project_id != target.project_id
+        or baseline.id == target.id
+    ):
+        # Never follow corrupt lineage into another project or workspace.
+        raise HTTPException(404, "复检谱系不存在")
+    if comparison.status == "ready" and (baseline.status != "completed" or target.status != "completed"):
+        _comparison_unavailable()
+    return target, comparison
+
+
+_COMPARISON_ITEM_SIDES = {
+    "no_longer_detected": {(True, False)},
+    "persisting": {(True, True)},
+    "new": {(False, True)},
+    "unverifiable": {(True, False), (False, True)},
+}
+
+
+def _comparison_unavailable() -> None:
+    raise HTTPException(
+        409,
+        detail={
+            "code": "comparison_unavailable",
+            "message": "这次复检的比较策略或冻结结果暂无法核实；不会重算旧报告或替换原反馈。",
+        },
+    )
+
+
+def _readable_comparison_summary(
+    comparison: AnalysisRunComparisonRow, target: AnalysisRunRow,
+) -> dict:
+    """Validate a stored compare result without comparing it to the current matcher."""
+    version = comparison.matcher_version
+    provenance = comparison.provenance
+    summary = comparison.summary
+    if (
+        version not in ("issue-match-v1", LEGACY_V2_MATCHER_VERSION)
+        or not isinstance(provenance, dict)
+        or provenance.get("matcher_version", version) != version
+        or (
+            COMPARISON_STRATEGY_KEY in provenance
+            and (
+                version != LEGACY_V2_MATCHER_VERSION
+                or provenance[COMPARISON_STRATEGY_KEY] != SIGNED_ORDINARY_COMPARISON_STRATEGY
+                or not signed_ordinary_comparison_scope(comparison, target)
+            )
+        )
+        or not isinstance(summary, dict)
+    ):
+        _comparison_unavailable()
+    for key in (*_COMPARISON_ITEM_SIDES, "total_baseline", "total_target"):
+        if type(summary.get(key)) is not int or summary[key] < 0:
+            _comparison_unavailable()
+    old_matched = summary["persisting"] + summary["no_longer_detected"]
+    new_matched = summary["persisting"] + summary["new"]
+    old_left = summary["total_baseline"] - old_matched
+    new_left = summary["total_target"] - new_matched
+    if min(old_left, new_left) < 0 or old_left + new_left != summary["unverifiable"]:
+        _comparison_unavailable()
+    return summary
+
+
 @app.get("/api/v1/analysis-runs/{target_run_id}/comparison")
 def get_run_comparison(
     target_run_id: str,
@@ -7180,38 +7276,29 @@ def get_run_comparison(
     context: AuthContext = Depends(get_auth_context),
 ) -> dict:
     with SessionLocal() as db:
-        target = _run_in_workspace(db, target_run_id, context.workspace_id)
-        if target is None:
-            raise HTTPException(404, "分析任务不存在")
-        comparison = db.scalar(
-            select(AnalysisRunComparisonRow).where(
-                AnalysisRunComparisonRow.target_run_id == target_run_id
-            )
+        target, comparison = _comparison_in_workspace(db, target_run_id, context.workspace_id)
+        if target.status == "completed" and comparison.status == "pending":
+            # SQLite does not implement SELECT FOR UPDATE. Start a fresh write
+            # transaction, then recheck scope and readiness after taking its
+            # writer lock. PostgreSQL locks the comparison row in the writer.
+            # Ready GETs never reach this branch, even on version drift.
+            db.rollback()
+            _begin_project_write_transaction(db)
+            target, comparison = _comparison_in_workspace(db, target_run_id, context.workspace_id)
+            if target.status == "completed" and comparison.status == "pending":
+                try:
+                    with db.begin_nested():
+                        comparison = materialize_run_comparison(db, target_run_id)
+                except Exception:
+                    with db.begin_nested():
+                        comparison = mark_comparison_unverifiable(db, target_run_id)
+                db.commit()
+
+        if comparison is None or comparison.status not in ("ready", "pending"):
+            _comparison_unavailable()
+        ready_summary = (
+            _readable_comparison_summary(comparison, target) if comparison.status == "ready" else None
         )
-        if comparison is None:
-            raise HTTPException(404, "该分析任务不是复检任务")
-        baseline = _run_in_workspace(
-            db, comparison.baseline_run_id, context.workspace_id
-        )
-        if (
-            baseline is None
-            or baseline.project_id != target.project_id
-            or comparison.project_id != target.project_id
-        ):
-            # Fail closed if persisted lineage was corrupted or manually
-            # inserted across projects; never follow it into another workspace.
-            raise HTTPException(404, "复检谱系不存在")
-        if target.status == "completed" and (
-            comparison.status != "ready"
-            or comparison.matcher_version != MATCHER_VERSION
-        ):
-            try:
-                with db.begin_nested():
-                    comparison = materialize_run_comparison(db, target_run_id)
-            except Exception:
-                with db.begin_nested():
-                    comparison = mark_comparison_unverifiable(db, target_run_id)
-            db.commit()
 
         effective_status = (
             "ready"
@@ -7232,7 +7319,7 @@ def get_run_comparison(
                 "kind": "deterministic_heuristic",
                 "semantic_equivalence_guaranteed": False,
             },
-            "summary": comparison.summary if comparison.status == "ready" else None,
+            "summary": ready_summary,
             "provenance": comparison.provenance,
             "created_at": comparison.created_at,
             "completed_at": comparison.completed_at,
@@ -7246,14 +7333,21 @@ def get_run_comparison(
             },
             "items": [],
         }
-        if comparison.status != "ready":
+        if ready_summary is None:
             return payload
         item_filter = [IssueComparisonItemRow.comparison_id == comparison.id]
+        stored_counts = dict(db.execute(
+            select(IssueComparisonItemRow.outcome, func.count())
+            .where(*item_filter)
+            .group_by(IssueComparisonItemRow.outcome)
+        ).all())
+        if set(stored_counts) - _COMPARISON_ITEM_SIDES.keys() or any(
+            ready_summary[key] != stored_counts.get(key, 0) for key in _COMPARISON_ITEM_SIDES
+        ):
+            _comparison_unavailable()
         if outcome is not None:
             item_filter.append(IssueComparisonItemRow.outcome == outcome)
-        total_items = db.scalar(
-            select(func.count()).select_from(IssueComparisonItemRow).where(*item_filter)
-        ) or 0
+        total_items = ready_summary[outcome] if outcome is not None else sum(stored_counts.values())
         rows = list(
             db.scalars(
                 select(IssueComparisonItemRow)
@@ -7295,6 +7389,19 @@ def get_run_comparison(
             for issue_id, issue in issues.items()
             if issue.run_id == comparison.target_run_id
         }
+        for row in rows:
+            sides = (row.baseline_issue_id is not None, row.target_issue_id is not None)
+            if (
+                sides not in _COMPARISON_ITEM_SIDES.get(row.outcome, ())
+                or (sides[0] and row.baseline_issue_id not in baseline_issues)
+                or (sides[1] and row.target_issue_id not in target_issues)
+                or not isinstance(row.provenance, dict)
+                or (
+                    row.provenance.get("baseline_feedback_snapshot") is not None
+                    and _comparison_feedback_snapshot(row.provenance) is None
+                )
+            ):
+                _comparison_unavailable()
         payload["items"] = [
             {
                 "id": row.id,

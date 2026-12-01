@@ -28,7 +28,12 @@ from .narrative_context import (
 from .time_utils import utc_now_naive
 
 
-MATCHER_VERSION = "issue-match-v2-formal"
+# Pending rows dispatch from the version frozen at creation, not the current
+# version selected for newly created comparisons.
+LEGACY_V2_MATCHER_VERSION = "issue-match-v2-formal"
+MATCHER_VERSION = LEGACY_V2_MATCHER_VERSION
+COMPARISON_STRATEGY_KEY = "creation_strategy"
+SIGNED_ORDINARY_COMPARISON_STRATEGY = "signed-ordinary-v2-v1"
 MAX_ISSUES_PER_SIDE = 1_000
 
 # These fields describe the deterministic rule instance rather than generated
@@ -356,6 +361,7 @@ def _add_item(
     comparison_id: str,
     outcome: str,
     *,
+    matcher_version: str,
     baseline: IssueRow | None = None,
     target: IssueRow | None = None,
     method: str | None = None,
@@ -370,7 +376,7 @@ def _add_item(
             target_issue_id=target.id if target else None,
             match_method=method,
             match_score=score,
-            provenance={"matcher_version": MATCHER_VERSION, **(provenance or {})},
+            provenance={"matcher_version": matcher_version, **(provenance or {})},
         )
     )
 
@@ -448,17 +454,100 @@ def _pair_unique_buckets(
     return pairs, used_left, used_right, ambiguous_left, ambiguous_right
 
 
+def _unavailable_comparison(comparison: AnalysisRunComparisonRow, reason: str) -> None:
+    """Record an unavailable pending comparison without inventing match results."""
+    previous = comparison.provenance
+    comparison.provenance = {
+        **(previous if isinstance(previous, dict) else {}),
+        "unavailable_reason": reason,
+    }
+    comparison.status = "unverifiable"
+    comparison.summary = {}
+    comparison.completed_at = utc_now_naive()
+
+
+def signed_ordinary_comparison_scope(
+    comparison: AnalysisRunComparisonRow, target: AnalysisRunRow | None,
+) -> bool:
+    """Check that the server-only stamp still belongs to its frozen request."""
+    if target is None or target.batch_mode != "draft_review":
+        return False
+    coverage = target.batch_coverage
+    if not isinstance(coverage, dict) or coverage.get("character_review_enabled", False) is not False:
+        return False
+    signature = coverage.get("recheck_expected_input_signature")
+    return (
+        coverage.get("recheck_baseline_run_id") == comparison.baseline_run_id
+        and isinstance(signature, str)
+        and re.fullmatch(r"[a-f0-9]{64}", signature) is not None
+    )
+
+
+def _pending_comparison_policy(
+    db, target_run_id: str,
+) -> tuple[AnalysisRunComparisonRow | None, dict[str, Any] | None]:
+    """Lock and reload one row before either writer may inspect issues or feedback."""
+    comparison = db.scalar(
+        select(AnalysisRunComparisonRow)
+        .where(AnalysisRunComparisonRow.target_run_id == target_run_id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    if comparison is None or comparison.status != "pending":
+        # Ready and unavailable are terminal. Even an explicit writer retry
+        # must not replace their rows, feedback snapshots or provenance.
+        return comparison, None
+
+    endpoints = (comparison.baseline_run_id, comparison.target_run_id)
+    if not comparison.project_id or not all(endpoints) or endpoints[0] == endpoints[1]:
+        _unavailable_comparison(comparison, "invalid_comparison_lineage")
+        return comparison, None
+    states = dict(
+        db.execute(
+            select(AnalysisRunRow.id, AnalysisRunRow.status).where(
+                AnalysisRunRow.project_id == comparison.project_id,
+                AnalysisRunRow.id.in_(endpoints),
+            )
+        ).all()
+    )
+    if set(states) != set(endpoints) or states[comparison.baseline_run_id] != "completed":
+        _unavailable_comparison(comparison, "invalid_comparison_lineage")
+        return comparison, None
+    if states[comparison.target_run_id] != "completed":
+        return comparison, None
+
+    original = comparison.provenance
+    version = comparison.matcher_version
+    if not isinstance(original, dict) or (
+        "matcher_version" in original and original["matcher_version"] != version
+    ):
+        _unavailable_comparison(comparison, "invalid_comparison_provenance")
+        return comparison, None
+    if version != LEGACY_V2_MATCHER_VERSION:
+        _unavailable_comparison(comparison, "unsupported_comparison_matcher")
+        return comparison, None
+
+    frozen = {"matcher_version": version}
+    if COMPARISON_STRATEGY_KEY in original:
+        strategy = original[COMPARISON_STRATEGY_KEY]
+        if strategy != SIGNED_ORDINARY_COMPARISON_STRATEGY:
+            _unavailable_comparison(comparison, "unsupported_comparison_strategy")
+            return comparison, None
+        if not signed_ordinary_comparison_scope(comparison, db.get(AnalysisRunRow, target_run_id)):
+            _unavailable_comparison(comparison, "invalid_comparison_strategy_scope")
+            return comparison, None
+        frozen[COMPARISON_STRATEGY_KEY] = strategy
+    return comparison, frozen
+
+
 def materialize_run_comparison(
     db, target_run_id: str
 ) -> AnalysisRunComparisonRow | None:
     """Freeze a conservative one-to-one issue comparison for a revision run."""
-    comparison = db.scalar(
-        select(AnalysisRunComparisonRow).where(
-            AnalysisRunComparisonRow.target_run_id == target_run_id
-        )
-    )
-    if comparison is None:
-        return None
+    comparison, frozen_policy = _pending_comparison_policy(db, target_run_id)
+    if comparison is None or frozen_policy is None:
+        return comparison
+    matcher_version = frozen_policy["matcher_version"]
     compatibility = _comparison_compatibility(db, comparison)
     baseline_issues = list(
         db.scalars(
@@ -527,6 +616,7 @@ def materialize_run_comparison(
                 db,
                 comparison.id,
                 "persisting",
+                matcher_version=matcher_version,
                 baseline=baseline,
                 target=target,
                 method="rule_identity",
@@ -581,6 +671,7 @@ def materialize_run_comparison(
                 db,
                 comparison.id,
                 "persisting",
+                matcher_version=matcher_version,
                 baseline=baseline,
                 target=target,
                 method="evidence_signature",
@@ -608,6 +699,7 @@ def materialize_run_comparison(
             db,
             comparison.id,
             outcome,
+            matcher_version=matcher_version,
             baseline=issue,
             provenance={"reason": reason},
         )
@@ -627,6 +719,7 @@ def materialize_run_comparison(
             db,
             comparison.id,
             outcome,
+            matcher_version=matcher_version,
             target=issue,
             provenance={"reason": reason},
         )
@@ -668,7 +761,6 @@ def materialize_run_comparison(
         for issue_id in no_longer_ids
         if feedback_snapshots.get(issue_id, {}).get("label") == "false_positive"
     )
-    comparison.matcher_version = MATCHER_VERSION
     comparison.status = "ready"
     comparison.summary = {
         **counts,
@@ -680,7 +772,7 @@ def materialize_run_comparison(
         "total_target": len(target_issues),
     }
     comparison.provenance = {
-        "matcher_version": MATCHER_VERSION,
+        **frozen_policy,
         "compatibility": compatibility,
         "semantic_equivalence_guaranteed": False,
         "issue_limit_per_side": MAX_ISSUES_PER_SIDE,
@@ -693,14 +785,11 @@ def materialize_run_comparison(
 def mark_comparison_unverifiable(
     db, target_run_id: str, reason: str = "comparison_internal_error"
 ) -> AnalysisRunComparisonRow | None:
-    """Produce an explicit fail-closed report after an unexpected matcher error."""
-    comparison = db.scalar(
-        select(AnalysisRunComparisonRow).where(
-            AnalysisRunComparisonRow.target_run_id == target_run_id
-        )
-    )
-    if comparison is None:
-        return None
+    """Produce a fail-closed v2 report without replacing a terminal comparison."""
+    comparison, frozen_policy = _pending_comparison_policy(db, target_run_id)
+    if comparison is None or frozen_policy is None:
+        return comparison
+    matcher_version = frozen_policy["matcher_version"]
     baseline_issues = list(
         db.scalars(
             select(IssueRow).where(
@@ -725,6 +814,7 @@ def mark_comparison_unverifiable(
             db,
             comparison.id,
             "unverifiable",
+            matcher_version=matcher_version,
             baseline=issue,
             provenance={"reason": reason},
         )
@@ -733,6 +823,7 @@ def mark_comparison_unverifiable(
             db,
             comparison.id,
             "unverifiable",
+            matcher_version=matcher_version,
             target=issue,
             provenance={"reason": reason},
         )
@@ -752,7 +843,6 @@ def mark_comparison_unverifiable(
         for issue_id in baseline_issue_ids
         if feedback_snapshots.get(issue_id, {}).get("label") == "false_positive"
     )
-    comparison.matcher_version = MATCHER_VERSION
     comparison.status = "ready"
     comparison.summary = {
         "no_longer_detected": 0,
@@ -765,7 +855,7 @@ def mark_comparison_unverifiable(
         "total_target": len(target_issues),
     }
     comparison.provenance = {
-        "matcher_version": MATCHER_VERSION,
+        **frozen_policy,
         "compatibility": {"status": "unverifiable", "reasons": [reason]},
         "semantic_equivalence_guaranteed": False,
         "issue_limit_per_side": MAX_ISSUES_PER_SIDE,
