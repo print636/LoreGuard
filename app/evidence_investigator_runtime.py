@@ -155,11 +155,13 @@ def build_frozen_investigation_bundle(
     project_id: str,
     documents: Sequence[DocumentInput],
     metadata: Sequence[dict],
+    excluded_document_ids: frozenset[str] = frozenset(),
 ) -> FrozenInvestigationBundle:
     """Bind three consumers to the exact same verified snapshot rows.
 
     No live ``DocumentRow`` is accepted here.  A mismatched name, version,
     hash, role, scope, cardinality, or ordinal invalidates the whole bundle.
+    A verified but excluded source cannot be retrieved or cited by the bundle.
     """
 
     prepared_documents = _bounded_tuple(
@@ -170,6 +172,10 @@ def build_frozen_investigation_bundle(
     )
     if not prepared_documents or len(prepared_documents) != len(prepared_metadata):
         raise ValueError("snapshot bundle cardinality is invalid")
+    if type(excluded_document_ids) is not frozenset or any(
+        type(document_id) is not str for document_id in excluded_document_ids
+    ):
+        raise ValueError("snapshot bundle exclusion is invalid")
     evidence_documents: list[EvidenceDocument] = []
     scoped_documents: list[ScopedEvidenceDocument] = []
     contexts: list[TrustedDocumentContext] = []
@@ -219,12 +225,17 @@ def build_frozen_investigation_bundle(
             != content_sha256
         ):
             raise ValueError("snapshot bundle row is invalid")
+        # Verify the original snapshot, including the ordinal and the hash
+        # of every excluded row, before exposing any eligible evidence.
         snapshot = SnapshotDocumentKey(
             project_id=project_id,
             document_id=document_id,
             document_version=document_version,
             content_sha256=content_sha256,
         )
+        seen_documents.add(document_id)
+        if document_id in excluded_document_ids:
+            continue
         evidence_documents.append(
             EvidenceDocument(snapshot=snapshot, content=document.content)
         )
@@ -251,8 +262,9 @@ def build_frozen_investigation_bundle(
                 "ordinal": ordinal,
             }
         )
-        seen_documents.add(document_id)
 
+    if not excluded_document_ids <= seen_documents or not evidence_documents:
+        raise ValueError("snapshot bundle exclusion is not bound to eligible inputs")
     fingerprint = hashlib.sha256(
         json.dumps(
             fingerprint_rows,

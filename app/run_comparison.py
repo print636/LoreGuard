@@ -25,6 +25,7 @@ from .narrative_context import (
     narrative_context_semantic_sha256,
     payload_sha256,
 )
+from .parser import STRUCTURED_INPUT_EXCLUSIONS_KEY
 from .time_utils import utc_now_naive
 
 
@@ -238,6 +239,10 @@ def _diagnostic_compatibility(
         if payload is None:
             reasons.append(f"{side}_diagnostics_missing")
             continue
+        if STRUCTURED_INPUT_EXCLUSIONS_KEY in payload:
+            # Missing coverage is about a frozen document, not a model call.
+            # A damaged notice must not turn a partial comparison into resolution.
+            reasons.append(f"{side}_frozen_input_not_reviewed")
         model = payload.get("model")
         if not isinstance(model, dict) or not isinstance(
             model.get("partial_fallback"), bool

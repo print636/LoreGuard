@@ -24,7 +24,13 @@ export type RunInputSnapshot = {
   narrative_context_payload_sha256?: string;
   char_count?: number;
   ordinal?: number;
+  unparsed_json_directive_item?: number;
 };
+
+export function unparsedJsonDirectiveItem(input: RunInputSnapshot): number | undefined {
+  const index = input.unparsed_json_directive_item;
+  return typeof index === "number" && Number.isSafeInteger(index) && index >= 1 ? index : undefined;
+}
 
 export type SnapshotRun = {
   id: string;

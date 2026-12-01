@@ -46,6 +46,7 @@ import {
   runInputState,
   runSnapshotDocuments,
   snapshotDocumentLabels,
+  unparsedJsonDirectiveItem,
   type RunInputSnapshot,
 } from "./runSnapshot";
 import { describeRunUsage, type RunUsageInfo } from "./runUsage";
@@ -702,8 +703,10 @@ export default function App({ identity, onLoggedOut }: AppProps) {
   if (reviewClues.status === "ready" && reviewClues.runId === run && reviewClues.scan_limited) {
     provisionalClueCaveat += " 历史线索数量超过单页安全扫描上限，后续条目尚未核对；建议重新分析。";
   }
+  const selectedRunHasUnparsedInput = Boolean(runInfo && runSnapshotDocuments(runInfo)
+    .some(input => unparsedJsonDirectiveItem(input) !== undefined));
   const formalIssueEmptyText = runInfo?.status === "completed"
-    ? `本次未生成正式一致性问题。${provisionalClueCaveat}${modelStatus.emptyCaveat ? ` ${modelStatus.emptyCaveat}` : ""}`
+    ? `${selectedRunHasUnparsedInput ? "参与审查的文稿未生成正式一致性问题；未参与的文稿没有审查结论。" : "本次未生成正式一致性问题。"}${provisionalClueCaveat}${modelStatus.emptyCaveat ? ` ${modelStatus.emptyCaveat}` : ""}`
     : null;
   const characterStageStatus = modelStatus.character;
   const reportSelectionCurrent = !projectLoading && !routeProblem && runInfo?.id === run &&
@@ -2969,7 +2972,7 @@ export default function App({ identity, onLoggedOut }: AppProps) {
                 >
                   <div className="sectionHead">
                     <div>
-                      <h2>{completedBaselineSelected ? "本次建档使用的资料" : "本次审查使用的文稿"}</h2>
+                      <h2>{selectedRunHasUnparsedInput ? "本次冻结文稿" : completedBaselineSelected ? "本次建档使用的资料" : "本次审查使用的文稿"}</h2>
                       <p>{completedBaselineSelected ? "保留建档开始时的正式资料版本，后续修改不会替换这里的依据。" : "保留审查开始时的版本，后续修改不会替换这里的依据。"}</p>
                     </div>
                     <div className="snapshotState">
@@ -2991,6 +2994,8 @@ export default function App({ identity, onLoggedOut }: AppProps) {
                           >
                             <b>{labels.identity}</b>
                             <span>{labels.context}</span>
+                            {unparsedJsonDirectiveItem(input) !== undefined &&
+                              <span>未参与本次审查：JSON 指令数组第 {unparsedJsonDirectiveItem(input)} 项应是文本。请改正后用修订稿发起新审查。</span>}
                             <TechnicalDetails><p>内容校验值：<code>{input.content_sha256}</code></p><p>资料用途代码：<code>{input.document_role}</code></p><p>故事范围代码：<code>{input.story_scope}</code></p></TechnicalDetails>
                             {input.char_count !== undefined && (
                               <small>{input.char_count} 字符</small>
@@ -3413,19 +3418,25 @@ export default function App({ identity, onLoggedOut }: AppProps) {
                   <strong>{runInfo.review_batch?.mode === "draft_review"
                     ? runInfo.review_batch.no_formal_context_expected ? "仅新稿自检" : "新稿审查"
                     : "本次审查范围"}</strong>
+                  {selectedRunHasUnparsedInput && <div className="reviewCoverageCharacterGroup reportModelExecution" data-coverage="partial">
+                    <b>{runInfo.status === "failed" ? "未能审查目标文稿" : "范围不完整：有冻结文稿未参与"}</b>
+                    <span>下方标出的文稿仍保留当次冻结版本。请把对应 JSON 指令项改成文本，再用修订稿发起新审查。</span>
+                  </div>}
                   {runInfo.status === "completed" && <div className="reviewCoverageCharacterGroup reportModelExecution" data-coverage={reportModelExecution.coverage}>
                     <b>{reportModelExecution.label}</b>
                     <span>{reportModelExecution.detail}</span>
-                    {reportExtractionScope && <span>{reportExtractionScope}</span>}
+                    {!selectedRunHasUnparsedInput && reportExtractionScope && <span>{reportExtractionScope}</span>}
                   </div>}
                   <div className="reportFrozenInputs">
-                    {reportFrozenInputsVerified ? <details open={reportFrozenInputs.length <= 3}>
+                    {reportFrozenInputsVerified ? <details open={reportFrozenInputs.length <= 3 || selectedRunHasUnparsedInput}>
                       <summary>本次冻结用稿（{reportFrozenInputs.length} 份）</summary>
                       <ul>
                         {reportFrozenInputs.map((input, index) => <li key={`${input.document_id}:${input.ordinal ?? index}`}>
                           <span>{input.batch_role === "target" ? "待审稿" : input.batch_role === "background" ? "正式背景" : "本次冻结资料"}</span>
                           <b>{input.document_name}</b>
                           <small>v{input.document_version}</small>
+                          {unparsedJsonDirectiveItem(input) !== undefined &&
+                            <span>未参与本次审查：JSON 指令数组第 {unparsedJsonDirectiveItem(input)} 项应是文本。</span>}
                         </li>)}
                       </ul>
                     </details> : <p>冻结用稿明细暂不可核对；页面不会用当前项目文稿补齐这份历史报告。</p>}

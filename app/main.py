@@ -221,6 +221,7 @@ from .service import (
     run_trait_snapshot_metadata,
     frozen_run_source_signature,
     safe_persisted_analysis_error,
+    structured_input_exclusion_items,
 )
 from .tentative_source_wording import TENTATIVE_SOURCE_WORDING_REFS_KEY, project_tentative_source_wording
 from .time_utils import utc_now_naive
@@ -1162,6 +1163,13 @@ def serialize_run(row: AnalysisRunRow, db=None) -> dict:
     }
     if db is not None:
         payload["input_documents"] = run_input_metadata(db, row.id)
+        if row.status in {"completed", "failed"}:
+            unparsed_items = structured_input_exclusion_items(
+                payload["input_documents"], diagnostic_payload,
+            )
+            for item in payload["input_documents"]:
+                if item["document_id"] in unparsed_items:
+                    item["unparsed_json_directive_item"] = unparsed_items[item["document_id"]]
         if not coverage and payload["input_documents"]:
             payload["review_batch"]["target_document_ids"] = [
                 item["document_id"]
