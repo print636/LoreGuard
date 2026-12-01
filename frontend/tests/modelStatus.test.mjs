@@ -319,9 +319,11 @@ test('missing and legacy counters do not imply baseline execution', () => {
   }
 });
 test('complete run displays logical chunk counts', () => {
-  assert.equal(describeModelStatus(complete).label, 'AI 语义审查完整');
+  assert.equal(describeModelStatus(complete).label, 'AI 语义审查运行覆盖完整');
   assert.equal(describeModelStatus(complete).coverage, 'full');
   assert.match(describeModelStatus(complete).counts, /成功 2/);
+  assert.match(describeModelStatus(complete).counts, /观察到无效记录 0/);
+  assert.doesNotMatch(describeModelStatus(complete).counts, /最终处置未知/);
   assert.match(describeModelStatus(complete).detail, /不代表结论/);
 });
 test('budget exhaustion is not described as a provider failure', () => {
@@ -329,11 +331,17 @@ test('budget exhaustion is not described as a provider failure', () => {
   assert.equal(result.coverage, 'partial');
   assert.equal(result.detail, 'Token 预算不足');
 });
-test('rejected records are visible even with successful calls', () => {
-  const result = describeModelStatus({...complete, invalid_records:1, reason_codes:['evidence_range']});
+test('aggregate invalid records do not pretend to have a known final disposition', () => {
+  const result = describeModelStatus({...complete, invalid_records:7, reason_codes:['evidence_range']});
   assert.equal(result.label, 'AI 语义审查部分降级');
-  assert.match(result.counts, /拒绝记录 1/);
-  assert.match(result.detail, /越界/);
+  assert.match(result.counts, /观察到无效记录 7/);
+  assert.match(result.counts, /最终处置未知/);
+  assert.match(result.detail, /证据行号越界/);
+  assert.match(result.detail, /所有计划分块均完成/);
+  assert.match(result.detail, /缺少已恢复与最终未解决终态/);
+  assert.doesNotMatch(result.detail, /部分正文未完成/);
+  assert.doesNotMatch(result.counts, /拒绝记录/);
+  assert.match(result.emptyCaveat, /最终处置未知/);
 });
 test('successfully repaired raw invalid records remain full and disclose final disposition', () => {
   const result = describeModelStatus({...complete, invalid_records:4,
@@ -341,9 +349,10 @@ test('successfully repaired raw invalid records remain full and disclose final d
     repair_succeeded:true, repair_failed:false, repair_post_invalid:0,
     repair_final_path:'repaired', reason_codes:['schema_validation','repair_succeeded']});
   assert.equal(result.coverage, 'full');
-  assert.match(result.counts, /原始无效 4/);
+  assert.equal(result.label, 'AI 语义审查运行覆盖完整');
+  assert.match(result.counts, /观察到无效记录 4/);
   assert.match(result.counts, /最终未解决 0/);
-  assert.match(result.counts, /总恢复 4/);
+  assert.match(result.counts, /已恢复 4/);
   assert.match(result.counts, /repair 路径 repaired/);
   assert.match(result.detail, /共恢复 4 条.*两条独立诊断链/);
 });
@@ -353,6 +362,9 @@ test('unresolved, salvaged, failed, and inconsistent repair diagnostics fail clo
     repair_failed:true, repair_post_invalid:1, repair_final_path:'salvaged'});
   assert.equal(unresolved.coverage, 'partial');
   assert.match(unresolved.counts, /最终未解决 1/);
+  assert.match(unresolved.detail, /所有计划分块均完成/);
+  assert.match(unresolved.detail, /仍有 1 条无效记录未解决/);
+  assert.doesNotMatch(unresolved.detail, /部分正文未完成/);
 
   assert.equal(describeModelStatus({...complete, invalid_records:2,
     unresolved_invalid_records:0, recovered_invalid_records:1,
@@ -378,7 +390,12 @@ test('impossible empty-response counts are unknown, not partial coverage', () =>
 test('malformed counters and unknown reason values are conservative', () => {
   assert.match(describeModelStatus({...complete, attempted_chunks:-1}).label, /未知/);
   assert.match(describeModelStatus({...complete, attempted_chunks:1}).label, /未知/);
-  assert.equal(describeModelStatus({...complete, invalid_records:1, reason_codes:['untrusted-value']}).detail, '其他执行限制');
+  const missingInvalid = {...complete};
+  delete missingInvalid.invalid_records;
+  assert.match(describeModelStatus(missingInvalid).detail, /缺少结构化调用记录/);
+  const unknownReason = describeModelStatus({...complete, invalid_records:1, reason_codes:['untrusted-value']});
+  assert.match(unknownReason.detail, /^其他执行限制。/);
+  assert.match(unknownReason.detail, /最终未解决终态/);
 });
 
 test('zero successful chunks is clearly a limited preflight', () => {

@@ -583,18 +583,21 @@ export function describeModelStatus(model?: ModelDiagnostics): ModelStatusView {
   const reasonDetail = (model.reason_codes ?? [])
     .map(code => reasons[code] ?? '其他执行限制').join('；');
   const invalidCounts = dispositionSupplied
-    ? `原始无效 ${invalid} · 最终未解决 ${unresolved} · 总恢复 ${recovered} · 固定 repair 路径 ${model.repair_final_path ?? 'not_needed'}`
-    : `拒绝记录 ${invalid}`;
+    ? `观察到无效记录 ${invalid} · 最终未解决 ${unresolved} · 已恢复 ${recovered} · 固定 repair 路径 ${model.repair_final_path ?? 'not_needed'}`
+    : invalid > 0
+      ? `观察到无效记录 ${invalid} · 最终处置未知`
+      : '观察到无效记录 0';
   const counts = `计划 ${total} · 尝试 ${attempted} · 成功 ${succeeded} · ` +
     `失败 ${failed} · 跳过 ${skipped} · ${invalidCounts} · 空响应 ${empty}`;
   const repairIncomplete = dispositionSupplied &&
     (model.repair_failed === true || model.repair_post_invalid! > 0);
   const agentIncomplete = agent.supplied && agent.valid && agent.state !== 'not_attempted' &&
     !agent.coverageProven;
+  const allPlannedChunksCompleted = succeeded > 0 && failed === 0 && skipped === 0 && empty === 0;
   if (succeeded > 0 && failed === 0 && skipped === 0 && unresolved === 0 &&
       !repairIncomplete && !agentIncomplete && empty === 0) {
     return {
-      coverage: 'full', label: 'AI 语义审查完整',
+      coverage: 'full', label: 'AI 语义审查运行覆盖完整',
       detail: recovered > 0
         ? `所有计划分块均完成；共恢复 ${recovered} 条原始无效记录，最终未解决为 0。恢复来源见下方两条独立诊断链；这不代表结论绝对正确。`
         : reasonDetail || '所有计划分块均完成模型语义抽取；这不代表结论绝对正确。',
@@ -613,6 +616,30 @@ export function describeModelStatus(model?: ModelDiagnostics): ModelStatusView {
       coverage: 'partial', label: 'AI 语义审查部分降级',
       detail: '受限证据修复 Agent 未成功完成或发生弃答；即使分块调用成功，也不能据此标记为完整覆盖。',
       counts, emptyCaveat: 'Agent 处置不完整，当前结果不能证明没有其他问题。',
+    };
+  }
+  if (allPlannedChunksCompleted && !dispositionSupplied && invalid > 0) {
+    const terminalDetail = `所有计划分块均完成，但只有 ${invalid} 条无效记录的汇总，缺少已恢复与最终未解决终态；不能据此认定运行覆盖完整。`;
+    return {
+      coverage: 'partial', label: 'AI 语义审查部分降级',
+      detail: reasonDetail ? `${reasonDetail}。${terminalDetail}` : terminalDetail,
+      counts, emptyCaveat: '无效记录的最终处置未知，当前结果不能证明没有其他问题。',
+    };
+  }
+  if (allPlannedChunksCompleted && dispositionSupplied && unresolved > 0) {
+    const terminalDetail = `所有计划分块均完成，但仍有 ${unresolved} 条无效记录未解决；不能据此认定运行覆盖完整。`;
+    return {
+      coverage: 'partial', label: 'AI 语义审查部分降级',
+      detail: reasonDetail ? `${reasonDetail}。${terminalDetail}` : terminalDetail,
+      counts, emptyCaveat: '仍有无效记录未解决，当前结果不能证明没有其他问题。',
+    };
+  }
+  if (allPlannedChunksCompleted && repairIncomplete) {
+    const terminalDetail = '所有计划分块均完成，但记录修复终态不完整；不能据此认定运行覆盖完整。';
+    return {
+      coverage: 'partial', label: 'AI 语义审查部分降级',
+      detail: reasonDetail ? `${reasonDetail}。${terminalDetail}` : terminalDetail,
+      counts, emptyCaveat: '记录修复终态不完整，当前结果不能证明没有其他问题。',
     };
   }
   if (succeeded > 0) {
