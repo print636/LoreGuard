@@ -270,6 +270,12 @@ function reportHref(projectId: string, runId: string, issueId?: string | null): 
   return `/app/projects/${encodeURIComponent(projectId)}/runs/${encodeURIComponent(runId)}/report?${params.toString()}`;
 }
 
+function isWorldRuleFieldMatch(item: ComparisonItem): boolean {
+  return item.outcome === "persisting" && item.match_method === "rule_identity" &&
+    item.baseline_issue?.category === "world_rule_conflict" &&
+    item.target_issue?.category === "world_rule_conflict";
+}
+
 function matchDescription(item: ComparisonItem): string {
   const labels: Record<string, string> = {
     rule_identity: "依据规则字段确认是同一问题",
@@ -1131,7 +1137,7 @@ export default function RevisionReview({
           </section>
           {safeComparison?.status === "ready" && safeComparison.summary ? (
             <>
-              <p className="revisionComparisonBoundary">可比性：{compatibilityCopy(safeComparison)}。以下数字只表示两次冻结运行的匹配结果。“本次未再检出”不是机器确认已修复，“无法确认”也不是没有问题；历史人工反馈不会替代本次证据。</p>
+              <p className="revisionComparisonBoundary">可比性：{compatibilityCopy(safeComparison)}。以下数字只表示两次冻结运行的匹配结果。“本次未再检出”不是机器确认已修复，“无法确认”也不是没有问题；历史人工反馈不会替代本次证据。{safeComparison.summary.persisting > 0 && "“仍存在”是原匹配计数，可包含按同一规则配对、尚未确认同一次行为的世界规则条目。"}</p>
               <div className="comparisonSummary" aria-label="复检差异摘要">
                 {(["no_longer_detected", "persisting", "new", "unverifiable"] as const).map((outcome) => (
                   <button key={outcome} type="button" className={`${outcome} ${route.outcome === outcome ? "active" : ""}`} aria-pressed={route.outcome === outcome} onClick={() => updateRoute({ outcome, page: 1 }, true)}>
@@ -1164,8 +1170,12 @@ export default function RevisionReview({
                   {visibleComparisonItems.map((item, index) => {
                     const issue = issueForItem(item);
                     const itemId = itemIdentifier(item, index);
+                    const worldRuleFieldMatch = isWorldRuleFieldMatch(item);
                     return <article id={`comparison-${itemId}`} key={`${item.outcome}:${itemId}`} className={item.outcome}>
-                      <header><span>{outcomeLabels[item.outcome] || "无法确认"}</span><small>{matchDescription(item)}</small></header>
+                      <header>
+                        <span>{worldRuleFieldMatch ? "同规则匹配 · 未确认同一次行为" : outcomeLabels[item.outcome] || "无法确认"}</span>
+                        <small>{worldRuleFieldMatch ? "按规则字段配对，请对照两侧原文。" : matchDescription(item)}</small>
+                      </header>
                       <h3>{issue?.title || "问题记录不可用"}</h3>
                       {feedbackCopy(item) && <p className="comparisonFeedback">{feedbackCopy(item)}</p>}
                       <div className="comparisonEvidence">
