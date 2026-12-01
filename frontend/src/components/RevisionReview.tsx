@@ -23,6 +23,7 @@ import {
   revisionSearch,
   revisionSteps,
   type ComparisonOutcome,
+  type RevisionComparisonIdentity,
   type RevisionDocument,
   type RevisionRouteState,
   validateRevisionUploadSelection,
@@ -63,6 +64,7 @@ type RevisionRun = {
   id: string;
   project_id: string;
   status: string;
+  comparison_baseline_run_id?: string | null;
   input_documents?: RunInputSnapshot[];
   input_snapshot_available?: boolean;
   review_batch?: {
@@ -208,6 +210,15 @@ function errorCopy(error: unknown): string {
   return "请求没有完成。请检查网络后重试，已上传的文档不会被删除。";
 }
 
+function comparisonUnavailableMessage(error: unknown): string | null {
+  if (!(error instanceof ApiError) || error.status !== 409) return null;
+  const payload = error.detail;
+  if (!payload || typeof payload !== "object" || !("detail" in payload)) return null;
+  const detail = payload.detail;
+  return !!detail && typeof detail === "object" && "code" in detail &&
+    detail.code === "comparison_unavailable" ? error.message : null;
+}
+
 function issueForItem(item: ComparisonItem): ComparisonIssue | null {
   return item.target_issue || item.baseline_issue;
 }
@@ -338,6 +349,8 @@ export default function RevisionReview({
   const [starting, setStarting] = useState(false);
   const [pendingRecheck, setPendingRecheck] = useState<{ key: string; body: string | null } | null>(null);
   const [comparison, setComparison] = useState<ComparisonResponse | null>(null);
+  const [comparisonUnavailable, setComparisonUnavailable] =
+    useState<(RevisionComparisonIdentity & { message: string }) | null>(null);
   const [comparisonLoading, setComparisonLoading] = useState(false);
   const [comparisonRefresh, setComparisonRefresh] = useState(0);
   const [recheckProgress, setRecheckProgress] = useState(0);
@@ -367,6 +380,12 @@ export default function RevisionReview({
     })
       ? comparison
       : null;
+  const unavailableForRoute = comparisonUnavailable && route.recheckRunId && baselineRun?.id &&
+    comparisonBelongsToRevision(comparisonUnavailable, {
+      projectId,
+      baselineRunId: baselineRun.id,
+      targetRunId: route.recheckRunId,
+    }) ? comparisonUnavailable : null;
   const recheckDocuments = safeComparison?.status === "ready" && recheckRun?.project_id === projectId &&
     recheckRun.id === route.recheckRunId ? runSnapshotDocuments(recheckRun) : [];
 
@@ -464,6 +483,7 @@ export default function RevisionReview({
         { signal: controller.signal },
       );
       if (comparisonRequest.current.epoch !== epoch) return { kind: "aborted" };
+      setComparisonUnavailable(null);
       if (!comparisonBelongsToRevision(value, {
         projectId,
         baselineRunId: baselineRun.id,
@@ -484,6 +504,21 @@ export default function RevisionReview({
         return { kind: "aborted" };
       }
       if (comparisonRequest.current.epoch !== epoch) return { kind: "aborted" };
+      const unavailableMessage = comparisonUnavailableMessage(error);
+      if (unavailableMessage !== null) {
+        // This is a terminal comparison-read state, not a pending or failed run.
+        // Clearing any prior pending result also closes its progress stream.
+        setComparison(null);
+        setProblem("");
+        setComparisonUnavailable({
+          project_id: projectId,
+          baseline_run_id: baselineRun.id,
+          target_run_id: runId,
+          message: unavailableMessage,
+        });
+        return { kind: "fatal" };
+      }
+      setComparisonUnavailable(null);
       setProblem(`无法读取复检差异：${errorCopy(error)}`);
       if (!(error instanceof ApiError) || error.status === 429 || error.status >= 500) {
         return { kind: "retry" };
@@ -495,6 +530,7 @@ export default function RevisionReview({
   }
 
   useEffect(() => {
+    setComparisonUnavailable(null);
     if (!route.recheckRunId) {
       setComparison(null);
       return;
@@ -791,6 +827,22 @@ export default function RevisionReview({
   const previewFile = uploadLocked && visibleUpload ? visibleUpload.entry.file : file;
   const previewReplacement = uploadLocked && visibleUpload ? visibleUpload.entry.replacement : activeDocuments.find(document => document.id === displayedTarget);
   const visibleComparisonItems = safeComparison?.items || [];
+  const originalReport = baselineRun?.project_id === projectId && baselineRun.status === "completed" ? baselineRun : null;
+  const recheckReport = originalReport && recheckRun && recheckRun.project_id === projectId &&
+    recheckRun.id === route.recheckRunId && recheckRun.status === "completed" &&
+    recheckRun.comparison_baseline_run_id === originalReport.id ? recheckRun : null;
+  const comparisonUnavailableNotice = unavailableForRoute && (route.step === "compare" || route.step === "run") ? (
+    <div className="revisionEmpty" role="alert">
+      <h3>这次复检比较暂不可核</h3>
+      <p>{unavailableForRoute.message}</p>
+      {(originalReport || recheckReport) && (
+        <div className="revisionRunLinks">
+          {originalReport && <a href={reportHref(projectId, originalReport.id, selectedIssue?.id)}>打开原报告</a>}
+          {recheckReport && <a href={reportHref(projectId, recheckReport.id)}>打开复检报告</a>}
+        </div>
+      )}
+    </div>
+  ) : null;
 
   return (
     <section className="revisionReview workspaceView" aria-labelledby="revision-title">
@@ -834,7 +886,7 @@ export default function RevisionReview({
       </div>
       <TechnicalDetails><p>原报告审查编号：<code>{baselineRun?.id || "未加载"}</code></p>{route.recheckRunId && <p>复检审查编号：<code>{route.recheckRunId}</code></p>}</TechnicalDetails>
 
-      {(notice || problem) && (
+      {!comparisonUnavailableNotice && (notice || problem) && (
         <div className={`revisionNotice ${problem ? "error" : ""}`} role={problem ? "alert" : "status"} aria-live="polite">
           <p>{problem || notice}</p>
           {problem && route.recheckRunId && (
@@ -1058,7 +1110,7 @@ export default function RevisionReview({
             <label><input type="checkbox" checked={route.generateTimeline} onChange={(event) => updateRoute({ generateTimeline: event.target.checked }, true)} />生成时间线</label>
             <small>两项默认关闭；只在复检完成后请求所选视图，不影响问题比较。</small>
           </fieldset>
-          {route.recheckRunId ? (
+          {comparisonUnavailableNotice ?? (route.recheckRunId ? (
             <div className="recheckProgress" aria-live="polite">
               <span><i aria-hidden="true" />修订稿复检</span>
               <b>{safeComparison?.status === "ready" ? "比较完成" : safeComparison?.status === "failed" ? "运行失败" : safeComparison?.status === "cancelled" ? "运行已取消" : recheckMessage}</b>
@@ -1110,7 +1162,7 @@ export default function RevisionReview({
                 </button>
               </div>
             </form>
-          )}
+          ))}
         </div>
       )}
 
@@ -1135,7 +1187,7 @@ export default function RevisionReview({
               {safeComparison && route.recheckRunId && <div className="revisionRunLinks"><a href={`/app/projects/${encodeURIComponent(projectId)}/runs/${encodeURIComponent(route.recheckRunId)}`}>查看精确运行</a></div>}
             </article>
           </section>
-          {safeComparison?.status === "ready" && safeComparison.summary ? (
+          {comparisonUnavailableNotice ?? (safeComparison?.status === "ready" && safeComparison.summary ? (
             <>
               <p className="revisionComparisonBoundary">可比性：{compatibilityCopy(safeComparison)}。以下数字只表示两次冻结运行的匹配结果。“本次未再检出”不是机器确认已修复，“无法确认”也不是没有问题；历史人工反馈不会替代本次证据。{safeComparison.summary.persisting > 0 && "“仍存在”是原匹配计数，可包含按同一规则配对、尚未确认同一次行为的世界规则条目。"}</p>
               <div className="comparisonSummary" aria-label="复检差异摘要">
@@ -1198,7 +1250,7 @@ export default function RevisionReview({
               <p>保留这个链接即可稍后返回；页面不会改用其他运行结果。</p>
               {route.recheckRunId && <button type="button" onClick={() => updateRoute({ step: "run" })}>查看复检状态</button>}
             </div>
-          )}
+          ))}
         </div>
       )}
     </section>
