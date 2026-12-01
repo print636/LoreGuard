@@ -11,6 +11,7 @@ import {
   type RepairStatusView,
   type ReviewAgentStatusView,
 } from "./modelStatus";
+import { describeReportExtractionScope } from "./reportExtractionScope";
 import NarrativeTimeline from "./components/NarrativeTimeline";
 import type {
   Evidence,
@@ -753,6 +754,11 @@ export default function App({ identity, onLoggedOut }: AppProps) {
     typeof input.document_name === "string" && input.document_name.trim().length > 0 &&
     Number.isSafeInteger(input.document_version) && input.document_version > 0,
   );
+  const reportExtractionScope = reportSelectionCurrent && runInfo?.status === "completed" &&
+    runInfo.review_batch?.mode === "draft_review"
+    ? describeReportExtractionScope(reportFrozenInputsVerified ? reportFrozenInputs : [],
+      runInfo.review_batch.target_document_ids, diagnostics)
+    : null;
   const reportInputById = useMemo(() => new Map(
     (reportSelectionCurrent && runInfo?.status === "completed" ? runSnapshotDocuments(runInfo) : [])
       .map(input => [input.document_id, input] as const),
@@ -3166,7 +3172,7 @@ export default function App({ identity, onLoggedOut }: AppProps) {
                       <br />
                       {modelStatus.detail}
                       <br />
-                      逻辑分块调用计数，不含内部 HTTP 重试次数。
+                      按分块记录执行状态，不等于模型请求次数。
                     </small>
                   </div>
                   <div>
@@ -3410,6 +3416,7 @@ export default function App({ identity, onLoggedOut }: AppProps) {
                   {runInfo.status === "completed" && <div className="reviewCoverageCharacterGroup reportModelExecution" data-coverage={reportModelExecution.coverage}>
                     <b>{reportModelExecution.label}</b>
                     <span>{reportModelExecution.detail}</span>
+                    {reportExtractionScope && <span>{reportExtractionScope}</span>}
                   </div>}
                   <div className="reportFrozenInputs">
                     {reportFrozenInputsVerified ? <details open={reportFrozenInputs.length <= 3}>
