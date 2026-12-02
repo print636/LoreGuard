@@ -3,10 +3,11 @@ from __future__ import annotations
 
 import json
 import socket
+from datetime import timedelta
 from hashlib import sha256
 
 import httpx
-from sqlalchemy import create_engine, select
+from sqlalchemy import create_engine, event, select
 from sqlalchemy.engine import URL
 from sqlalchemy.orm import sessionmaker
 
@@ -15,6 +16,7 @@ from app.config import Settings
 from app.db import (
     AnalysisDiagnosticRow,
     AnalysisRecordRow,
+    AnalysisRunInputNarrativeContextRow,
     AnalysisRunInputRow,
     AnalysisRunRow,
     Base,
@@ -26,9 +28,13 @@ from app.db import (
     WorkspaceRow,
     enable_sqlite_foreign_keys,
 )
-from app.narrative_context import NarrativeScopeV1, add_context_revision
+from app.narrative_context import (
+    NarrativeScopeV1, add_context_revision, context_snapshot_payload,
+    narrative_context_semantic_sha256, payload_sha256,
+)
 from app.parser import STRUCTURED_INPUT_EXCLUSIONS_KEY
 from app.provider import OpenAICompatibleProvider
+from app.publish_review_status import publication_review_status
 from app.report_evidence_preview import build_report_evidence_preview
 
 
@@ -254,6 +260,117 @@ def test_native_worker_keeps_mixed_json_frozen_but_uses_only_valid_draft_and_his
                     for number, text in enumerate(original.splitlines(), start=1)
                 ]
             assert actual == set(expected)
+
+            def no_advisory_writes(_conn, _cursor, statement, _params, _context, _many):
+                assert statement == "BEGIN" or statement.lstrip().upper().startswith("SELECT")
+
+            def check_publication(name, status, *, report_run=None, coverage=None):
+                event.listen(engine, "before_cursor_execute", no_advisory_writes)
+                try:
+                    advisory = publication_review_status(
+                        reader_db, project_id=project_id, document_id=ids[name],
+                        document_version=1, context_revision=1,
+                    )
+                finally:
+                    event.remove(engine, "before_cursor_execute", no_advisory_writes)
+                assert (
+                    advisory["project_id"], advisory["document_id"],
+                    advisory["document_version"], advisory["context_revision"],
+                ) == (project_id, ids[name], 1, 1)
+                assert advisory["status"] == status
+                if report_run is None:
+                    assert advisory["report"] is None
+                else:
+                    assert advisory["report"]["run_id"] == report_run
+                    assert advisory["report"]["coverage"] == coverage
+
+            check_publication(mixed_name, "not_found")
+            check_publication(draft_name, "found", report_run=run_id, coverage="partial")
+            exclusion, = payload[STRUCTURED_INPUT_EXCLUSIONS_KEY]
+            missing = {key: value for key, value in payload.items() if key != STRUCTURED_INPUT_EXCLUSIONS_KEY}
+            mismatched_scope = {
+                **payload["input_snapshot"],
+                "documents": [
+                    {**row, "narrative_context_sha256": "0" * 64}
+                    if row["document_id"] == exclusion["document_id"] else row
+                    for row in payload["input_snapshot"]["documents"]
+                ],
+            }
+            for corrupted in (
+                {**payload, STRUCTURED_INPUT_EXCLUSIONS_KEY: [None]},
+                {**payload, STRUCTURED_INPUT_EXCLUSIONS_KEY: [{**exclusion, "document_version": 2}]},
+                {**payload, STRUCTURED_INPUT_EXCLUSIONS_KEY: [{**exclusion, "item_index": 1}]},
+                {**payload, "input_snapshot": mismatched_scope},
+                missing,
+            ):
+                savepoint = reader_db.begin_nested()
+                try:
+                    diagnostic.payload = corrupted
+                    reader_db.flush()
+                    check_publication(mixed_name, "unknown")
+                    check_publication(draft_name, "unknown")
+                finally:
+                    savepoint.rollback()
+
+            # A sibling without an author revision may have the exact default
+            # context frozen by full review. It does not weaken the queried
+            # chapter's own confirmed-context requirement.
+            savepoint = reader_db.begin_nested()
+            try:
+                context = reader_db.get(AnalysisRunInputNarrativeContextRow, original_inputs[1].id)
+                defaults = context_snapshot_payload(None, document_role="chapter", story_scope="global")
+                context.context_revision_id = None
+                context.payload = defaults
+                context.payload_sha256 = payload_sha256(defaults)
+                diagnostic.payload = {
+                    **payload, "input_snapshot": {
+                        **payload["input_snapshot"], "documents": [
+                            {**row, "narrative_context": defaults,
+                             "narrative_context_payload_sha256": payload_sha256(defaults),
+                             "narrative_context_sha256": narrative_context_semantic_sha256(defaults)}
+                            if row["document_id"] == exclusion["document_id"] else row
+                            for row in payload["input_snapshot"]["documents"]
+                        ],
+                    }
+                }
+                reader_db.flush()
+                check_publication(draft_name, "found", report_run=run_id, coverage="partial")
+            finally:
+                savepoint.rollback()
+
+            # Archive control: keep the original bounded fallback ordering and
+            # its behavior for older reports without an exclusion-aware payload.
+            savepoint = reader_db.begin_nested()
+            try:
+                diagnostic.payload = missing
+                prior = AnalysisRunRow(
+                    project_id=project_id, status="completed", batch_mode="draft_review",
+                    created_at=stored_run.created_at - timedelta(seconds=1),
+                    batch_coverage={
+                        "mode": "draft_review", "target_document_ids": [ids[draft_name]],
+                        "background_document_ids": [ids[history_name]],
+                        "character_review_enabled": False,
+                    },
+                )
+                reader_db.add(prior)
+                reader_db.flush()
+                service.capture_run_inputs(
+                    reader_db, prior, [
+                        reader_db.get(DocumentRow, ids[history_name]), reader_db.get(DocumentRow, ids[draft_name]),
+                    ], batch_roles={ids[history_name]: "background", ids[draft_name]: "target"},
+                )
+                reader_db.add(AnalysisDiagnosticRow(run_id=prior.id, payload={
+                    "model": {"enabled": False, "used": False, "partial_fallback": False},
+                }))
+                reader_db.flush()
+                check_publication(mixed_name, "unknown")
+                check_publication(draft_name, "found", report_run=prior.id, coverage="rules_only")
+            finally:
+                savepoint.rollback()
+
+            assert reader_db.get(AnalysisDiagnosticRow, run_id).payload == payload
+            check_publication(mixed_name, "not_found")
+            check_publication(draft_name, "found", report_run=run_id, coverage="partial")
             assert not outbound_attempts
     finally:
         engine.dispose()
@@ -263,4 +380,8 @@ def test_native_worker_keeps_mixed_json_frozen_but_uses_only_valid_draft_and_his
         reporter.write_line(
             "P23 mixed worker: three frozen inputs retained, one exact exclusion and warning, "
             "no false world rule, one fact conflict with two v1 reader sides, zero outbound attempts"
+        )
+        reporter.write_line(
+            "P24 publication advisory: excluded frozen v1 has no report; valid target is partial; "
+            "corrupt, cross-version, cross-scope and missing evidence are unknown; legacy fallback and read-only checks pass."
         )
