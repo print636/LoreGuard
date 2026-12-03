@@ -1333,6 +1333,12 @@ html[data-creative-theme="dark"] .creativeWorkspace {
 .creativeReportWorkspace .reportFrozenInputs li > span { color: var(--creative-action); font-size: 12px; font-weight: 700; }
 .creativeReportWorkspace .reportFrozenInputs li > b { min-width: 0; overflow-wrap: anywhere; color: var(--creative-ink); font-size: 14px; font-weight: 600; }
 .creativeReportWorkspace .reportFrozenInputs li > small { color: var(--creative-faint); font-size: 12px; }
+.creativeReportWorkspace .reportFrozenInputs li > .reportFrozenInputWarning {
+  grid-column: 1 / -1;
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+  color: var(--creative-caution);
+}
 .creativeReportWorkspace .reportFrozenInputs > p { margin: 6px 0 0; color: var(--creative-caution); }
 
 .creativeReportWorkspace .creativeReportJumpLinks {

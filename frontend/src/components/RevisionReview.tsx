@@ -245,6 +245,8 @@ function compatibilityCopy(comparison: ComparisonResponse): string {
     target_model_diagnostics_incomplete: "复检模型诊断不完整",
     baseline_model_partial_fallback: "基线模型覆盖不完整",
     target_model_partial_fallback: "复检模型覆盖不完整",
+    baseline_frozen_input_not_reviewed: "原审查有冻结文稿未参与",
+    target_frozen_input_not_reviewed: "复检有冻结文稿未参与",
     baseline_investigator_incomplete: "基线证据调查未完成",
     target_investigator_incomplete: "复检证据调查未完成",
     runtime_provenance_missing: "运行环境记录缺失",

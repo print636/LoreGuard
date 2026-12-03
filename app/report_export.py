@@ -221,7 +221,12 @@ def render_markdown_report(
             version = _inline(document.get("document_version", "?"))
             role = _ROLE_NAMES.get(str(document.get("document_role")), "其他资料")
             batch_role = "待审稿" if document.get("batch_role") == "target" else "背景资料"
-            lines.append(f"- {name}（版本 {version}；{role}；{batch_role}）")
+            item = document.get("unparsed_json_directive_item")
+            notice = (
+                f" — 已冻结，但未参与本次审查：JSON 指令数组第 {item} 项应是文本。"
+                if type(item) is int and item > 0 else ""
+            )
+            lines.append(f"- {name}（版本 {version}；{role}；{batch_role}）{notice}")
     else:
         lines.append("- 历史运行缺少冻结输入清单，无法核对具体文档版本。")
     lines.extend([

@@ -46,6 +46,7 @@ import {
   runInputState,
   runSnapshotDocuments,
   snapshotDocumentLabels,
+  unparsedJsonDirectiveItem,
   type RunInputSnapshot,
 } from "./runSnapshot";
 import { describeRunUsage, type RunUsageInfo } from "./runUsage";
@@ -120,6 +121,8 @@ import {
 import type { SessionIdentity } from "./app/session";
 import NarrativeContextWorkbench from "./features/workflow/NarrativeContextWorkbench";
 import GuidedReviewLaunch from "./features/workflow/GuidedReviewLaunch";
+import { exactFormatDraft, exactFormatHistory, exactFormatReplacement, type FormatRevisionReturn, type FormatRevisionSelection } from "./features/workflow/formatRevisionHandoff";
+import type { FormatRevisionTarget } from "./features/workflow/reviewInputPlan";
 import ReviewPreparationRail from "./features/workflow/ReviewPreparationRail";
 import { ThemeToggle } from "./app/appearance/ThemeToggle";
 import "./app/creative-workspace.css";
@@ -514,6 +517,22 @@ export default function App({ identity, onLoggedOut }: AppProps) {
   const [runs, setRuns] = useState<RunInfo[]>([]);
   const [replaceId, setReplaceId] = useState("");
   const importQueue = useImportQueue(`workspace:${identity.user.id}:${identity.workspace.id}:${project}`);
+  const [formatEdit, setFormatEdit] = useState<(FormatRevisionSelection & { owner: string; projectId: string; entryIds: string[] }) | null>(null);
+  const [formatReturn, setFormatReturn] = useState<(FormatRevisionReturn & { owner: string; projectId: string }) | null>(null);
+  const seenFormatReturn = useRef<typeof formatReturn>(null);
+  const currentFormatEdit = formatEdit?.owner === sourceSearchOwner && formatEdit.projectId === project &&
+    routedProjectId === project && activeView === "projects" ? formatEdit : null;
+  const currentFormatReturn = formatReturn?.owner === sourceSearchOwner && formatReturn.projectId === project &&
+    routedProjectId === project && activeView === "check" ? formatReturn : null;
+  const formatOriginal = currentFormatEdit && (currentFormatEdit.kind === "history" ? exactFormatHistory : exactFormatDraft)(docs, project, currentFormatEdit.target);
+  const formatEntries = currentFormatEdit ? importQueue.entries.filter(entry =>
+    !currentFormatEdit.entryIds.includes(entry.id) && entry.replaceDocumentId === currentFormatEdit.target.id &&
+    entry.replacement?.id === currentFormatEdit.target.id && entry.replacement.version === currentFormatEdit.target.version &&
+    entry.replacement.name === currentFormatEdit.target.name) : [];
+  const formatReceipt = formatEntries.length === 1 && formatEntries[0].status === "succeeded" ? formatEntries[0].receipt : null;
+  const formatUploaded = currentFormatEdit && exactFormatReplacement(docs, project, currentFormatEdit.target, formatReceipt ?? undefined);
+  const formatReady = currentFormatEdit?.kind === "target" && formatUploaded && exactFormatDraft(docs, project, formatUploaded);
+  const formatPublishedHistory = currentFormatEdit?.kind === "history" && formatUploaded && exactFormatHistory(docs, project, formatUploaded);
   const [importReviewWrites, setImportReviewWrites] = useState<{ owner: string; rows: Map<string, ImportReviewStateSource> } | null>(null);
   const importReviewScope = JSON.stringify([identity.user.id, identity.workspace.id, project, routedProjectId, activeView]);
   const importReviewScopeRef = useRef(importReviewScope);
@@ -702,8 +721,10 @@ export default function App({ identity, onLoggedOut }: AppProps) {
   if (reviewClues.status === "ready" && reviewClues.runId === run && reviewClues.scan_limited) {
     provisionalClueCaveat += " 历史线索数量超过单页安全扫描上限，后续条目尚未核对；建议重新分析。";
   }
+  const selectedRunHasUnparsedInput = Boolean(runInfo && runSnapshotDocuments(runInfo)
+    .some(input => unparsedJsonDirectiveItem(input) !== undefined));
   const formalIssueEmptyText = runInfo?.status === "completed"
-    ? `本次未生成正式一致性问题。${provisionalClueCaveat}${modelStatus.emptyCaveat ? ` ${modelStatus.emptyCaveat}` : ""}`
+    ? `${selectedRunHasUnparsedInput ? "参与审查的文稿未生成正式一致性问题；未参与的文稿没有审查结论。" : "本次未生成正式一致性问题。"}${provisionalClueCaveat}${modelStatus.emptyCaveat ? ` ${modelStatus.emptyCaveat}` : ""}`
     : null;
   const characterStageStatus = modelStatus.character;
   const reportSelectionCurrent = !projectLoading && !routeProblem && runInfo?.id === run &&
@@ -1580,6 +1601,17 @@ export default function App({ identity, onLoggedOut }: AppProps) {
     const targetEpoch = viewEpochRef.current;
     try {
       if (!targetProject || importQueue.busy || importQueue.entries.length === 0) return;
+      if (currentFormatEdit) {
+        const entry = formatEntries.length === 1 ? formatEntries[0] : null;
+        if (!entry || (retryId !== undefined && retryId !== entry.id) ||
+          (!formatOriginal && entry.status !== "unknown") ||
+          (entry.status === "unknown" && retryId !== entry.id) ||
+          !["queued", "failed", "unknown"].includes(entry.status) || projectLoading || routeProblem) {
+          setMessage("无法核实当前修订上传目标；没有发送其他文稿。请核对原稿与队列。");
+          return;
+        }
+        retryId = entry.id;
+      }
       const result = await importQueue.run(targetProject, retryId);
       if (targetProject !== currentProjectRef.current || targetEpoch !== viewEpochRef.current) return;
       if (result.uploaded > 0) {
@@ -2106,6 +2138,75 @@ export default function App({ identity, onLoggedOut }: AppProps) {
     });
   }
 
+  function canOpenFormatRevision(target: FormatRevisionTarget, kind: FormatRevisionSelection["kind"]) {
+    return Boolean(project && routedProjectId === project && currentProjectRef.current === project &&
+      sourceSearchOwnerRef.current === sourceSearchOwner && activeView === "check" && !projectLoading && !routeProblem &&
+      !importQueue.busy && !importQueue.entries.some(entry => entry.status !== "succeeded") &&
+      (kind === "history" ? exactFormatHistory : exactFormatDraft)(docs, project, target));
+  }
+
+  function openFormatRevision(selection: FormatRevisionSelection) {
+    if (!canOpenFormatRevision(selection.target, selection.kind) ||
+      (selection.kind === "target" ? !selection.selectedIds.includes(selection.target.id) : selection.selectedIds.includes(selection.target.id))) {
+      setMessage("当前无法核实这份稿件的版本或导入状态。没有改选其他文稿；可在文稿与资料中手动核对。");
+      return;
+    }
+    const scoped = { ...selection, owner: sourceSearchOwner, projectId: project };
+    const destination = workspacePath("projects", project);
+    if (!browserNavigate(destination)) return;
+    setFormatEdit({ ...scoped, entryIds: importQueue.entries.map(entry => entry.id) });
+    // A normal navigation back must not reuse or silently refresh the previous preview either.
+    setFormatReturn({ ...scoped, newer: null });
+    requestAnimationFrame(() => {
+      if (window.location.pathname !== destination || sourceSearchOwnerRef.current !== scoped.owner) return;
+      const heading = document.getElementById("format-revision-handoff-title");
+      if (heading) {
+        revealWorkbenchTarget(heading);
+        heading.focus({ preventScroll: true });
+      }
+    });
+  }
+
+  function addMaterialFiles(files: FileList | null) {
+    if (!files) return;
+    if (!currentFormatEdit) {
+      importQueue.add(files, { documentRole: uploadRole, storyScope: uploadScope, replaceDocumentId: replaceId,
+        replacement: docs.find(row => row.id === replaceId && row.active) || null });
+      return;
+    }
+    // Never let a stale prefilled choice fall through to automatic same-name upload.
+    if (!formatOriginal || files.length !== 1 || !files[0].name.toLowerCase().endsWith(".json") ||
+      formatEntries.length || importQueue.busy || projectLoading || routeProblem) {
+      setMessage("请仅选择一份与当前修订目标对应的 JSON。版本无法核实时没有添加文稿，也不会按文件名替换。");
+      return;
+    }
+    importQueue.add(files, { documentRole: null, storyScope: "",
+      replaceDocumentId: currentFormatEdit.target.id, replacement: currentFormatEdit.target });
+  }
+
+  function returnFromFormatRevision(bringRevision: boolean) {
+    const current = currentFormatEdit;
+    if (!current || projectLoading || routeProblem || importQueue.busy ||
+      sourceSearchOwnerRef.current !== current.owner || currentProjectRef.current !== current.projectId ||
+      (bringRevision && !formatReady)) return;
+    const approval = contextLeaveGuardRef.current?.();
+    if (approval === null) return;
+    const destination = workspacePath("check", current.projectId);
+    if (!browserNavigate(destination, { approval })) return;
+    const confirmedReplacement = current.kind === "history" ? formatUploaded : bringRevision && formatReady;
+    const newer = confirmedReplacement ? { id: confirmedReplacement.id, name: confirmedReplacement.name, version: confirmedReplacement.version } : null;
+    const selectedIds = current.kind === "target" && newer ? current.selectedIds.map(id => id === current.target.id ? newer.id : id) : current.selectedIds;
+    setFormatReturn({ owner: current.owner, projectId: current.projectId, kind: current.kind, target: current.target,
+      selectedIds, sensitivity: current.sensitivity, newer });
+    setFormatEdit(null);
+    requestAnimationFrame(() => {
+      if (window.location.pathname !== destination || sourceSearchOwnerRef.current !== current.owner) return;
+      const title = document.getElementById("guided-review-heading");
+      revealWorkbenchTarget(title);
+      title?.focus({ preventScroll: true });
+    });
+  }
+
   function openDraftIdentityHandoff(documentId: string, documentVersion: number) {
     if (!project || routedProjectId !== project || activeView !== "check" || projectLoading) return;
     const task = exactDraftIdentityReviewTask(docs, documentId, documentVersion);
@@ -2233,7 +2334,28 @@ export default function App({ identity, onLoggedOut }: AppProps) {
     setSourceSearchMemory(previous => previous?.owner !== sourceSearchOwner ? null : previous);
     setImportReviewWrites(previous => previous?.owner !== sourceSearchOwner ? null : previous);
     setDraftIdentityHandoff(previous => previous?.owner !== sourceSearchOwner ? null : previous);
+    setFormatEdit(previous => previous?.owner !== sourceSearchOwner ? null : previous);
+    setFormatReturn(previous => previous?.owner !== sourceSearchOwner ? null : previous);
   }, [sourceSearchOwner]);
+  useEffect(() => {
+    if (formatEdit && activeView !== "projects" &&
+      window.location.pathname !== workspacePath("projects", formatEdit.projectId)) setFormatEdit(null);
+  }, [activeView, formatEdit]);
+  useEffect(() => {
+    if (currentFormatReturn) {
+      seenFormatReturn.current = currentFormatReturn;
+      return;
+    }
+    if (!formatReturn) {
+      seenFormatReturn.current = null;
+      return;
+    }
+    const path = window.location.pathname;
+    if (path !== workspacePath("check", formatReturn.projectId) &&
+      (seenFormatReturn.current === formatReturn || path !== workspacePath("projects", formatReturn.projectId))) {
+      setFormatReturn(previous => previous === formatReturn ? null : previous);
+    }
+  }, [activeView, currentFormatReturn, formatReturn]);
   useEffect(() => {
     setImportReviewSelection(previous => previous?.scope === importReviewScope ? previous : null);
   }, [importReviewScope]);
@@ -2534,7 +2656,7 @@ export default function App({ identity, onLoggedOut }: AppProps) {
                 onIdentity={() => openMaterialTools()} onReview={() => navigateWorkspace("check")} />}
               {activeView === "projects" && !projectLoading && project && <MaterialImpactCatalog key={project} projectId={project} refreshKey={docs} />}
               {activeView === "projects" && (
-                <details className="projectSetup storyMaterialTools" ref={materialToolsRef} open={!project || docs.length === 0 || importQueue.entries.length > 0 || Boolean(currentImportReview) || Boolean(currentDraftIdentityHandoff)}>
+                <details className="projectSetup storyMaterialTools" ref={materialToolsRef} open={!project || docs.length === 0 || importQueue.entries.length > 0 || Boolean(currentImportReview) || Boolean(currentDraftIdentityHandoff) || Boolean(currentFormatEdit)}>
                   <summary>导入与资料身份 <span>添加文稿、核对用途和发布状态</span></summary>
                   <div className="sectionHead">
                     <div>
@@ -2636,26 +2758,51 @@ export default function App({ identity, onLoggedOut }: AppProps) {
                       </p><button type="button" data-project-metadata-id={project} onClick={(event) => setMetadataEditor({ projectId: project, trigger: event.currentTarget })}>编辑项目信息</button></div>
                     )
                   )}
+                  {currentFormatEdit && <section className="draftIdentityHandoff" aria-labelledby="format-revision-handoff-title">
+                    <div className="draftIdentityHandoffHead">
+                      <div>
+                        <p className="eyebrow">{currentFormatEdit.kind === "history" ? "准备审查 · 已发布历史章修订" : "准备审查 · 回传修订"}</p>
+                        <h3 id="format-revision-handoff-title" tabIndex={-1}>{currentFormatEdit.target.name}</h3>
+                        <p>原稿 v{currentFormatEdit.target.version}。在本机修好 JSON，再通过下方原有导入入口回传一份文件。只会按这个原稿 ID 更新，不会按近似名称改稿。</p>
+                        {currentFormatEdit.kind === "history" && <p>保存修订会让原版退出后续的活动选材；旧报告仍读取原冻结版本。新版不会继承发布状态，请手动核对资料身份与适用范围，再决定是否定稿发布。</p>}
+                      </div>
+                      <button type="button" disabled={projectLoading || importQueue.busy} onClick={() => returnFromFormatRevision(false)}>返回准备审查</button>
+                    </div>
+                    {formatPublishedHistory ? <p role="status">历史章 v{formatPublishedHistory.version} 已发布。返回准备审查后，仍需重新核对是否列入这次适用背景。</p>
+                      : currentFormatEdit.kind === "history" && formatUploaded ? <p role="status">{formatUploaded.document_role === "chapter" &&
+                        (formatUploaded.narrative_context?.publication_status === "draft" || formatUploaded.narrative_context?.publication_status === "in_review")
+                        ? <>修订版 v{formatUploaded.version} 尚未发布，不会作为已发布历史章参与审查。请核对资料身份与适用范围；如需继续作为正式历史，可用原有入口手动定稿并发布。</>
+                        : <>尚未核实修订版 v{formatUploaded.version} 为已发布历史章，不能认定它会作为本次历史背景。</>}</p>
+                      : formatReady ? <p role="status">已核实“{formatReady.name}”v{formatReady.version} 的导入和资料身份。格式仍须回准备审查重新核对。</p>
+                      : formatUploaded ? <p role="status">已导入 v{formatUploaded.version}，但是否仍是可审查新稿尚未确认。请在导入记录中核对这份修订的资料身份。</p>
+                      : !formatOriginal ? <p role="status">原活动版本已变化或暂不可核对，不会按名称转到新稿；请通过文稿与资料核对当前版本和导入记录。</p>
+                      : null}
+                    {formatReady && <button type="button" disabled={projectLoading || importQueue.busy}
+                      onClick={() => returnFromFormatRevision(true)}>将 v{formatReady.version} 带回准备审查</button>}
+                  </section>}
                   <div className="uploadRow">
                     <input
                       id="document-upload"
                       ref={fileInputRef}
                       type="file"
-                      multiple
-                      accept={supportedUploadAccept}
+                      multiple={!currentFormatEdit}
+                      accept={currentFormatEdit ? ".json" : supportedUploadAccept}
                       aria-label={`选择${supportedUploadLabel}文件`}
-                      disabled={importQueue.busy || !project}
-                      onChange={(event) => { importQueue.add(event.target.files || [], { documentRole: uploadRole, storyScope: uploadScope, replaceDocumentId: replaceId, replacement: docs.find(row => row.id === replaceId && row.active) || null }); event.target.value = ""; }}
+                      disabled={importQueue.busy || !project || Boolean(currentFormatEdit && (!formatOriginal || formatEntries.length || projectLoading))}
+                      onChange={(event) => { addMaterialFiles(event.target.files); event.target.value = ""; }}
                     />
                     <select
                       aria-label="文档版本处理方式"
-                      value={replaceId}
-                      disabled={importQueue.busy}
+                      value={currentFormatEdit?.target.id ?? replaceId}
+                      disabled={importQueue.busy || Boolean(currentFormatEdit)}
                       onChange={(event) =>
                         selectReplacement(event.target.value)
                       }
                     >
                       <option value="">同名自动新版本 / 新文件</option>
+                      {currentFormatEdit && !formatOriginal && <option value={currentFormatEdit.target.id}>
+                        原目标 {currentFormatEdit.target.name} v{currentFormatEdit.target.version}
+                      </option>}
                       {docs
                         .filter((row) => row.active)
                         .map((row) => (
@@ -2666,8 +2813,8 @@ export default function App({ identity, onLoggedOut }: AppProps) {
                     </select>
                     <select
                       aria-label="上传文档类型"
-                      value={uploadRole || ""}
-                      disabled={importQueue.busy}
+                      value={currentFormatEdit ? "" : uploadRole || ""}
+                      disabled={importQueue.busy || Boolean(currentFormatEdit)}
                       onChange={(event) =>
                         setUploadRole((event.target.value || null) as DocumentRole | null)
                       }
@@ -2682,15 +2829,16 @@ export default function App({ identity, onLoggedOut }: AppProps) {
                     <input
                       aria-label="上传文档故事作用域"
                       maxLength={80}
-                      value={uploadScope}
-                      disabled={importQueue.busy}
+                      value={currentFormatEdit ? "" : uploadScope}
+                      disabled={importQueue.busy || Boolean(currentFormatEdit)}
                       onChange={(event) => setUploadScope(event.target.value)}
                       placeholder="新选文件沿用默认作用域"
                     />
                     <button
                       disabled={
                         !project ||
-                        importQueue.counts.pending === 0 ||
+                        (currentFormatEdit ? !formatOriginal || formatEntries.length !== 1 ||
+                          !["queued", "failed"].includes(formatEntries[0].status) : importQueue.counts.pending === 0) ||
                         importQueue.busy ||
                         projectLoading
                       }
@@ -2704,7 +2852,9 @@ export default function App({ identity, onLoggedOut }: AppProps) {
                   <p className="contextHint">
                     支持 {supportedUploadLabel}。{docxImportBoundary} 上方选项只决定新选文件的默认设置，已有队列可逐文件调整。上传后请在下方核对资料身份，系统不会根据文件名冒充 AI 判断。
                   </p>
-                  <ImportQueuePanel entries={importQueue.entries} busy={importQueue.busy} notice={importQueue.notice} replacements={docs.filter((row) => row.active).map((row) => ({ id: row.id, name: row.name, version: row.version }))} onEdit={importQueue.edit} onRemove={importQueue.remove} onClearCompleted={importQueue.clearCompleted} onRetry={(id) => void uploadDocuments(id)} onCheckDocuments={() => document.getElementById("document-library-title")?.scrollIntoView({ block: "start" })} onReviewImported={project && routedProjectId === project ? openImportedReview : undefined} reviewStatus={project && routedProjectId === project ? importReviewStatusFor : undefined} />
+                  <ImportQueuePanel entries={currentFormatEdit ? formatEntries : importQueue.entries} lockFields={Boolean(currentFormatEdit)} busy={importQueue.busy} notice={importQueue.notice} replacements={docs.filter((row) => row.active).map((row) => ({ id: row.id, name: row.name, version: row.version }))} onEdit={importQueue.edit} onRemove={importQueue.remove} onClearCompleted={currentFormatEdit
+                    ? () => formatEntries.filter(entry => entry.status === "succeeded").forEach(entry => importQueue.remove(entry.id))
+                    : importQueue.clearCompleted} onRetry={(id) => void uploadDocuments(id)} onCheckDocuments={() => document.getElementById("document-library-title")?.scrollIntoView({ block: "start" })} onReviewImported={project && routedProjectId === project ? openImportedReview : undefined} reviewStatus={project && routedProjectId === project ? importReviewStatusFor : undefined} />
                   {currentImportReview ? <ImportedDocumentReview
                     key={JSON.stringify([currentImportReview.scope, currentImportReview.queueId])}
                     receipt={currentImportReview.receipt}
@@ -2887,6 +3037,11 @@ export default function App({ identity, onLoggedOut }: AppProps) {
                   onOpenRun={(id) => browserNavigate(workspacePath("audit", project, id))}
                   onNavigate={navigateWorkspace}
                   onConfirmDocumentIdentity={openDraftIdentityHandoff}
+                  formatRevisionReturn={currentFormatReturn ?? undefined}
+                  canOpenTargetFormatRevision={target => canOpenFormatRevision(target, "target")}
+                  onOpenTargetFormatRevision={openFormatRevision}
+                  canOpenHistoryFormatRevision={target => canOpenFormatRevision(target, "history")}
+                  onOpenHistoryFormatRevision={openFormatRevision}
                 />
               ) : (
                 <div className="legacyQuickReview">
@@ -2969,7 +3124,7 @@ export default function App({ identity, onLoggedOut }: AppProps) {
                 >
                   <div className="sectionHead">
                     <div>
-                      <h2>{completedBaselineSelected ? "本次建档使用的资料" : "本次审查使用的文稿"}</h2>
+                      <h2>{selectedRunHasUnparsedInput ? "本次冻结文稿" : completedBaselineSelected ? "本次建档使用的资料" : "本次审查使用的文稿"}</h2>
                       <p>{completedBaselineSelected ? "保留建档开始时的正式资料版本，后续修改不会替换这里的依据。" : "保留审查开始时的版本，后续修改不会替换这里的依据。"}</p>
                     </div>
                     <div className="snapshotState">
@@ -2991,6 +3146,8 @@ export default function App({ identity, onLoggedOut }: AppProps) {
                           >
                             <b>{labels.identity}</b>
                             <span>{labels.context}</span>
+                            {unparsedJsonDirectiveItem(input) !== undefined &&
+                              <span>未参与本次审查：JSON 指令数组第 {unparsedJsonDirectiveItem(input)} 项应是文本。请改正后用修订稿发起新审查。</span>}
                             <TechnicalDetails><p>内容校验值：<code>{input.content_sha256}</code></p><p>资料用途代码：<code>{input.document_role}</code></p><p>故事范围代码：<code>{input.story_scope}</code></p></TechnicalDetails>
                             {input.char_count !== undefined && (
                               <small>{input.char_count} 字符</small>
@@ -3413,19 +3570,25 @@ export default function App({ identity, onLoggedOut }: AppProps) {
                   <strong>{runInfo.review_batch?.mode === "draft_review"
                     ? runInfo.review_batch.no_formal_context_expected ? "仅新稿自检" : "新稿审查"
                     : "本次审查范围"}</strong>
+                  {selectedRunHasUnparsedInput && <div className="reviewCoverageCharacterGroup reportModelExecution" data-coverage="partial">
+                    <b>{runInfo.status === "failed" ? "未能审查目标文稿" : "范围不完整：有冻结文稿未参与"}</b>
+                    <span>下方标出的文稿仍保留当次冻结版本。请把对应 JSON 指令项改成文本，再用修订稿发起新审查。</span>
+                  </div>}
                   {runInfo.status === "completed" && <div className="reviewCoverageCharacterGroup reportModelExecution" data-coverage={reportModelExecution.coverage}>
                     <b>{reportModelExecution.label}</b>
                     <span>{reportModelExecution.detail}</span>
-                    {reportExtractionScope && <span>{reportExtractionScope}</span>}
+                    {!selectedRunHasUnparsedInput && reportExtractionScope && <span>{reportExtractionScope}</span>}
                   </div>}
                   <div className="reportFrozenInputs">
-                    {reportFrozenInputsVerified ? <details open={reportFrozenInputs.length <= 3}>
+                    {reportFrozenInputsVerified ? <details open={reportFrozenInputs.length <= 3 || selectedRunHasUnparsedInput}>
                       <summary>本次冻结用稿（{reportFrozenInputs.length} 份）</summary>
                       <ul>
                         {reportFrozenInputs.map((input, index) => <li key={`${input.document_id}:${input.ordinal ?? index}`}>
                           <span>{input.batch_role === "target" ? "待审稿" : input.batch_role === "background" ? "正式背景" : "本次冻结资料"}</span>
                           <b>{input.document_name}</b>
                           <small>v{input.document_version}</small>
+                          {unparsedJsonDirectiveItem(input) !== undefined &&
+                            <span className="reportFrozenInputWarning">未参与本次审查：JSON 指令数组第 {unparsedJsonDirectiveItem(input)} 项应是文本。</span>}
                         </li>)}
                       </ul>
                     </details> : <p>冻结用稿明细暂不可核对；页面不会用当前项目文稿补齐这份历史报告。</p>}

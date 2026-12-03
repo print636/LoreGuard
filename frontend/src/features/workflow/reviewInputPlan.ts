@@ -9,12 +9,28 @@ export type ReviewInputSource = {
   scopeLabels: string[];
 };
 
+export type FormatRevisionTarget = Pick<ReviewInputSource, "id" | "name" | "version">;
+
+export function exactPublishedHistorySource(rows: ReviewInputSource[], expected: FormatRevisionTarget): ReviewInputSource | null {
+  const [row, duplicate] = rows.filter(source => source.id === expected.id);
+  return row && !duplicate && row.name === expected.name && row.version === expected.version &&
+    row.role === "chapter" && row.publication === "published" ? row : null;
+}
+
+export type StructuredInputPreflight = {
+  status: "checked" | "partial" | "unavailable";
+  items: (FormatRevisionTarget & { invalidItemIndex: number })[];
+  uncheckedCount: number;
+};
+
 export type ReviewInputPlan = {
   signature: string;
   targets: ReviewInputSource[];
   backgrounds: ReviewInputSource[];
   excluded: { name: string; reason: string }[];
   excludedTotal: number;
+  structuredInputPreflight?: StructuredInputPreflight;
+  structuredBackgroundPreflight?: StructuredInputPreflight;
 };
 
 function record(value: unknown): Record<string, unknown> | null {
@@ -27,6 +43,33 @@ function label(value: unknown, max = 255): value is string {
 
 function integer(value: unknown): value is number {
   return typeof value === "number" && Number.isSafeInteger(value);
+}
+
+function normalizeStructuredInputPreflight(
+  value: unknown, sources: ReviewInputSource[],
+): StructuredInputPreflight {
+  // This is advisory only. Missing or inconsistent evidence must not invalidate
+  // the existing plan or attach a format warning to an unverified document.
+  const unavailable: StructuredInputPreflight = { status: "unavailable", items: [], uncheckedCount: sources.length };
+  const data = record(value);
+  if (!data || !Array.isArray(data.items) || !integer(data.unchecked_count) ||
+      data.unchecked_count < 0 || data.unchecked_count > sources.length ||
+      data.items.length > sources.length - data.unchecked_count) return unavailable;
+  const status = data.unchecked_count === 0 ? "checked" :
+    data.unchecked_count === sources.length ? "unavailable" : "partial";
+  if (data.status !== status) return unavailable;
+  const remaining = new Map(sources.map(source => [source.id, source]));
+  const items: StructuredInputPreflight["items"] = [];
+  for (const raw of data.items) {
+    const row = record(raw);
+    if (!row || typeof row.document_id !== "string" ||
+        !integer(row.invalid_item_index) || row.invalid_item_index < 1) return unavailable;
+    const source = remaining.get(row.document_id);
+    if (!source || row.document_name !== source.name || row.document_version !== source.version) return unavailable;
+    remaining.delete(source.id);
+    items.push({ id: source.id, name: source.name, version: source.version, invalidItemIndex: row.invalid_item_index });
+  }
+  return { status, items, uncheckedCount: data.unchecked_count };
 }
 
 function scopeLabels(scope: Record<string, unknown> | null): string[] {
@@ -112,5 +155,11 @@ export function normalizeReviewInputPlan(
     if (!row || !label(row.document_name) || !label(row.reason, 100)) throw bad();
     return { name: row.document_name, reason: exclusionLabels.get(row.reason) || "服务未说明可读原因" };
   });
-  return { signature: data.plan_signature, targets, backgrounds, excluded, excludedTotal: data.excluded_documents_total };
+  return { signature: data.plan_signature, targets, backgrounds, excluded, excludedTotal: data.excluded_documents_total,
+    ...(!request.character_review_enabled && data.structured_input_preflight !== undefined
+      ? { structuredInputPreflight: normalizeStructuredInputPreflight(data.structured_input_preflight, targets) }
+      : {}),
+    ...(!request.character_review_enabled && backgrounds.length > 0 && data.structured_background_preflight !== undefined
+      ? { structuredBackgroundPreflight: normalizeStructuredInputPreflight(data.structured_background_preflight, backgrounds) }
+      : {}) };
 }
