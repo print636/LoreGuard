@@ -109,7 +109,11 @@ def test_signed_rule_only_review_reads_both_frozen_sources_in_same_author_sessio
         assert report["id"] == run_id and report["project_id"] == project_id
         assert report["status"] == "completed" and report["input_snapshot_available"]
         assert (report["prompt_tokens"], report["completion_tokens"]) == (0, 0)
-        assert report["review_batch"]["character_review_enabled"] is False
+        if main.settings.character_review_requires_opt_in:
+            assert report["review_batch"]["character_review_enabled"] is False
+        else:
+            # Legacy instances expose no per-run role choice.
+            assert "character_review_enabled" not in report["review_batch"]
         assert {
             (source["document_id"], source["document_version"], source["batch_role"])
             for source in report["input_documents"]
