@@ -1,0 +1,59 @@
+# Test-only third overlay, loaded only by the authenticated reader spec.
+# Never apply this to the anonymous project or to a deployed application.
+x-reader-environment: &reader-environment
+  DEPLOYMENT_ENVIRONMENT: local
+  AUTH_MODE: required
+  AUTH_SECRET_KEY: ${LOREGUARD_READER_E2E_SECRET:?temporary CI authentication secret required}
+  AUTH_COOKIE_SECURE: "false"
+  AUTH_COOKIE_SAMESITE: lax
+  # Production middleware needs this exact loopback origin before startup.
+  CORS_ALLOWED_ORIGINS: http://127.0.0.1:49183
+  OPENAI_API_KEY: ""
+  OPENAI_BASE_URL: http://127.0.0.1:1/v1
+  OPENAI_MODEL: e2e-disabled
+  ACCOUNT_MODEL_KEYRING_JSON: ""
+  ACCOUNT_MODEL_KEYRING_FILE: ""
+  EMBEDDING_API_KEY: ""
+  EMBEDDING_BASE_URL: ""
+  ENABLE_MODEL_EXTRACTION: "false"
+  ENABLE_CHARACTER_CONSISTENCY: "false"
+  ENABLE_EMBEDDINGS: "false"
+  ENABLE_ISSUE_EVIDENCE_REVIEW: "false"
+  ENABLE_EVIDENCE_INVESTIGATOR: "false"
+  ENABLE_REVIEW_AGENT: "false"
+
+services:
+  migrate:
+    image: loreguard-e2e-migrate:latest
+    networks: [default]
+  api:
+    image: loreguard-e2e-api:latest
+    environment: *reader-environment
+    networks: [default]
+    ports: !reset []
+  worker:
+    image: loreguard-e2e-worker:latest
+    environment: *reader-environment
+    networks: [default]
+  web:
+    image: loreguard-e2e-web:latest
+    networks: [default, reader_ingress]
+    ports: !override
+      - target: 80
+        host_ip: 127.0.0.1
+        published: "49183"
+        protocol: tcp
+  postgres:
+    networks: [default]
+  redis:
+    networks: [default]
+    tmpfs: ["/data"]
+  prometheus:
+    ports: !reset []
+    volumes: !reset []
+
+networks:
+  default:
+    internal: true
+  reader_ingress:
+    driver: bridge
