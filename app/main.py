@@ -27,8 +27,10 @@ from .config import CHARACTER_TARGET_FOCUS_POLICY_V1, CLAIM_RESOLUTION_POLICY_V1
 from .character_claim_resolution import CLAIM_RESOLUTION_KEY
 from .config import (
     BOUNDED_CHINESE_CUSTODY_POLICY_KEY, BOUNDED_CHINESE_CUSTODY_POLICY_V1,
+    EXPLICIT_RULE_EXCEPTION_POLICY_V1,
     NARRATIVE_TIME_KNOWLEDGE_POLICY_V1, SEMANTIC_STATE_POLICY_V1, NARRATIVE_TIME_SCOPE_POLICY_V1,
-    bounded_chinese_custody_scope,
+    bounded_chinese_custody_scope, freeze_explicit_rule_exception_policy,
+    frozen_explicit_rule_exception_policy,
 )
 from .config import KNOWLEDGE_ACQUISITION_PROOF_POLICY_V2
 from .config import CHARACTER_EXPLANATION_ASSERTIONS_POLICY_V1, CHARACTER_GROWTH_DIRECTION_POLICY_V1, HABIT_PRIOR_SCENE_POLICY_V1, PREFERENCE_CONTINUATION_POLICY_V1
@@ -6464,6 +6466,7 @@ def start_analysis(
                 db, project_id, request, expected_signature=expected_signature,
             )
             coverage["expected_review_plan_signature"] = expected_signature
+            freeze_explicit_rule_exception_policy(request.mode, coverage, settings)
         timing = execution_limits_payload(settings)
         coverage["narrative_time_knowledge_policy"] = NARRATIVE_TIME_KNOWLEDGE_POLICY_V1
         coverage["knowledge_acquisition_proof_policy"] = KNOWLEDGE_ACQUISITION_PROOF_POLICY_V2
@@ -6976,6 +6979,26 @@ def start_recheck(
                     "message": "当前活动文档与基准运行的冻结输入相同，请先保存新版本",
                 },
             )
+        # A recheck compares changes in the manuscript, not a change in the
+        # detector. Only a baseline that resolves to the same frozen policy may
+        # opt this recheck into V1. Never silently downgrade that baseline.
+        if frozen_explicit_rule_exception_policy(
+            baseline.batch_mode, baseline.batch_coverage,
+        ) == EXPLICIT_RULE_EXCEPTION_POLICY_V1:
+            if expected_input_signature is not None:
+                freeze_explicit_rule_exception_policy(batch_mode, coverage, settings)
+            if frozen_explicit_rule_exception_policy(
+                batch_mode, coverage,
+            ) != EXPLICIT_RULE_EXCEPTION_POLICY_V1:
+                raise HTTPException(409, detail={
+                    "code": "recheck_rule_exception_policy_incompatible",
+                    "message": (
+                        "请先重新核对本次用稿，再启动复检。未核对的复检不能沿用基准报告的许可判定规则。"
+                        if expected_input_signature is None else
+                        "当前审查设置无法沿用基准报告的许可判定规则，不能与该基准复检。"
+                        "你可以按当前设置发起新的独立审查。"
+                    ),
+                })
         provider_runtime = account_provider_runtime(
             db, user_id=context.user_id, base_settings=settings
         )

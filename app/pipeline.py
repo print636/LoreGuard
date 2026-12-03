@@ -66,16 +66,18 @@ class BaselineExtractor:
 
 class RuleChecker:
     def __init__(self, *, require_explicit_knowledge_bound: bool = False, semantic_state_policy: bool = False,
-                 target_document_ids: frozenset[str] | None = None):
+                 target_document_ids: frozenset[str] | None = None, explicit_rule_exception_policy: bool = False):
         self.require_explicit_knowledge_bound = require_explicit_knowledge_bound
         self.semantic_state_policy = semantic_state_policy
         self.target_document_ids = target_document_ids
+        self.explicit_rule_exception_policy = explicit_rule_exception_policy
 
     def check(self, directives: list[ParsedDirective], *,
               frozen_sources: Mapping[str, str] | None = None) -> list[ConsistencyIssue]:
         return detect_issues(directives, require_explicit_knowledge_bound=self.require_explicit_knowledge_bound,
                              semantic_state_policy=self.semantic_state_policy,
                              target_document_ids=self.target_document_ids,
+                             **({"explicit_rule_exception_policy": True} if self.explicit_rule_exception_policy else {}),
                              **({"frozen_sources": frozen_sources} if frozen_sources is not None else {}))
 
     def check_with_candidates(self, directives, candidate_pairs, *, frozen_sources=None):
@@ -122,7 +124,7 @@ class AnalysisPipeline:
     ):
         from .config import (
             BOUNDED_CHINESE_CUSTODY_POLICY_V1, NARRATIVE_TIME_KNOWLEDGE_POLICY_V1,
-            SEMANTIC_STATE_POLICY_V1, get_settings,
+            EXPLICIT_RULE_EXCEPTION_POLICY_V1, SEMANTIC_STATE_POLICY_V1, get_settings,
         )
         from .provider import OpenAICompatibleProvider
 
@@ -140,7 +142,9 @@ class AnalysisPipeline:
         self.checker = checker or RuleChecker(require_explicit_knowledge_bound=(
             self.settings._narrative_time_knowledge_policy == NARRATIVE_TIME_KNOWLEDGE_POLICY_V1
         ), semantic_state_policy=self.settings._semantic_state_policy == SEMANTIC_STATE_POLICY_V1,
-           target_document_ids=target_document_ids)
+           target_document_ids=target_document_ids, explicit_rule_exception_policy=(
+               getattr(self.settings, "_explicit_rule_exception_policy", None) == EXPLICIT_RULE_EXCEPTION_POLICY_V1
+           ))
         if normalizer is None:
             from .candidate_normalizer import DeterministicCandidateNormalizer
 
