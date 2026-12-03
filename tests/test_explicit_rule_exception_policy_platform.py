@@ -1,14 +1,15 @@
-"""One synthetic native-route/worker contract for versioned ordinary rule exceptions."""
+"""Synthetic native-route/worker contracts for versioned ordinary rule exceptions."""
 
 from hashlib import sha256
 from unittest.mock import patch
 
 import httpx
 from fastapi.testclient import TestClient
+from sqlalchemy import select
 
 from app import main, service
 from app.config import EXPLICIT_RULE_EXCEPTION_POLICY_KEY, EXPLICIT_RULE_EXCEPTION_POLICY_V1
-from app.db import AnalysisRunRow, SessionLocal
+from app.db import AnalysisRunComparisonRow, AnalysisRunRow, SessionLocal
 from app.provider import OpenAICompatibleProvider
 from tests.test_review_batch import _document, _project, _register, _required_auth
 
@@ -24,6 +25,9 @@ _DRAFT = (
     + _ACTION_A + "\n" + _ACTION_B
 )
 _REVISION = "巡检员翻开新的抄录册。\n" + _DRAFT
+_SINGLE_DRAFT = _DRAFT.rsplit("\n", 1)[0]
+_SINGLE_REVISION = _SINGLE_DRAFT + "\n巡检员翻开新的抄录册。"
+_INCOMPATIBLE = "recheck_rule_exception_policy_incompatible"
 
 
 def _frozen(run_id):
@@ -33,26 +37,29 @@ def _frozen(run_id):
         return row.batch_mode, row.batch_coverage, service.run_input_metadata(db, run_id)
 
 
-def _assert_action_sources(client, run, wanted, *, draft_sha, version, first_line):
+def _assert_action_sources(client, run, wanted, *, history_id, draft_id, draft_sha, version, first_line):
     route = f"/api/v1/analysis-runs/{run}"
     response = client.get(route + "/issues")
     assert response.status_code == 200
-    seen = set()
+    seen = {}
     for issue in response.json():
         if issue["category"] != "world_rule_conflict":
             continue
         assert issue["metadata"]["key"] == "scope_action:砂纹库:刻纹针"
         pair = issue["evidence"]
         assert len(pair) == 2  # Unknown permission is not a denied witness.
-        assert pair[0]["text"] == _RULE
-        assert pair[-1]["text"] in {_ACTION_A, _ACTION_B}
-        seen.add(pair[-1]["text"])
+        assert pair[0]["text"] == _RULE and pair[0]["document_id"] == history_id
+        assert pair[-1]["text"] in {_ACTION_A, _ACTION_B} and pair[-1]["document_id"] == draft_id
+        assert pair[-1]["text"] not in seen
+        seen[pair[-1]["text"]] = issue
         for index, evidence in enumerate(pair):
             preview = client.get(route + "/evidence-preview", params={
                 "kind": "issue", "item_id": issue["id"], "evidence_index": index,
             })
             assert preview.status_code == 200
             r = preview.json()
+            assert r["reference"]["document_id"] == evidence["document_id"]
+            assert r["source"]["availability"] == "full_context"
             assert r["source"]["source_run_id"] == run and r["source"]["provenance"] == "run_input"
             assert r["source"]["document_version"] == (1 if index == 0 else version)
             assert r["source"]["content_sha256"] == (
@@ -60,10 +67,41 @@ def _assert_action_sources(client, run, wanted, *, draft_sha, version, first_lin
             )
             assert [line["text"] for line in r["lines"] if line["is_evidence"]] == [evidence["text"]]
             assert evidence["line_start"] == (1 if index == 0 else first_line + (evidence["text"] == _ACTION_B))
-    assert seen == wanted
+    assert set(seen) == wanted
+    return seen
 
 
-def test_signed_ordinary_creation_retry_and_recheck_freeze_rule_exception_policy(monkeypatch, capsys):
+def _assert_comparable_pair(client, baseline_id, target_id, comparison_id, before, after):
+    response = client.get(f"/api/v1/analysis-runs/{target_id}/comparison")
+    assert response.status_code == 200
+    comparison = response.json()
+    assert (comparison["id"], comparison["baseline_run_id"], comparison["target_run_id"]) == (
+        comparison_id, baseline_id, target_id,
+    )
+    assert comparison["status"] == "ready"
+    assert comparison["provenance"]["compatibility"]["status"] == "comparable"
+    assert comparison["provenance"]["compatibility"]["reasons"] == []
+    assert comparison["provenance"]["semantic_equivalence_guaranteed"] is False
+    expected = {"persisting": 1, "new": 0, "no_longer_detected": 0, "unverifiable": 0,
+                "total_baseline": 1, "total_target": 1}
+    assert {key: comparison["summary"][key] for key in expected} == expected
+    item, = comparison["items"]
+    assert item["outcome"] == "persisting" and item["match_method"] == "rule_identity"
+    assert item["baseline_issue"]["id"] == before["id"]
+    assert item["target_issue"]["id"] == after["id"]
+    assert item["baseline_issue"]["evidence"] == before["evidence"]
+    assert item["target_issue"]["evidence"] == after["evidence"]
+
+
+def _project_runs_and_comparisons(project):
+    with SessionLocal() as db:
+        return (
+            set(db.scalars(select(AnalysisRunRow.id).where(AnalysisRunRow.project_id == project))),
+            set(db.scalars(select(AnalysisRunComparisonRow.id).where(AnalysisRunComparisonRow.project_id == project))),
+        )
+
+
+def _forbid_provider(monkeypatch):
     attempts = []
 
     def no_provider(*_args, **_kwargs):
@@ -78,11 +116,15 @@ def test_signed_ordinary_creation_retry_and_recheck_freeze_rule_exception_policy
         "enable_character_consistency", "enable_evidence_investigator",
         "enable_issue_evidence_review",
     ))
+    return attempts
 
+
+def test_legacy_signed_recheck_keeps_legacy_sources_and_original_retries(monkeypatch, capsys):
+    attempts = _forbid_provider(monkeypatch)
     with _required_auth(), TestClient(main.app) as client, patch("app.main.dispatch_analysis") as dispatch:
         client.headers.update(_register(client, "rule-exception-fixture-author"))
         project = _project(client)["id"]
-        _document(client, project, name="砂纹库规约.md", role="canon", publication="published", content=_RULE)
+        history = _document(client, project, name="砂纹库规约.md", role="canon", publication="published", content=_RULE)
         draft = _document(
             client, project, name="砂纹库巡检.md", role="chapter", publication="draft", content=_DRAFT,
         )
@@ -122,8 +164,10 @@ def test_signed_ordinary_creation_retry_and_recheck_freeze_rule_exception_policy
         old_state = _frozen(unsigned_report)
         initial = client.get(f"/api/v1/analysis-runs/{unsigned_report}").json()
         assert initial["status"] == "completed" and _KEY not in initial["review_batch"]
-        _assert_action_sources(client, unsigned_report, {_ACTION_B},
-                               draft_sha=sha256(_DRAFT.encode()).hexdigest(), version=1, first_line=2)
+        before_issues = _assert_action_sources(
+            client, unsigned_report, {_ACTION_B}, history_id=history["id"], draft_id=draft["id"],
+            draft_sha=sha256(_DRAFT.encode()).hexdigest(), version=1, first_line=2,
+        )
         revised = _document(
             client, project, name=draft["name"], role="chapter", publication="draft",
             content=_REVISION, replace_document_id=draft["id"],
@@ -155,7 +199,7 @@ def test_signed_ordinary_creation_retry_and_recheck_freeze_rule_exception_policy
         assert result.status_code == 202
         fresh = result.json()["id"]
         assert result.json()["baseline_run_id"] == unsigned_report
-        assert _frozen(fresh)[1][_KEY] == _VERSION
+        assert _KEY not in _frozen(fresh)[1]
         assert _frozen(fresh)[1]["recheck_expected_input_signature"] == recheck_intent["expected_input_signature"]
         again = client.post(recheck_route, json=recheck_intent,
                             headers={"Idempotency-Key": "fixture-signed-rule-exception-recheck"})
@@ -166,11 +210,120 @@ def test_signed_ordinary_creation_retry_and_recheck_freeze_rule_exception_policy
         report = client.get(f"/api/v1/analysis-runs/{fresh}").json()
         assert report["status"] == "completed"
         assert (report["prompt_tokens"], report["completion_tokens"]) == (0, 0)
-        _assert_action_sources(client, fresh, {_ACTION_A, _ACTION_B},
-                               draft_sha=sha256(_REVISION.encode()).hexdigest(), version=2, first_line=3)
-        _assert_action_sources(client, unsigned_report, {_ACTION_B},
-                               draft_sha=sha256(_DRAFT.encode()).hexdigest(), version=1, first_line=2)
+        after_issues = _assert_action_sources(
+            client, fresh, {_ACTION_B}, history_id=history["id"], draft_id=revised["id"],
+            draft_sha=sha256(_REVISION.encode()).hexdigest(), version=2, first_line=3,
+        )
+        _assert_comparable_pair(
+            client, unsigned_report, fresh, result.json()["comparison_id"],
+            before_issues[_ACTION_B], after_issues[_ACTION_B],
+        )
+        assert _assert_action_sources(
+            client, unsigned_report, {_ACTION_B}, history_id=history["id"], draft_id=draft["id"],
+            draft_sha=sha256(_DRAFT.encode()).hexdigest(), version=1, first_line=2,
+        ) == before_issues
         assert _frozen(unsigned_report) == old_state and not attempts
 
     with capsys.disabled():
-        print("P74 signed rule exceptions: frozen ordinary routes, retries and dual sources verified")
+        print("P77 native legacy recheck: same-policy comparison, retries and dual frozen sources verified")
+
+
+def test_v1_signed_recheck_keeps_v1_or_rejects_before_side_effects(monkeypatch, capsys):
+    attempts = _forbid_provider(monkeypatch)
+    with _required_auth(), TestClient(main.app) as client, patch("app.main.dispatch_analysis") as dispatch:
+        client.headers.update(_register(client, "rule-exception-v1-fixture-author"))
+        project = _project(client)["id"]
+        history = _document(client, project, name="砂纹库规约.md", role="canon", publication="published", content=_RULE)
+        draft = _document(
+            client, project, name="砂纹库独立巡检.md", role="chapter", publication="draft", content=_SINGLE_DRAFT,
+        )
+        launch = f"/api/v1/projects/{project}/analysis-runs"
+        intent = {"mode": "draft_review", "target_document_ids": [draft["id"]]}
+        plan = client.post(launch + "/input-plan", json=intent)
+        assert plan.status_code == 200
+        signed = client.post(launch, json={**intent, "expected_review_plan_signature": plan.json()["plan_signature"]})
+        assert signed.status_code == 202
+        baseline_id = signed.json()["id"]
+        assert _frozen(baseline_id)[1][_KEY] == _VERSION
+        service.execute_analysis(baseline_id, raise_on_failure=True)
+        baseline_state = _frozen(baseline_id)
+        before_issues = _assert_action_sources(
+            client, baseline_id, {_ACTION_A}, history_id=history["id"], draft_id=draft["id"],
+            draft_sha=sha256(_SINGLE_DRAFT.encode()).hexdigest(), version=1, first_line=2,
+        )
+        edited = _document(
+            client, project, name=draft["name"], role="chapter", publication="draft",
+            content=_SINGLE_REVISION, replace_document_id=draft["id"],
+        )
+        assert edited["version"] == 2 and edited["id"] != draft["id"]
+        base_path = f"/api/v1/analysis-runs/{baseline_id}"
+        impact = client.get(base_path + "/material-impact")
+        assert impact.status_code == 200 and impact.json()["recheck"]["can_prepare"] is True
+        payload = {"expected_input_signature": impact.json()["recheck"]["input_signature"]}
+        route = base_path + "/rechecks"
+        key = {"Idempotency-Key": "fixture-v1-signed-recheck"}
+        created = client.post(route, json=payload, headers=key)
+        assert created.status_code == 202
+        target_id = created.json()["id"]
+        comparison_id = created.json()["comparison_id"]
+        target_state = _frozen(target_id)
+        assert target_state[1][_KEY] == _VERSION and target_state[1]["recheck_baseline_run_id"] == baseline_id
+        assert target_state[1]["recheck_expected_input_signature"] == payload["expected_input_signature"]
+        assert {(r["document_id"], r["document_version"], r["batch_role"]) for r in target_state[2]} == {
+            (history["id"], 1, "background"), (edited["id"], 2, "target"),
+        }
+        original_ids = _project_runs_and_comparisons(project)
+        dispatches = dispatch.call_count
+
+        def reject(body, code, message=None):
+            response = client.post(route, json=body)
+            assert response.status_code == 409
+            detail = response.json()["detail"]
+            assert detail["code"] == code
+            if message:
+                assert message in detail["message"]
+
+        # Even with an otherwise valid material signature, these rejection paths
+        # must not resolve a provider, touch the budget, create or dispatch a run.
+        with (
+            patch("app.main.account_provider_runtime", side_effect=AssertionError("unexpected provider lookup")) as runtime,
+            patch("app.main.enforce_daily_model_budget", side_effect=AssertionError("unexpected budget lookup")) as budget,
+            patch("app.main.bind_account_provider_to_run", side_effect=AssertionError("unexpected provider binding")) as bind,
+        ):
+            reject({}, _INCOMPATIBLE, "重新核对本次用稿")
+            for flag in (
+                "enable_review_agent", "enable_evidence_investigator",
+                "enable_issue_evidence_review", "enable_character_consistency",
+            ):
+                with monkeypatch.context() as scoped:
+                    scoped.setattr(main.settings, flag, True)
+                    reject(payload, _INCOMPATIBLE, "当前审查设置无法沿用基准报告的许可判定规则")
+                    assert getattr(main.settings, flag) is True
+                    if flag == "enable_review_agent":
+                        reject({"expected_input_signature": "0"*64}, "recheck_inputs_changed")
+                        replay = client.post(route, json=payload, headers=key)
+                        assert replay.status_code == 202 and replay.json()["id"] == target_id
+                        assert replay.json()["comparison_id"] == comparison_id and replay.json()["deduplicated"] is True
+            with monkeypatch.context() as scoped:
+                scoped.setattr(type(main.settings), "character_review_requires_opt_in", True)
+                scoped.setattr(main.settings, "enable_character_consistency", True)
+                reject({**payload, "character_review_enabled": True}, "character_baseline_not_ready")
+                assert main.settings.enable_character_consistency is True
+            runtime.assert_not_called()
+            budget.assert_not_called()
+            bind.assert_not_called()
+        assert dispatch.call_count == dispatches and _project_runs_and_comparisons(project) == original_ids
+        assert _frozen(baseline_id) == baseline_state and _frozen(target_id) == target_state
+
+        service.execute_analysis(target_id, raise_on_failure=True)
+        report = client.get(f"/api/v1/analysis-runs/{target_id}").json()
+        assert report["status"] == "completed" and (report["prompt_tokens"], report["completion_tokens"]) == (0, 0)
+        after_issues = _assert_action_sources(
+            client, target_id, {_ACTION_A}, history_id=history["id"], draft_id=edited["id"],
+            draft_sha=sha256(_SINGLE_REVISION.encode()).hexdigest(), version=2, first_line=2,
+        )
+        _assert_comparable_pair(client, baseline_id, target_id, comparison_id, before_issues[_ACTION_A], after_issues[_ACTION_A])
+        assert _frozen(baseline_id) == baseline_state and _frozen(target_id) == target_state and not attempts
+
+    with capsys.disabled():
+        print("P77 native V1 recheck: same-policy comparison and no-side-effect incompatible branches verified")
