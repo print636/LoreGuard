@@ -25,11 +25,12 @@ export function planFailure(error: unknown): { status: "changed" | "failed"; mes
 
 type Candidate = { scope: string; request: AnalysisRunRequest; selected: GuidedDocument[] };
 
-export default function useReviewInputPlan({ projectId, owner, candidate, onRefreshDocuments }: {
+export default function useReviewInputPlan({ projectId, owner, candidate, onRefreshDocuments, manualCheckMessage }: {
   projectId: string;
   owner: string;
   candidate: Candidate | null;
   onRefreshDocuments: (signal: AbortSignal) => Promise<boolean>;
+  manualCheckMessage?: string;
 }) {
   const scope = candidate?.scope || "";
   const scopeRef = useRef(scope);
@@ -38,6 +39,8 @@ export default function useReviewInputPlan({ projectId, owner, candidate, onRefr
   candidateRef.current = candidate;
   const [plan, setPlan] = useState<InputPlanState>({ status: "idle", scope: "" });
   const [attempt, setAttempt] = useState(0);
+  const [manualCheckScope, setManualCheckScope] = useState<string | null>(null);
+  const manualCheckHeld = Boolean(manualCheckMessage) && manualCheckScope !== scope;
   const [refreshing, setRefreshing] = useState(false);
   const refreshRef = useRef<AbortController | null>(null);
 
@@ -49,6 +52,7 @@ export default function useReviewInputPlan({ projectId, owner, candidate, onRefr
   useLayoutEffect(() => {
     const request = candidateRef.current;
     if (!request || !scope || request.scope !== scope) { setPlan({ status: "idle", scope: "" }); return; }
+    if (manualCheckHeld) return;
     const controller = new AbortController();
     let active = true;
     let timeout: ReturnType<typeof setTimeout> | undefined;
@@ -69,9 +73,12 @@ export default function useReviewInputPlan({ projectId, owner, candidate, onRefr
       }).finally(() => clearTimeout(timeout));
     }, 250);
     return () => { active = false; clearTimeout(debounce); clearTimeout(timeout); controller.abort(); };
-  }, [projectId, scope, attempt]);
+  }, [projectId, scope, attempt, manualCheckHeld]);
 
-  const state: InputPlanState = !scope ? { status: "idle", scope: "" } : plan.scope === scope ? plan : { status: "loading", scope };
+  const state: InputPlanState = !scope ? { status: "idle", scope: "" }
+    : manualCheckHeld && !(plan.scope === scope && plan.status === "changed")
+      ? { status: "changed", scope, message: manualCheckMessage! }
+      : plan.scope === scope ? plan : { status: "loading", scope };
 
   async function retry() {
     if (refreshRef.current || !scope || (state.status !== "changed" && state.status !== "failed")) return;
@@ -82,7 +89,12 @@ export default function useReviewInputPlan({ projectId, owner, candidate, onRefr
     setRefreshing(true);
     try {
       if (!await onRefreshDocuments(controller.signal)) throw new Error("项目资料未刷新");
-      if (!controller.signal.aborted && scopeRef.current === scope) setAttempt(count => count + 1);
+      if (!controller.signal.aborted && scopeRef.current === scope) {
+        if (manualCheckHeld) setManualCheckScope(scope);
+        // No old plan or signature is available for this return.
+        if (manualCheckHeld) setPlan({ status: "loading", scope });
+        setAttempt(count => count + 1);
+      }
     } catch {
       if (refreshRef.current === controller && scopeRef.current === scope) {
         setPlan({ status: "changed", scope, message: "还没能刷新资料，本次没有启动。请重试刷新用稿。" });

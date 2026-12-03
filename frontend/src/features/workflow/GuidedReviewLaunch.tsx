@@ -24,6 +24,8 @@ import {
   type ReviewSensitivity,
 } from "./guidedReview";
 import ReviewInputPlanPanel from "./ReviewInputPlanPanel";
+import { exactPublishedHistorySource, type FormatRevisionTarget } from "./reviewInputPlan";
+import type { FormatRevisionReturn, FormatRevisionSelection } from "./formatRevisionHandoff";
 import useReviewInputPlan, { planFailure } from "./useReviewInputPlan";
 
 type RunSummary = BaselineRunSummary;
@@ -45,6 +47,11 @@ type Props = {
   onOpenRun: (id: string) => void;
   onNavigate: (view: WorkspaceView) => void;
   onConfirmDocumentIdentity: (documentId: string, documentVersion: number) => void;
+  formatRevisionReturn?: FormatRevisionReturn;
+  onOpenTargetFormatRevision?: (selection: FormatRevisionSelection) => void;
+  canOpenTargetFormatRevision?: (target: FormatRevisionTarget) => boolean;
+  onOpenHistoryFormatRevision?: (selection: FormatRevisionSelection) => void;
+  canOpenHistoryFormatRevision?: (target: FormatRevisionTarget) => boolean;
 };
 
 type ProfileState = {
@@ -107,13 +114,18 @@ export default function GuidedReviewLaunch({
   onOpenRun,
   onNavigate,
   onConfirmDocumentIdentity,
+  formatRevisionReturn,
+  onOpenTargetFormatRevision,
+  canOpenTargetFormatRevision,
+  onOpenHistoryFormatRevision,
+  canOpenHistoryFormatRevision,
 }: Props) {
   const storageKey = selectionStorageKey(selectionUserId, selectionWorkspaceId, projectId);
   const documentState = useMemo(() => guidedDocumentState(documents), [documents]);
-  const [sensitivity, setSensitivity] = useState<ReviewSensitivity>("balanced");
+  const [sensitivity, setSensitivity] = useState<ReviewSensitivity>(formatRevisionReturn?.sensitivity ?? "balanced");
   const [draftSelection, setDraftSelection] = useState(() => ({
     storageKey,
-    ids: readDraftSelection(storageKey),
+    ids: formatRevisionReturn?.selectedIds ?? readDraftSelection(storageKey),
   }));
   const [action, setAction] = useState<"baseline" | "review" | null>(null);
   const [actionError, setActionError] = useState("");
@@ -152,11 +164,11 @@ export default function GuidedReviewLaunch({
     setDraftSelection((current) => {
       if (current.storageKey !== storageKey) return current;
       const next = current.ids.filter((id) => confirmedDraftIds.has(id));
-      if (next.length === current.ids.length) return current;
+      if (next.length === current.ids.length && !formatRevisionReturn) return current;
       saveDraftSelection(storageKey, next);
-      return { storageKey, ids: next };
+      return next.length === current.ids.length ? current : { storageKey, ids: next };
     });
-  }, [storageKey, projectLoading, documents.length, confirmedDraftIdKey, draftSelection.storageKey]);
+  }, [storageKey, projectLoading, documents.length, confirmedDraftIdKey, draftSelection.storageKey, formatRevisionReturn]);
 
   useEffect(() => {
     if (!projectId || !currentBaselineRun || unresolvedFormal.length) {
@@ -248,7 +260,22 @@ export default function GuidedReviewLaunch({
   const planScope = draftRequest ? JSON.stringify([storageKey, draftRequest,
     selectedDrafts.map(document => [document.id, document.name, document.version])]) : "";
   const candidate = draftRequest ? { scope: planScope, request: draftRequest, selected: selectedDrafts } : null;
-  const inputPlan = useReviewInputPlan({ projectId, owner: storageKey, candidate, onRefreshDocuments });
+  const manualFormatCheck = formatRevisionReturn
+    ? `“${formatRevisionReturn.target.name}”v${formatRevisionReturn.target.version} 的旧核对已失效。请刷新资料后重新核对本次用稿；没有启动审查。`
+    : undefined;
+  const inputPlan = useReviewInputPlan({ projectId, owner: storageKey, candidate, onRefreshDocuments, manualCheckMessage: manualFormatCheck });
+  const expectedFormatRevision = formatRevisionReturn?.newer;
+  const historyFormatReturn = formatRevisionReturn?.kind === "history" ? expectedFormatRevision ?? undefined : undefined;
+  const exactReturnedRevision = expectedFormatRevision && selectedDrafts.some(row => row.id === expectedFormatRevision.id &&
+    row.name === expectedFormatRevision.name && row.version === expectedFormatRevision.version);
+  const returnNotice = formatRevisionReturn?.kind === "history"
+    ? !historyFormatReturn ? "未能核实这份历史章的修订版；即使旧格式提示不再出现，也不能据此认定新版已经作为背景。" : null
+    : formatRevisionReturn && (!exactReturnedRevision
+    ? "原格式问题尚未由本次预览核清。没有把未能核实的修订自动加入；请在当前资料中核对版本和身份。"
+    : inputPlan.state.status === "ready" && (!inputPlan.state.plan.structuredInputPreflight ||
+      inputPlan.state.plan.structuredInputPreflight.status !== "checked")
+      ? "本次预检没有核完所选新稿，不能把旧格式提示视为已修好。"
+      : null);
   useEffect(() => { setReviewError(""); }, [planScope]);
 
   async function startBaseline() {
@@ -569,7 +596,19 @@ export default function GuidedReviewLaunch({
                     </label>
                   </fieldset>
                 )}
-                <ReviewInputPlanPanel state={inputPlan.state} selfCheck={draftOnlyAvailable} refreshing={inputPlan.refreshing} onRetry={() => void inputPlan.retry()} />
+                {returnNotice && <p className="stageNotice" role="status">{returnNotice}</p>}
+                <ReviewInputPlanPanel state={inputPlan.state} selfCheck={draftOnlyAvailable} refreshing={inputPlan.refreshing} onRetry={() => void inputPlan.retry()}
+                  historyFormatReturn={historyFormatReturn}
+                  canOpenHistoryFormatRevision={target => !busy && !action && !projectLoading &&
+                    inputPlan.state.status === "ready" && Boolean(exactPublishedHistorySource(inputPlan.state.plan.backgrounds, target)) &&
+                    Boolean(canOpenHistoryFormatRevision?.(target))}
+                  openHistoryFormatRevision={onOpenHistoryFormatRevision
+                    ? target => onOpenHistoryFormatRevision({ kind: "history", target, selectedIds: selectedDraftIds, sensitivity }) : undefined}
+                  canOpenTargetFormatRevision={target => !busy && !action && !projectLoading &&
+                    selectedDrafts.some(row => row.id === target.id && row.name === target.name && row.version === target.version) &&
+                    Boolean(canOpenTargetFormatRevision?.(target))}
+                  openTargetFormatRevision={onOpenTargetFormatRevision
+                    ? target => onOpenTargetFormatRevision({ kind: "target", target, selectedIds: selectedDraftIds, sensitivity }) : undefined} />
                 <div className="reviewLaunchActions">
                   <button
                     className="startValidation"

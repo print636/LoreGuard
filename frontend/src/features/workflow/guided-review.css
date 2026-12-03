@@ -313,6 +313,13 @@
 .reviewInputPlan h5 { font-size: 13px; }
 .reviewInputPlan p { margin-top: 5px; color: var(--color-text-secondary, var(--text-2)); font-size: 13px; line-height: 1.6; }
 .reviewInputPlan p[role="alert"] { color: var(--color-warning, var(--warning)); }
+.reviewInputPlanFormat {
+  margin-top: 12px;
+  padding: 8px 0 8px 10px;
+  border-inline-start: 2px solid currentColor;
+  color: var(--creative-caution, var(--color-warning, var(--warning)));
+}
+.reviewInputPlanFormat li p { font-size: 13px; }
 .reviewInputPlanLists { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; margin-top: 13px; }
 .reviewInputPlanList { min-width: 0; padding-top: 12px; border-top: 1px solid var(--color-border, var(--line)); }
 .reviewInputPlan ul { padding-left: 17px; margin: 6px 0 0; }

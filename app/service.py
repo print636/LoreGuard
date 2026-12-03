@@ -139,6 +139,7 @@ from .issue_evidence_review import (
     IssueEvidenceReviewer,
     failed_issue_evidence_review,
 )
+from .parser import STRUCTURED_INPUT_EXCLUSIONS_KEY, unparsed_structured_document
 from .pipeline import AnalysisPipeline, DocumentInput, build_result_provenance
 from .provider import OpenAICompatibleProvider
 from .narrative_context import (
@@ -177,6 +178,10 @@ DISPATCH_FAILED_ERROR = (
     "ANALYSIS_DISPATCH_FAILED: 分析任务未能进入执行队列；输入快照已保留，可安全重试"
 )
 ANALYSIS_TIMEOUT_ERROR = "审查已超时，可稍后重试；输入与已记录用量已保留。"
+NO_REVIEWABLE_STRUCTURED_INPUT_ERROR = (
+    "没有可审查的目标文稿；原稿仍按当次版本冻结。"
+    "请在冻结用稿处查看问题，把 JSON 指令数组中标出的项改成文本，再用修订稿发起新审查。"
+)
 
 _SAFE_INTERRUPTED_PROVIDER_CATEGORIES = {
     "success",
@@ -238,6 +243,8 @@ def safe_persisted_analysis_error(value: object) -> str | None:
         return DISPATCH_FAILED_ERROR
     if message == ANALYSIS_TIMEOUT_ERROR:
         return ANALYSIS_TIMEOUT_ERROR
+    if message == NO_REVIEWABLE_STRUCTURED_INPUT_ERROR:
+        return NO_REVIEWABLE_STRUCTURED_INPUT_ERROR
     return INTERNAL_ANALYSIS_ERROR
 
 
@@ -2721,6 +2728,7 @@ def _finalize_terminal(
     error: str | None,
     message: str,
     interrupted_usage: dict | None = None,
+    structured_input_exclusions: list[dict] | None = None,
 ) -> bool:
     with SessionLocal() as db:
         diagnostic = db.get(AnalysisDiagnosticRow, run_id)
@@ -2736,6 +2744,8 @@ def _finalize_terminal(
             _owned_run_clause(run_id, worker_token),
         ]
         if status == "completed":
+            conditions.append(AnalysisRunRow.cancel_requested.is_(False))
+        if structured_input_exclusions:
             conditions.append(AnalysisRunRow.cancel_requested.is_(False))
         values = {
             "status": status,
@@ -2768,9 +2778,14 @@ def _finalize_terminal(
                 run_id=run_id, stage=status, progress=100, message=message
             )
         )
-        if status in {"cancelled", "failed"} and cumulative_usage is not None:
+        if status in {"cancelled", "failed"} and (
+            cumulative_usage is not None or structured_input_exclusions
+        ):
             payload = existing_payload
-            payload["usage_accounting"] = cumulative_usage
+            if cumulative_usage is not None:
+                payload["usage_accounting"] = cumulative_usage
+            if structured_input_exclusions:
+                payload[STRUCTURED_INPUT_EXCLUSIONS_KEY] = structured_input_exclusions
             if diagnostic:
                 diagnostic.payload = payload
             else:
@@ -3024,6 +3039,67 @@ def _batch_target_document_ids(input_metadata: list[dict]) -> frozenset[str]:
     )
 
 
+def _partition_structured_review_inputs(
+    documents: list[DocumentInput], input_metadata: list[dict],
+) -> tuple[list[DocumentInput], list[dict], list[dict]]:
+    """Partition the verified frozen projection, never the persisted snapshot."""
+    review_documents, review_metadata, exclusions = [], [], []
+    for document, metadata in zip(documents, input_metadata, strict=True):
+        if (document.id, document.name) != (metadata["document_id"], metadata["document_name"]):
+            raise RuntimeError(CORRUPT_SNAPSHOT_ERROR)
+        if unparsed := unparsed_structured_document(document.name, document.content):
+            exclusions.append({
+                "document_id": document.id,
+                "document_name": document.name,
+                "document_version": metadata["document_version"],
+                "batch_role": metadata["batch_role"],
+                "content_sha256": document_content_sha256(document.content),
+                "item_index": unparsed.item_index,
+            })
+        else:
+            review_documents.append(document)
+            review_metadata.append(metadata)
+    return review_documents, review_metadata, exclusions
+
+
+def _has_reviewable_structured_inputs(batch_mode: str, review_metadata: list[dict]) -> bool:
+    if batch_mode == "draft_review":
+        return bool(_batch_target_document_ids(review_metadata))
+    return bool(review_metadata)
+
+
+def structured_input_exclusion_items(
+    snapshot: list[dict], diagnostic_payload: dict | None,
+) -> dict[str, int]:
+    """Bind the existing-run notice to the exact frozen revision; never to live material."""
+    raw = (diagnostic_payload or {}).get(STRUCTURED_INPUT_EXCLUSIONS_KEY)
+    if not isinstance(raw, list):
+        return {}
+    by_id = {}
+    for row in raw:
+        if not isinstance(row, dict) or type(row.get("document_id")) is not str:
+            return {}
+        if row["document_id"] in by_id:
+            return {}
+        by_id[row["document_id"]] = row
+    found = {}
+    for frozen in snapshot:
+        doc_id = frozen["document_id"]
+        row = by_id.get(doc_id)
+        if row is None:
+            continue
+        if (
+            type(row.get("item_index")) is not int or row["item_index"] < 1
+            or type(row.get("document_version")) is not int
+            or any(row.get(key) != frozen[key] for key in (
+                "document_name", "document_version", "batch_role", "content_sha256",
+            ))
+        ):
+            return {}
+        found[doc_id] = row["item_index"]
+    return found if len(found) == len(by_id) else {}
+
+
 def _enforce_draft_issue_boundary(
     result,
     *,
@@ -3085,6 +3161,8 @@ def _character_review_source_index(
 def _character_review_snapshot_evidence_index(
     db,
     run_id: str,
+    *,
+    excluded_revisions: frozenset[tuple[str, int, str]] = frozenset(),
 ) -> dict[str, frozenset[tuple[str, str, int, int, str]]]:
     """Load exact B evidence from the hash-verified confirmed-trait snapshot.
 
@@ -3169,6 +3247,11 @@ def _character_review_snapshot_evidence_index(
             raise RuntimeError(
                 "RUN_INPUT_SNAPSHOT_CORRUPT: character profile evidence is invalid"
             )
+        if any(
+            (span.document_id, span.document_version, span.content_sha256) in excluded_revisions
+            for span in evidence
+        ):
+            continue
         result[row.candidate_id] = frozenset(
             (
                 span.document_id,
@@ -3545,10 +3628,31 @@ def execute_analysis(
     try:
         checkpoint()
         with SessionLocal() as db:
-            documents, input_metadata = _load_verified_snapshot(db, run_id)
+            frozen_documents, frozen_metadata = _load_verified_snapshot(db, run_id)
             run = db.get(AnalysisRunRow, run_id)
             if run is None:
                 raise ValueError("analysis run is unavailable")
+            documents, input_metadata, structured_exclusions = _partition_structured_review_inputs(
+                frozen_documents, frozen_metadata,
+            )
+            excluded_ids = frozenset(row["document_id"] for row in structured_exclusions)
+            if structured_exclusions and not _has_reviewable_structured_inputs(
+                run.batch_mode or "full_review", input_metadata,
+            ):
+                # This branch has only read the frozen snapshot. Release that
+                # transaction before the checkpoint's lease renewal and the
+                # terminal CAS, both of which write through fresh sessions.
+                db.close()
+                checkpoint()
+                if not _finalize_terminal(
+                    run_id, token, "failed",
+                    error=NO_REVIEWABLE_STRUCTURED_INPUT_ERROR,
+                    message=NO_REVIEWABLE_STRUCTURED_INPUT_ERROR,
+                    structured_input_exclusions=structured_exclusions,
+                ):
+                    checkpoint()
+                    raise WorkerLeaseLost("structured input failure could not be finalized")
+                return
             provider_runtime = runtime_for_analysis_run(
                 db, run, base_settings=get_settings()
             )
@@ -3597,6 +3701,13 @@ def execute_analysis(
                 on_stage=on_stage,
                 checkpoint=checkpoint,
             )
+            if structured_exclusions:
+                result.diagnostics[STRUCTURED_INPUT_EXCLUSIONS_KEY] = structured_exclusions
+                result.warnings[:0] = [
+                    f"{row['document_name']}: JSON 指令数组第 {row['item_index']} 项应是文本。"
+                    "原稿仍冻结，但该稿未参与本次审查；请改正后用修订稿重新发起。"
+                    for row in structured_exclusions
+                ]
             if result.prompt_tokens or result.completion_tokens:
                 completed_pipeline_usage = {
                     "completeness": "lower_bound", "scope": "completed_pipeline_reported_usage",
@@ -3690,8 +3801,9 @@ def execute_analysis(
                     character_stage_db,
                     run_id=run_id,
                     project_id=run.project_id,
-                    documents=documents,
-                    metadata=input_metadata,
+                    documents=frozen_documents,
+                    metadata=frozen_metadata,
+                    **({"excluded_document_ids": excluded_ids} if excluded_ids else {}),
                     remaining_run_tokens=max(
                         0,
                         settings.per_run_token_budget
@@ -3819,8 +3931,9 @@ def execute_analysis(
                         raise ValueError("analysis run is unavailable")
                     frozen_bundle = build_frozen_investigation_bundle(
                         project_id=run.project_id,
-                        documents=documents,
-                        metadata=input_metadata,
+                        documents=frozen_documents,
+                        metadata=frozen_metadata,
+                        **({"excluded_document_ids": excluded_ids} if excluded_ids else {}),
                     )
                 except Exception:
                     # Optional model stages may only consume the verified
@@ -4004,7 +4117,13 @@ def execute_analysis(
                     )
                 )
             confirmed_trait_evidence_by_candidate = (
-                _character_review_snapshot_evidence_index(db, run_id)
+                _character_review_snapshot_evidence_index(
+                    db, run_id,
+                    excluded_revisions=frozenset(
+                        (row["document_id"], row["document_version"], row["content_sha256"])
+                        for row in structured_exclusions
+                    ),
+                )
                 if character_review_clues else {}
             )
             character_review_clues, rejected_review_clues = (
@@ -4207,7 +4326,7 @@ def execute_analysis(
             )
             result.diagnostics["input_snapshot"] = {
                 "immutable": True,
-                "documents": input_metadata,
+                "documents": frozen_metadata,
                 "narrative_context_snapshot_sha256": payload_sha256(
                     [
                         {
@@ -4217,7 +4336,7 @@ def execute_analysis(
                             ],
                             "ordinal": row["ordinal"],
                         }
-                        for row in input_metadata
+                        for row in frozen_metadata
                     ]
                 ),
                 **run_trait_snapshot_metadata(db, run_id),

@@ -7,6 +7,7 @@ type Props = {
   entries: ImportEntry[];
   busy: boolean;
   notice: string;
+  lockFields?: boolean;
   replacements?: { id: string; name: string; version: number }[];
   onEdit: (id: string, patch: Partial<ImportDefaults>) => void;
   onRemove: (id: string) => void;
@@ -18,7 +19,7 @@ type Props = {
   checkDocumentsHref?: string;
 };
 
-export default function ImportQueuePanel({ entries, busy, notice, replacements, onEdit, onRemove, onClearCompleted, onRetry, onCheckDocuments, onReviewImported, reviewStatus, checkDocumentsHref }: Props) {
+export default function ImportQueuePanel({ entries, busy, notice, lockFields, replacements, onEdit, onRemove, onClearCompleted, onRetry, onCheckDocuments, onReviewImported, reviewStatus, checkDocumentsHref }: Props) {
   const counts = importCounts(entries);
   if (entries.length === 0) return notice ? <p className="importQueueNotice" role="status">{notice}</p> : null;
   return <section className="importQueue" aria-label="文稿导入队列" aria-busy={busy}>
@@ -30,7 +31,7 @@ export default function ImportQueuePanel({ entries, busy, notice, replacements, 
     <p className="importQueueHelp">文件仅保留在本页内存中，刷新、离开页面或会话过期后需要重新选择。改名或换格式后，可明确选择要更新的原文稿，核对下方对应关系再上传。未指定时保留同名更新或新增行为；不会自动确认资料身份、启动分析或发布。</p>
     <ul>
       {entries.map((entry) => {
-        const editable = !busy && (entry.status === "queued" || entry.status === "failed");
+        const editable = !busy && !lockFields && (entry.status === "queued" || entry.status === "failed");
         const materialsStatus = entry.status === "succeeded" && entry.receipt && reviewStatus ? reviewStatus(entry.receipt) : "";
         return <li key={entry.id} className={`importQueueItem ${entry.status}`}>
           <div className="importQueueIdentity"><strong title={entry.file.name}>{entry.file.name}</strong><span>{labels[entry.status]}{entry.receipt ? ` · ${entry.receipt.name} v${entry.receipt.version}` : ""}</span></div>

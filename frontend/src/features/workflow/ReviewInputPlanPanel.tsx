@@ -1,6 +1,13 @@
 import { documentRoles } from "../../documentContext";
 import { publicationStatuses } from "./guidedReview";
-import type { ReviewInputPlan, ReviewInputSource } from "./reviewInputPlan";
+import { exactPublishedHistorySource, type FormatRevisionTarget, type ReviewInputPlan, type ReviewInputSource, type StructuredInputPreflight } from "./reviewInputPlan";
+
+type FormatRevisionAction = {
+  openTargetFormatRevision?: (item: FormatRevisionTarget) => void;
+  canOpenTargetFormatRevision?: (item: FormatRevisionTarget) => boolean;
+  openHistoryFormatRevision?: (item: FormatRevisionTarget) => void;
+  canOpenHistoryFormatRevision?: (item: FormatRevisionTarget) => boolean;
+};
 
 export type InputPlanState =
   | { status: "idle" | "loading"; scope: string }
@@ -20,9 +27,78 @@ function Sources({ title, rows, empty }: { title: string; rows: ReviewInputSourc
   </div>;
 }
 
-export default function ReviewInputPlanPanel({ state, selfCheck, refreshing, onRetry }: {
+function visibleFormatNotice(preflight: StructuredInputPreflight | undefined) {
+  return preflight && (preflight.items.length > 0 || preflight.status !== "checked") ? preflight : undefined;
+}
+
+function FormatNotice({
+  preflight, kind, backgrounds, openTargetFormatRevision, canOpenTargetFormatRevision,
+  openHistoryFormatRevision, canOpenHistoryFormatRevision,
+}: {
+  preflight: StructuredInputPreflight; kind: "target" | "background"; backgrounds?: ReviewInputSource[];
+} & FormatRevisionAction) {
+  const isTarget = kind === "target";
+  const heading = isTarget ? "文稿格式提示" : "背景格式提示";
+  return <section className="reviewInputPlanFormat" aria-label={heading}>
+    <h5>{heading}</h5>
+    {preflight.items.length > 0 && <>
+      <ul>{preflight.items.map(({ id, name, version, invalidItemIndex }) => {
+        const target = { id, name, version };
+        const openRevision = isTarget
+          ? ((canOpenTargetFormatRevision?.(target) ?? true) ? openTargetFormatRevision : undefined)
+          : (backgrounds && exactPublishedHistorySource(backgrounds, target) &&
+            (canOpenHistoryFormatRevision?.(target) ?? true) ? openHistoryFormatRevision : undefined);
+        const actionLabel = isTarget ? "打开这份稿件的修订入口" : "打开这份历史章的修订入口";
+        return <li key={id}>
+          <div><strong>{name}</strong> <span>v{version}</span></div>
+          <p>JSON 指令数组第 {invalidItemIndex} 项应是文本。按现行规则，{isTarget
+            ? "这份稿件不会参与审查。"
+            : "这份资料不会作为背景参与审查。"}</p>
+          {openRevision
+            ? <button type="button" aria-label={`${actionLabel}：${name} v${version}`}
+              onClick={() => openRevision(target)}>{actionLabel}</button>
+            : isTarget && <p>可在「文稿与资料」中打开这份稿件的修订入口。</p>}
+        </li>;
+      })}</ul>
+      {isTarget ? <p>请先修稿，再重新核对用稿。</p>
+        : <p>请在「文稿与资料」中按原流程修订、核对资料身份，再回来核对用稿。已发布背景的修订稿不会自动继承已发布状态；若要继续作为已发布剧情背景，须由作者手动定稿并发布。</p>}
+    </>}
+    {preflight.status !== "checked" && <p>这次未能核对 {preflight.uncheckedCount} 份{isTarget
+      ? "所选新稿是否有这类格式问题，不能据此判断它们会参与审查。"
+      : "适用背景是否有这类格式问题，不能据此判断它们会作为背景参与审查。"}</p>}
+  </section>;
+}
+
+function HistoryReturnNotice({ expected, plan }: { expected: FormatRevisionTarget; plan?: ReviewInputPlan }) {
+  const source = plan && exactPublishedHistorySource(plan.backgrounds, expected);
+  const preflight = plan?.structuredBackgroundPreflight;
+  const invalid = source && preflight?.items.some(item => item.id === source.id &&
+    item.name === source.name && item.version === source.version);
+  return <section className="reviewInputPlanFormat" aria-label="历史章回列核对">
+    {!plan
+      ? <p>尚未核实“{expected.name}”v{expected.version} 是否列入此次适用历史背景。</p>
+      : source
+        ? <>
+          <p>“{source.name}”v{source.version} 已列入此次适用历史背景。</p>
+          <p>{invalid
+            ? "此版本仍有格式问题，按现行规则不会作为背景参与审查。"
+            : preflight?.status === "checked"
+              ? "本次预检未发现这类格式问题，尚未启动审查。"
+              : "此版本的格式状态尚未核清；列入用稿清单不代表会参与审查。"}</p>
+        </>
+        : <p>“{expected.name}”v{expected.version} 未列入此次适用历史背景。</p>}
+  </section>;
+}
+
+export default function ReviewInputPlanPanel({
+  state, selfCheck, refreshing, onRetry, openTargetFormatRevision, canOpenTargetFormatRevision,
+  openHistoryFormatRevision, canOpenHistoryFormatRevision, historyFormatReturn,
+}: {
   state: InputPlanState; selfCheck: boolean; refreshing: boolean; onRetry: () => void;
-}) {
+  historyFormatReturn?: FormatRevisionTarget;
+} & FormatRevisionAction) {
+  const formatNotice = state.status === "ready" ? visibleFormatNotice(state.plan.structuredInputPreflight) : undefined;
+  const backgroundNotice = state.status === "ready" ? visibleFormatNotice(state.plan.structuredBackgroundPreflight) : undefined;
   return <section className="reviewInputPlan" aria-label="核对本次用稿" aria-busy={state.status === "loading" || refreshing}>
     <h4>核对本次用稿</h4>
     {state.status === "idle" && <p>选好新稿后，这里会列出本次真正要用的文稿和版本。</p>}
@@ -32,11 +108,18 @@ export default function ReviewInputPlanPanel({ state, selfCheck, refreshing, onR
       <button type="button" onClick={onRetry} disabled={refreshing}>{refreshing ? "正在刷新资料…" :
         state.status === "changed" ? "刷新用稿并重新核对" : "重试核对用稿"}</button>
     </>}
+    {historyFormatReturn && <HistoryReturnNotice expected={historyFormatReturn} plan={state.status === "ready" ? state.plan : undefined} />}
     {state.status === "ready" && <>
-      <p role="status">请核对文件名和版本。开始校验后，本次任务会固定使用这些文稿。</p>
+      <p role="status">{formatNotice || backgroundNotice || historyFormatReturn
+        ? "请核对文件名和版本。这是启动前的核对，还没有固定用稿或开始审查。"
+        : "请核对文件名和版本。开始校验后，本次任务会固定使用这些文稿。"}</p>
+      {formatNotice && <FormatNotice preflight={formatNotice} kind="target"
+        openTargetFormatRevision={openTargetFormatRevision} canOpenTargetFormatRevision={canOpenTargetFormatRevision} />}
+      {backgroundNotice && <FormatNotice preflight={backgroundNotice} kind="background" backgrounds={state.plan.backgrounds}
+        openHistoryFormatRevision={openHistoryFormatRevision} canOpenHistoryFormatRevision={canOpenHistoryFormatRevision} />}
       <div className="reviewInputPlanLists">
-        <Sources title="本次要审查的新稿" rows={state.plan.targets} />
-        <Sources title="本次会对照的背景" rows={state.plan.backgrounds} empty={selfCheck
+        <Sources title={formatNotice ? "本次选中的新稿" : "本次要审查的新稿"} rows={state.plan.targets} />
+        <Sources title={backgroundNotice ? "本次适用的背景资料" : "本次会对照的背景"} rows={state.plan.backgrounds} empty={selfCheck
           ? "没有正式背景。本次只自检所选新稿。"
           : "没有适用于这批新稿的正式背景。本次只能对照所选新稿；这不表示项目没有正式资料。"} />
       </div>

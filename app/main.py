@@ -120,7 +120,7 @@ from .story_samples import (
     foggy_ferry_file,
     foggy_ferry_info,
 )
-from .review_input_plan import build_review_input_plan
+from .review_input_plan import build_review_input_plan, structured_input_preflights
 from .report_evidence_preview import (
     HABIT_SCOPE_REFS_KEY,
     EvidencePreviewKind,
@@ -221,6 +221,7 @@ from .service import (
     run_trait_snapshot_metadata,
     frozen_run_source_signature,
     safe_persisted_analysis_error,
+    structured_input_exclusion_items,
 )
 from .tentative_source_wording import TENTATIVE_SOURCE_WORDING_REFS_KEY, project_tentative_source_wording
 from .time_utils import utc_now_naive
@@ -1162,6 +1163,13 @@ def serialize_run(row: AnalysisRunRow, db=None) -> dict:
     }
     if db is not None:
         payload["input_documents"] = run_input_metadata(db, row.id)
+        if row.status in {"completed", "failed"}:
+            unparsed_items = structured_input_exclusion_items(
+                payload["input_documents"], diagnostic_payload,
+            )
+            for item in payload["input_documents"]:
+                if item["document_id"] in unparsed_items:
+                    item["unparsed_json_directive_item"] = unparsed_items[item["document_id"]]
         if not coverage and payload["input_documents"]:
             payload["review_batch"]["target_document_ids"] = [
                 item["document_id"]
@@ -6396,7 +6404,13 @@ def preview_review_input_plan(
             ).with_for_update(read=True))
             if project is None:
                 raise HTTPException(404, "项目不存在")
-            _, _, _, plan = _resolve_review_input_plan(db, project_id, payload)
+            documents, batch_roles, coverage, plan = _resolve_review_input_plan(db, project_id, payload)
+            if coverage.get("character_review_enabled") is not True:
+                # These advisories are not part of the signed plan and are never
+                # evaluated by the submission/recheck paths.
+                targets, backgrounds = structured_input_preflights(documents, batch_roles, plan)
+                plan["structured_input_preflight"] = targets
+                plan["structured_background_preflight"] = backgrounds
             return plan
     except HTTPException as exc:
         raise HTTPException(
@@ -7631,6 +7645,7 @@ def export_markdown_report(
     run_id: str,
     context: AuthContext = Depends(get_auth_context),
 ) -> Response:
+    from .parser import STRUCTURED_INPUT_EXCLUSIONS_KEY
     from .report_evidence_preview import export_issue_evidence_sources
     with SessionLocal() as db:
         run = _run_in_workspace(db, run_id, context.workspace_id)
@@ -7683,19 +7698,32 @@ def export_markdown_report(
             for row in clarification_rows
         ]
         diagnostic = db.get(AnalysisDiagnosticRow, run_id)
+        raw_diagnostics = diagnostic.payload if diagnostic else None
+        frozen_inputs = run_input_metadata(db, run_id)
+        excluded_items = structured_input_exclusion_items(
+            frozen_inputs, raw_diagnostics if isinstance(raw_diagnostics, dict) else None,
+        )
+        report_inputs = []
+        for frozen in frozen_inputs:
+            document = {key: frozen[key] for key in (
+                "document_name", "document_version", "document_role", "batch_role",
+            )}
+            if (item := excluded_items.get(frozen["document_id"])) is not None:
+                document["unparsed_json_directive_item"] = item
+            report_inputs.append(document)
+        report_diagnostics = _public_diagnostics_payload(raw_diagnostics) if diagnostic else None
+        if report_diagnostics is not None:
+            report_diagnostics.pop(STRUCTURED_INPUT_EXCLUSIONS_KEY, None)
         markdown = render_markdown_report(
             project_name=project.name if project else "未知项目",
             run_id=run.id,
             completed_at=run.completed_at,
-            input_documents=run_input_metadata(db, run_id),
+            input_documents=report_inputs,
             issues=issues,
             evidence_sources=evidence_sources,
             latest_feedback=latest_feedback,
             clarifications=clarifications,
-            diagnostics=(
-                _public_diagnostics_payload(diagnostic.payload)
-                if diagnostic else None
-            ),
+            diagnostics=report_diagnostics,
         )
     return Response(
         content=markdown,

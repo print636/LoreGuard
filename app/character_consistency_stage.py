@@ -659,6 +659,7 @@ class CharacterConsistencyStage:
         documents: list[DocumentInput],
         metadata: list[dict[str, Any]],
         remaining_run_tokens: int,
+        excluded_document_ids: frozenset[str] = frozenset(),
     ) -> CharacterConsistencyStageResult:
         recorder = self.observation_recorder
         journal = _ObservationJournal(enabled=recorder is not None)
@@ -694,6 +695,7 @@ class CharacterConsistencyStage:
                 db, run_id=run_id, project_id=project_id, documents=documents,
                 metadata=metadata, remaining_run_tokens=remaining_run_tokens,
                 observation_journal=journal,
+                excluded_document_ids=excluded_document_ids,
             )
         except BaseException:
             try:
@@ -731,6 +733,7 @@ class CharacterConsistencyStage:
         self, db, *, run_id: str, project_id: str,
         documents: list[DocumentInput], metadata: list[dict[str, Any]],
         remaining_run_tokens: int, observation_journal: _ObservationJournal,
+        excluded_document_ids: frozenset[str] = frozenset(),
     ) -> CharacterConsistencyStageResult:
         settings = self.settings
         if not settings.enable_character_consistency:
@@ -797,7 +800,12 @@ class CharacterConsistencyStage:
             documents=documents,
             metadata=metadata,
             reasons=reason_counts,
+            excluded_document_ids=excluded_document_ids,
         )
+        excluded_source_versions = {
+            row["document_id"]: (row["document_version"], row["content_sha256"])
+            for row in metadata if row["document_id"] in excluded_document_ids
+        } if excluded_document_ids else {}
         observation_journal.sources = {row.document.id: row for row in frozen}
         eligible = [row for row in frozen if row.source_kind is not None]
         if not eligible:
@@ -809,6 +817,7 @@ class CharacterConsistencyStage:
                     reasons=reason_counts,
                     source_total=len(frozen),
                     source_eligible=0,
+                    material_coverage=("partial" if excluded_document_ids else "unknown"),
                     support_trace_enabled=settings.character_signal_support_trace_v1,
                     draft_trace_enabled=settings.character_signal_draft_trace_v1,
                     baseline_trace_enabled=settings.character_signal_baseline_trace_v1,
@@ -823,6 +832,7 @@ class CharacterConsistencyStage:
             run_id=run_id,
             project_id=project_id,
             reasons=reason_counts,
+            excluded_source_versions=excluded_source_versions,
         )
         if observation_journal.enabled:
             observation_journal.baseline_total = len(baselines)
@@ -937,6 +947,7 @@ class CharacterConsistencyStage:
             original_chunk_ordinals[id(chunk)] = document_chunk_counts[source.input_id]
         partial = (
             len(planned_chunks) > settings.character_consistency_max_chunks_per_run
+            or bool(excluded_document_ids)
             or bool(reason_counts["invalid_confirmed_trait_snapshot"])
             or bool(unaligned_axes)
             or bool(scoped_axis_review_disabled)
@@ -2261,6 +2272,10 @@ class CharacterConsistencyStage:
                 baseline_row, baseline, baseline_scope, character_key
             )
             case_material_reasons: set[str] = set()
+            if excluded_document_ids:
+                # The missing source was not read as narrative, so it cannot
+                # establish complete baseline/support coverage for any case.
+                case_material_reasons.add("case_baseline_context_incomplete")
             matches: list[CharacterSignal] = []
             axis_observation_polarities: list[tuple[str, str]] = []
             draft_scopes: list[NarrativeScopeV1] = []
@@ -3434,6 +3449,7 @@ class CharacterConsistencyStage:
             )
         observation_journal.incomplete = observation_journal.incomplete or (
             model_completed_chunks != len(planned_chunks)
+            or bool(excluded_document_ids)
             or targeted_passes_completed != targeted_passes_scheduled
             or bool(targeted_truncated_targets)
             or bool(targeted_budget_exhausted_targets)
@@ -3464,6 +3480,7 @@ class CharacterConsistencyStage:
         documents: list[DocumentInput],
         metadata: list[dict[str, Any]],
         reasons: Counter[str],
+        excluded_document_ids: frozenset[str] = frozenset(),
     ) -> list[_FrozenDocument]:
         rows = list(
             db.scalars(
@@ -3478,6 +3495,11 @@ class CharacterConsistencyStage:
         metadata_by_id = {str(row.get("document_id")): row for row in metadata}
         if len(documents_by_id) != len(documents) or len(metadata_by_id) != len(metadata):
             raise ValueError("frozen document projection contains duplicate ids")
+        if (
+            type(excluded_document_ids) is not frozenset
+            or not excluded_document_ids <= documents_by_id.keys()
+        ):
+            raise ValueError("frozen document exclusion is misbound")
 
         result: list[_FrozenDocument] = []
         for row in rows:
@@ -3500,6 +3522,9 @@ class CharacterConsistencyStage:
             source_kind, source_reason, scope, resolution, publication, authority = (
                 _classify_frozen_source(item, context)
             )
+            if row.document_id in excluded_document_ids:
+                reasons["source_structured_input_excluded"] += 1
+                continue
             reasons[f"source_{source_reason}"] += 1
             result.append(
                 _FrozenDocument(
@@ -3525,6 +3550,7 @@ class CharacterConsistencyStage:
         run_id: str,
         project_id: str,
         reasons: Counter[str],
+        excluded_source_versions: dict[str, tuple[int, str]] | None = None,
     ) -> list[
         tuple[
             AnalysisRunCharacterTraitInputRow,
@@ -3555,6 +3581,24 @@ class CharacterConsistencyStage:
                 ):
                     raise ValueError("snapshot identity")
                 scope = NarrativeScopeV1.model_validate(payload.get("scope"))
+                if excluded_source_versions:
+                    same_source_excluded = False
+                    for item in payload.get("evidence", ()):
+                        if not isinstance(item, dict):
+                            raise ValueError("snapshot evidence identity")
+                        excluded = excluded_source_versions.get(item.get("document_id"))
+                        if excluded is None:
+                            continue
+                        reference = TraitEvidenceInput.model_validate(item)
+                        if reference.document_version == excluded[0]:
+                            if reference.content_sha256 != excluded[1]:
+                                raise ValueError("snapshot source version hash mismatch")
+                            same_source_excluded = True
+                    if same_source_excluded:
+                        # Do not strip one quote and treat a different version
+                        # or proof as authorization for the whole trait.
+                        reasons["confirmed_trait_structured_input_excluded"] += 1
+                        continue
                 evidence = tuple(
                     EvidenceSpan.model_validate(item)
                     for item in payload.get("evidence", ())

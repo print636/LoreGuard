@@ -8,6 +8,9 @@ from .domain import EvidenceSpan, ParsedDirective
 from .natural import extract_natural_line
 
 
+STRUCTURED_INPUT_EXCLUSIONS_KEY = "unparsed_structured_inputs_v1"
+
+
 SUPPORTED_DIRECTIVES = {
     "entity",
     "fact",
@@ -73,14 +76,57 @@ def _parse_attrs(raw: str) -> dict[str, str]:
     return attrs
 
 
+@dataclass(frozen=True, slots=True)
+class UnparsedDirectiveArray:
+    """The actual JSON directive array cannot preserve logical coordinates."""
+
+    item_index: int
+
+
+def _directive_array(payload: object) -> list | None:
+    if isinstance(payload, dict) and isinstance(payload.get("directives"), list):
+        return payload["directives"]
+    return None
+
+
+def _unparsed_directive_array(directives: list) -> UnparsedDirectiveArray | None:
+    return next(
+        (UnparsedDirectiveArray(index) for index, item in enumerate(directives, 1)
+         if not isinstance(item, str)),
+        None,
+    )
+
+
+def unparsed_structured_document(
+    document_name: str, content: str
+) -> UnparsedDirectiveArray | None:
+    """Only the previously identified explicit container, not arbitrary JSON."""
+    if not document_name.lower().endswith(".json"):
+        return None
+    try:
+        directives = _directive_array(json.loads(content))
+    except json.JSONDecodeError:
+        return None
+    return _unparsed_directive_array(directives) if directives is not None else None
+
+
 def parse_document(document_id: str, document_name: str, content: str) -> ParsedDocument:
     parsed = ParsedDocument(document_id=document_id, document_name=document_name)
     unmatched_natural_lines: list[int] = []
+    directive_line_label = "原文第 {line} 行"
     if document_name.lower().endswith(".json"):
         try:
             payload = json.loads(content)
-            if isinstance(payload, dict) and isinstance(payload.get("directives"), list):
-                content = "\n".join(payload["directives"])
+            directives = _directive_array(payload)
+            if directives is not None:
+                if unparsed := _unparsed_directive_array(directives):
+                    # Do not renumber or reinterpret the wrapper as prose.
+                    parsed.warnings.append(
+                        f"JSON 指令数组第 {unparsed.item_index} 项不是文本；该数组未做确定性指令解析。请把该项改成文本。"
+                    )
+                    return parsed
+                content = "\n".join(directives)
+                directive_line_label = "JSON 指令解析第 {line} 行"
         except json.JSONDecodeError as exc:
             parsed.warnings.append(f"JSON parse error: {exc}")
 
@@ -103,11 +149,26 @@ def parse_document(document_id: str, document_name: str, content: str) -> Parsed
             continue
         head, _, evidence_text = line.partition("|")
         parts = head[1:].strip().split(maxsplit=1)
+        if not parts:
+            location = directive_line_label.format(line=line_no)
+            parsed.warnings.append(f"{location}缺少 @ 后的指令名称；此行未作为确定性指令解析。")
+            continue
         kind = parts[0].lower()
         if kind not in SUPPORTED_DIRECTIVES:
             parsed.warnings.append(f"Line {line_no}: unsupported directive @{kind}")
             continue
-        attrs = _parse_attrs(parts[1] if len(parts) > 1 else "")
+        try:
+            attrs = _parse_attrs(parts[1] if len(parts) > 1 else "")
+        except ValueError as exc:
+            correction = {
+                "No closing quotation": "指令参数的引号未闭合",
+                "No escaped character": "指令参数末尾的转义符缺少后续字符",
+            }.get(str(exc))
+            if correction is None:
+                raise
+            location = directive_line_label.format(line=line_no)
+            parsed.warnings.append(f"{location}{correction}；此行未作为确定性指令解析。")
+            continue
         attrs.setdefault("input_form", "directive")
         # ``@directive`` is an explicit author contract rather than a model
         # inference from the short evidence label after ``|``. Give each kind
