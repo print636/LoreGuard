@@ -346,6 +346,7 @@ def detect_issues(
     directives: list[ParsedDirective], *, require_explicit_knowledge_bound: bool = False,
     semantic_state_policy: bool = False, target_document_ids: frozenset[str] | None = None,
     frozen_sources: Mapping[str, str] | None = None,
+    explicit_rule_exception_policy: bool = False,
 ) -> list[ConsistencyIssue]:
     issues: list[ConsistencyIssue] = []
 
@@ -373,9 +374,14 @@ def detect_issues(
             elif a.get("predicate") == "mobility_limit":
                 mobility_limits.append(d)
             elif a.get("predicate") == "rule_exception":
-                if a.get("value") == "denied":
+                value = a.get("value")
+                if value == "denied":
                     denied_authorizations.append(d)
-                else:
+                # The exact legacy spelling is an explicit author directive
+                # contract, not an alias for model or prose-derived records.
+                elif (not explicit_rule_exception_policy or value == "allowed"
+                      or (value == "granted" and a.get("input_form") == "directive"
+                          and "baseline" in d.provenance_sources)):
                     rule_exceptions.append(d)
             elif (
                 a.get("polarity") == "negative"

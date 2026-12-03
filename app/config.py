@@ -31,6 +31,8 @@ SEMANTIC_STATE_POLICY_V1 = "semantic-state-v1"
 NARRATIVE_TIME_SCOPE_POLICY_V1 = "narrative-time-scope-v1"
 BOUNDED_CHINESE_CUSTODY_POLICY_KEY = "bounded_chinese_custody_policy"
 BOUNDED_CHINESE_CUSTODY_POLICY_V1 = "bounded-chinese-custody-v1"
+EXPLICIT_RULE_EXCEPTION_POLICY_KEY = "explicit_rule_exception_policy"
+EXPLICIT_RULE_EXCEPTION_POLICY_V1 = "explicit-rule-exception-v1"
 HABIT_SCENE_CALL_TIMEOUT_SECONDS = 60.0
 HABIT_SCENE_PACKAGE_DEADLINE_SECONDS = 180.0
 
@@ -40,6 +42,52 @@ def bounded_chinese_custody_scope(batch_mode: str | None, coverage: object) -> b
     return (batch_mode == "draft_review" and isinstance(coverage, dict)
             and coverage.get("character_review_enabled", False) is False
             and coverage.get("semantic_state_policy") == SEMANTIC_STATE_POLICY_V1)
+
+
+def _explicit_rule_exception_signed_scope(batch_mode: str | None, coverage: object) -> bool:
+    if (batch_mode != "draft_review" or not isinstance(coverage, dict)
+            or coverage.get("character_review_enabled", False) is not False
+            or coverage.get("character_baseline_run_id") is not None):
+        return False
+    targets = coverage.get("target_document_ids")
+    if not isinstance(targets, list) or not targets or not all(
+        isinstance(target, str) and target.strip() for target in targets
+    ):
+        return False
+    if "recheck_baseline_run_id" in coverage:
+        baseline = coverage["recheck_baseline_run_id"]
+        if not isinstance(baseline, str) or not baseline.strip() or "expected_review_plan_signature" in coverage:
+            return False
+        signature = coverage.get("recheck_expected_input_signature")
+    else:
+        if "recheck_expected_input_signature" in coverage:
+            return False
+        signature = coverage.get("expected_review_plan_signature")
+    return (isinstance(signature, str) and len(signature) == 64
+            and all(char in "0123456789abcdef" for char in signature))
+
+
+def freeze_explicit_rule_exception_policy(batch_mode: str, coverage: dict, settings: "Settings") -> None:
+    """Stamp a new, already verified ordinary signed submission, never a retry."""
+    if not _explicit_rule_exception_signed_scope(batch_mode, coverage):
+        return
+    if settings.character_review_requires_opt_in:
+        if coverage.get("character_review_enabled") is not False:
+            return
+    elif settings.enable_character_consistency:
+        return
+    if settings.enable_review_agent or settings.enable_evidence_investigator or settings.enable_issue_evidence_review:
+        return
+    coverage[EXPLICIT_RULE_EXCEPTION_POLICY_KEY] = EXPLICIT_RULE_EXCEPTION_POLICY_V1
+
+
+def frozen_explicit_rule_exception_policy(batch_mode: str | None, coverage: object) -> str | None:
+    """Resolve the stored version, without consulting the current deployment."""
+    if (isinstance(coverage, dict)
+            and coverage.get(EXPLICIT_RULE_EXCEPTION_POLICY_KEY) == EXPLICIT_RULE_EXCEPTION_POLICY_V1
+            and _explicit_rule_exception_signed_scope(batch_mode, coverage)):
+        return EXPLICIT_RULE_EXCEPTION_POLICY_V1
+    return None
 
 
 _SENSITIVE_SETTING_INPUTS = frozenset(
@@ -231,6 +279,7 @@ class Settings(BaseSettings):
     _semantic_state_policy: str | None = PrivateAttr(default=None)
     _narrative_time_scope_policy: str | None = PrivateAttr(default=None)
     _bounded_chinese_custody_policy: str | None = PrivateAttr(default=None)
+    _explicit_rule_exception_policy: str | None = PrivateAttr(default=None)
     provider_max_completion_tokens: int | None = Field(default=None, gt=0)
     # Tightly bound successful upstream response bodies independently of model
     # token controls, which compatible relays may ignore. ``None`` disables

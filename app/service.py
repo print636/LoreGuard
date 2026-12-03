@@ -22,7 +22,7 @@ from .character_preference_continuation import PREFERENCE_CONTINUATION_SYSTEM
 from .config import (
     BOUNDED_CHINESE_CUSTODY_POLICY_KEY, BOUNDED_CHINESE_CUSTODY_POLICY_V1,
     NARRATIVE_TIME_KNOWLEDGE_POLICY_V1, SEMANTIC_STATE_POLICY_V1, NARRATIVE_TIME_SCOPE_POLICY_V1,
-    bounded_chinese_custody_scope,
+    bounded_chinese_custody_scope, frozen_explicit_rule_exception_policy,
 )
 from .config import KNOWLEDGE_ACQUISITION_PROOF_POLICY_V1, KNOWLEDGE_ACQUISITION_PROOF_POLICY_V2
 from .semantic_state import SEMANTIC_STATE_REFS_KEY
@@ -3590,6 +3590,7 @@ def _narrative_settings_for_run(settings, run: AnalysisRunRow):
             and bounded_chinese_custody_scope(run.batch_mode, coverage))
         else None
     )
+    local._explicit_rule_exception_policy = frozen_explicit_rule_exception_policy(run.batch_mode, coverage)
     return local
 
 

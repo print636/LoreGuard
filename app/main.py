@@ -28,7 +28,7 @@ from .character_claim_resolution import CLAIM_RESOLUTION_KEY
 from .config import (
     BOUNDED_CHINESE_CUSTODY_POLICY_KEY, BOUNDED_CHINESE_CUSTODY_POLICY_V1,
     NARRATIVE_TIME_KNOWLEDGE_POLICY_V1, SEMANTIC_STATE_POLICY_V1, NARRATIVE_TIME_SCOPE_POLICY_V1,
-    bounded_chinese_custody_scope,
+    bounded_chinese_custody_scope, freeze_explicit_rule_exception_policy,
 )
 from .config import KNOWLEDGE_ACQUISITION_PROOF_POLICY_V2
 from .config import CHARACTER_EXPLANATION_ASSERTIONS_POLICY_V1, CHARACTER_GROWTH_DIRECTION_POLICY_V1, HABIT_PRIOR_SCENE_POLICY_V1, PREFERENCE_CONTINUATION_POLICY_V1
@@ -6464,6 +6464,7 @@ def start_analysis(
                 db, project_id, request, expected_signature=expected_signature,
             )
             coverage["expected_review_plan_signature"] = expected_signature
+            freeze_explicit_rule_exception_policy(request.mode, coverage, settings)
         timing = execution_limits_payload(settings)
         coverage["narrative_time_knowledge_policy"] = NARRATIVE_TIME_KNOWLEDGE_POLICY_V1
         coverage["knowledge_acquisition_proof_policy"] = KNOWLEDGE_ACQUISITION_PROOF_POLICY_V2
@@ -6976,6 +6977,8 @@ def start_recheck(
                     "message": "当前活动文档与基准运行的冻结输入相同，请先保存新版本",
                 },
             )
+        if expected_input_signature is not None:
+            freeze_explicit_rule_exception_policy(batch_mode, coverage, settings)
         provider_runtime = account_provider_runtime(
             db, user_id=context.user_id, base_settings=settings
         )
