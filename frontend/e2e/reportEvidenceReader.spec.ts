@@ -116,7 +116,7 @@ function initialState() {
   return {
     previews: [] as URL[], requests: [] as string[], writes: [] as string[], unexpected: [] as string[],
     failures: 0, excerptOnly: false, materialReview: false,
-    knowledgeRecords: false,
+    knowledgeRecords: false, baselineOnlyComparison: false,
     delayedRunId: "", releaseDelayed: undefined as (() => void) | undefined, delayedSettled: false,
   };
 }
@@ -221,6 +221,15 @@ async function mockApi(page: Page, state: MockState) {
       const activeRunId = parts[4];
       const endpoint = parts[5];
       if (!endpoint) body = run(activeRunId);
+      else if (state.baselineOnlyComparison && method === "GET" && activeRunId === nextRunId && endpoint === "comparison") {
+        body = {
+          project_id: projectId, baseline_run_id: runId, target_run_id: nextRunId, status: "ready",
+          summary: { no_longer_detected: 1, persisting: 0, new: 0, unverifiable: 0, total_baseline: 1, total_target: 0 },
+          provenance: { compatibility: { status: "comparable", reasons: [] } },
+          page: { offset: 0, limit: 20, total: 1, returned: 1, has_more: false },
+          items: [{ id: "baseline-only", outcome: "no_longer_detected", baseline_issue: primaryIssue(), target_issue: null }],
+        };
+      }
       else if (endpoint === "issues") body = activeRunId === runId ? [primaryIssue(), traitIssue] : [primaryIssue(activeRunId)];
       else if (endpoint === "records") body = { records: state.knowledgeRecords && activeRunId === nextRunId ? [claimed, acquired] : [], warnings: [] };
       else if (endpoint === "diagnostics") body = {};
@@ -357,6 +366,48 @@ test("从修订返回基线报告，仍定位所选而非第一条正式问题",
   await expect(selected).toHaveAttribute("aria-pressed", "true");
   await expect(page.locator(`#issue-${primaryId}`)).not.toBeVisible();
   assertReadingOnly(state);
+});
+
+test("同次复检中仅原报告有的另一条问题，可直达该问题的冻结原文", async ({ page }) => {
+  const state = initialState();
+  state.baselineOnlyComparison = true;
+  await mockApi(page, state);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  const base = `/app/projects/${projectId}/runs/${runId}`;
+  const report = (issue: string) => `${base}/report?category=all&status=all&issue=${issue}`;
+  await page.goto(`${base}/revise?step=compare&issue=${traitIssueId}&recheck=${nextRunId}`);
+  const item = page.locator(".comparisonList article").filter({ has: page.getByRole("heading", { name: primaryIssue().title, exact: true }) });
+  await expect(item).toContainText("本次未再检出");
+  await expect(page.getByRole("link", { name: "返回基线报告", exact: true })).toHaveAttribute("href", report(traitIssueId));
+  await expect(item.getByRole("link", { name: "在复检报告中打开", exact: true })).toHaveCount(0);
+  const original = item.getByRole("link", { name: "在原报告中打开", exact: true });
+  await expect(original).toHaveAttribute("href", report(primaryId));
+  await original.focus();
+  await original.press("Enter");
+  await expect(page).toHaveURL(url => url.pathname + url.search === report(primaryId));
+  const selected = page.locator(`#issue-${primaryId}`);
+  await expect(selected.getByRole("button", { name: "已定位此问题", exact: true })).toHaveAttribute("aria-pressed", "true");
+  await expect(page.locator(`#issue-${traitIssueId}`)).not.toBeVisible();
+  const trigger = primaryTrigger(page);
+  await trigger.click();
+  const dialog = page.getByRole("dialog", { name: "分析时原文" });
+  await expect(dialog.locator(".evidenceReaderMetadata")).toContainText("冻结版本 v1");
+  await expect(dialog.locator(".evidenceReaderMetadata")).toContainText("本次分析的冻结输入");
+  await expect(dialog.locator('[data-evidence-line="130"] p')).toHaveText(draftEvidence().text);
+  await expect(dialog.locator(".evidenceReaderLines")).toContainText("冻结V1第 129 行");
+  await expect(dialog).not.toContainText(draftEvidence(nextRunId).text);
+  // The existing inline reader may also read this same frozen issue upon entering the report.
+  expect(state.previews.length).toBeGreaterThan(0);
+  for (const url of state.previews) {
+    expect(url.pathname).toBe(`/api/v1/analysis-runs/${runId}/evidence-preview`);
+    expect(url.searchParams.get("kind")).toBe("issue");
+    expect(url.searchParams.get("item_id")).toBe(primaryId);
+    expect(url.searchParams.get("evidence_index")).toBe("0");
+  }
+  expect(documents(projectId)[0].version).toBe(2);
+  assertReadingOnly(state);
+  console.log("P90 baseline-only comparison: selected other issue and read its frozen v1 without writes");
 });
 
 test("剧情策划核对旧特征来源与两类待复核证据，阅读不会升级线索或模型提案", async ({ page }) => {
