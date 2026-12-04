@@ -349,7 +349,9 @@ export default function RevisionReview({
   const uploadAliveRef = useRef(true);
   const uploadControllerRef = useRef<AbortController | null>(null);
   const [starting, setStarting] = useState(false);
-  const [pendingRecheck, setPendingRecheck] = useState<{ key: string; body: string | null } | null>(null);
+  const [pendingRecheck, setPendingRecheck] = useState<{ key: string; body: string | null; hasSignature: boolean } | null>(null);
+  const [recheckPolicyRecovery, setRecheckPolicyRecovery] =
+    useState<{ context: string; hasSignature: boolean; reason: string } | null>(null);
   const [comparison, setComparison] = useState<ComparisonResponse | null>(null);
   const [comparisonUnavailable, setComparisonUnavailable] =
     useState<(RevisionComparisonIdentity & { message: string }) | null>(null);
@@ -365,6 +367,7 @@ export default function RevisionReview({
   const fileContext = `${projectId}:${baselineRun?.id || ""}`;
   const fileContextRef = useRef(fileContext);
   fileContextRef.current = fileContext;
+  const visiblePolicyRecovery = recheckPolicyRecovery?.context === fileContext ? recheckPolicyRecovery : null;
   const previousFileContext = useRef(fileContext);
   const generatedVisuals = useRef(new Set<string>());
   const recheckGuard = useRef(createMutationGuard());
@@ -441,6 +444,7 @@ export default function RevisionReview({
       uploadControllerRef.current?.abort();
       changeUpload(null);
       setUploading(false);
+      setRecheckPolicyRecovery(null);
     }
     if (route.step !== "upload" || contextChanged) {
       setFile(null);
@@ -768,16 +772,17 @@ export default function RevisionReview({
     if (!baselineRun || !baselineReady || (!inputsReady && !pendingRecheck) || !recheckGuard.current.tryBegin()) return;
     const deepReview = hasCharacterBaseline && characterReview === "available" &&
       new FormData(event.currentTarget).has("character_review_enabled");
+    let operation = pendingRecheck;
     try {
       setStarting(true);
       setProblem("");
+      setRecheckPolicyRecovery(null);
       setNotice(pendingRecheck ? "正在核对同一次复检提交…" : "正在核对当前选材…");
-      let operation = pendingRecheck;
       if (!operation) {
         const signature = route.inspection || impact.value?.recheck.input_signature
           ? await freshRecheckSignature(projectId, baselineRun.id, route.inspection, path => apiJson(path)) : null;
         if (!uploadAliveRef.current || fileContextRef.current !== fileContext) return;
-        operation = { key: createIdempotencyKey(), body: deepReview || signature ? JSON.stringify({
+        operation = { key: createIdempotencyKey(), hasSignature: Boolean(signature), body: deepReview || signature ? JSON.stringify({
           ...(deepReview ? { character_review_enabled: true } : {}),
           ...(signature ? { expected_input_signature: signature } : {}),
         }) : null };
@@ -805,6 +810,10 @@ export default function RevisionReview({
       if (error instanceof RecheckSelectionError) {
         setProblem(error.message);
         impact.refresh();
+      } else if (error instanceof ApiError && error.status === 409 &&
+        code === "recheck_rule_exception_policy_incompatible" && operation) {
+        setNotice("");
+        setRecheckPolicyRecovery({ context: fileContext, hasSignature: operation.hasSignature, reason: errorCopy(error) });
       } else if (code === "recheck_inputs_changed") {
         setPendingRecheck(null);
         setProblem("资料在核对后发生了变化，尚未创建复检。请重新核对当前版本与资料身份，再决定是否开始。");
@@ -1151,6 +1160,21 @@ export default function RevisionReview({
                     ? "沿用上次审查的角色基线，核对修订稿中的角色行为。勾选后将额外使用你的账户 API 额度，仅本次复检生效。"
                     : "在模型设置中配置账户模型后，即可使用角色深度审查。现在可以继续普通复检。"}</small>
                 </fieldset>
+              )}
+              {visiblePolicyRecovery && (
+                <div className="revisionNotice error">
+                  <div>
+                    <p role="alert"><strong>这次没有创建复检。</strong> {visiblePolicyRecovery.reason}</p>
+                    {visiblePolicyRecovery.hasSignature && <p>独立审查不会和原报告比较。请在审查准备页确认本次用稿。</p>}
+                  </div>
+                  {visiblePolicyRecovery.hasSignature ? (
+                    <div className="revisionRunLinks">
+                      <a href={workspacePath("check", projectId)}>前往准备独立审查</a>
+                    </div>
+                  ) : (
+                    <button type="button" onClick={impact.refresh} disabled={impact.loading}>重新核对本次用稿</button>
+                  )}
+                </div>
               )}
               <div className="revisionLaunch">
                 {pendingRecheck && !starting && <p role="status">提交结果尚待核对。安全重试沿用同一次操作、选材签名和深审选择，不自动换用新的资料；刷新页面不会恢复这次提交记录。</p>}
