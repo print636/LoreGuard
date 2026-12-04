@@ -1249,6 +1249,11 @@ export default function RevisionReview({
                     const issue = issueForItem(item);
                     const itemId = itemIdentifier(item, index);
                     const worldRuleFieldMatch = isWorldRuleFieldMatch(item);
+                    const baselineIssueId = item.baseline_issue?.id;
+                    const originalIssueHref = originalReport && safeComparison.baseline_run_id === originalReport.id &&
+                      typeof baselineIssueId === "string" && baselineIssueId.trim()
+                      ? reportHref(projectId, safeComparison.baseline_run_id, baselineIssueId)
+                      : null;
                     return <article id={`comparison-${itemId}`} key={`${item.outcome}:${itemId}`} className={item.outcome}>
                       <header>
                         <span>{worldRuleFieldMatch ? "同规则匹配 · 未确认同一次行为" : outcomeLabels[item.outcome] || "无法确认"}</span>
@@ -1260,7 +1265,12 @@ export default function RevisionReview({
                         <section><b>原报告证据</b>{item.baseline_issue?.evidence?.length ? item.baseline_issue.evidence.map((evidence, evidenceIndex) => <blockquote key={`before:${evidenceIndex}`}><b>{evidence.document_name}:{evidence.line_start}</b>{evidence.text}</blockquote>) : <p>原报告中没有对应问题。</p>}</section>
                         <section><b>复检证据</b>{item.target_issue?.evidence?.length ? item.target_issue.evidence.map((evidence, evidenceIndex) => <blockquote key={`after:${evidenceIndex}`}><b>{evidence.document_name}:{evidence.line_start}</b>{evidence.text}</blockquote>) : <p>{item.outcome === "no_longer_detected" ? "本次复检未再次检出；这不等同于机器确认问题已修复。" : "没有足够证据确认结果。"}</p>}</section>
                       </div>
-                      {item.target_issue && <a className="comparisonReportLink" href={reportHref(projectId, route.recheckRunId!, item.target_issue.id)}>在复检报告中打开</a>}
+                      {(originalIssueHref || item.target_issue) && (
+                        <div className="revisionRunLinks">
+                          {originalIssueHref && <a className="comparisonReportLink" href={originalIssueHref}>在原报告中打开</a>}
+                          {item.target_issue && <a className="comparisonReportLink" href={reportHref(projectId, route.recheckRunId!, item.target_issue.id)}>在复检报告中打开</a>}
+                        </div>
+                      )}
                     </article>;
                   })}
                 </div>
