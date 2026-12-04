@@ -16,6 +16,7 @@ const firstCandidate = "foundation-candidate-one";
 const secondCandidate = "foundation-candidate-two";
 const thirdCandidate = "foundation-candidate-three";
 const now = "2026-10-03T00:00:00Z";
+const incompatibleRecheck = "当前审查设置无法沿用基准报告的许可判定规则，不能与该基准复检。你可以按当前设置发起新的独立审查。";
 const root = `/api/v1/projects/${projectA}`;
 const characterRoot = `${root}/characters/${characterKey}`;
 const revisePath = `/app/projects/${projectA}/runs/${runId}/revise?step=upload&document=${chapterId}`;
@@ -33,8 +34,11 @@ function makeDocument(id: string, name: string, version = 1, projectId = project
       scope: { schema_version: 1, timeline_key: "main" }, scope_sha256: "c".repeat(64) } };
 }
 
-function baseline() {
-  return { id: runId, project_id: projectA, status: "completed", mode: "baseline_build", progress: 100,
+function baseline(mode: "baseline_build" | "draft_review" = "baseline_build") {
+  return { id: runId, project_id: projectA, status: "completed", mode, progress: 100,
+    ...(mode === "draft_review" ? { review_batch: {
+      mode, character_review_enabled: false, target_document_ids: [chapterId], background_document_ids: [profileId],
+    } } : {}),
     prompt_tokens: 0, completion_tokens: 0, estimated_cost_usd: 0, created_at: now, completed_at: now,
     input_snapshot_available: true,
     input_documents: [makeDocument(chapterId, "章节一.md"), makeDocument(profileId, "角色资料.md", 1, projectA, "character_profile")].map((item, ordinal) => ({
@@ -54,7 +58,7 @@ function fixture() {
     requiredAuth: false, invalidMappingReceipt: false,
     documentsUnavailable: false, delayedFulfilled: false,
     diffInputTruncated: false, signedImpact: false, signature: "a".repeat(64),
-    recheckMode: "changed" as "changed" | "unknown" | "reject",
+    recheckMode: "changed" as "changed" | "unknown" | "reject" | "policy-incompatible",
     rechecks: [] as Array<{ key: string; body: unknown }>,
     releaseDelayed: undefined as (() => void) | undefined,
     baselineHistoryPending: false, releaseBaselineHistory: undefined as (() => void) | undefined,
@@ -96,6 +100,7 @@ async function reply(route: Route, body: unknown, status = 200) {
 }
 
 async function mockApi(page: Page, state: Fixture) {
+  const baselineForState = () => baseline(state.recheckMode === "policy-incompatible" ? "draft_review" : "baseline_build");
   await page.route("**/api/v1/**", async (route) => {
     const request = route.request();
     const url = new URL(request.url());
@@ -116,7 +121,7 @@ async function mockApi(page: Page, state: Fixture) {
       return;
     }
     if (await fulfillLegacyMaterialImpact(route, [{ projectId: projectA, runId, changed: state.documents.some(item => item.active && item.name === "章节一.md" && item.version > 1) }])) return;
-    if (await fulfillLegacyRunCatalog(route, [{ projectId: projectA, runs: [baseline()] }, { projectId: projectB, runs: [] }])) return;
+    if (await fulfillLegacyRunCatalog(route, [{ projectId: projectA, runs: [baselineForState()] }, { projectId: projectB, runs: [] }])) return;
     let body: unknown;
     if (method === "GET" && endpoint === "/api/v1/auth/me") body = {
       mode: state.requiredAuth ? "required" : "anonymous", user: { id: "foundation-author", email: "qa@example.test", display_name: "作者" },
@@ -126,7 +131,7 @@ async function mockApi(page: Page, state: Fixture) {
     else if (method === "GET" && endpoint === "/api/v1/project-catalog") {
       const items = [
         { id: projectA, name: "原创修订工程", description: "普通作者恢复流程", created_at: now,
-          active_document_count: state.documents.filter((item) => item.active).length, latest_run: baseline() },
+          active_document_count: state.documents.filter((item) => item.active).length, latest_run: baselineForState() },
         { id: projectB, name: "另一个原创工程", description: "独立资料", created_at: now,
           active_document_count: 1, latest_run: null },
       ].filter((item) => !url.searchParams.get("project_id") || item.id === url.searchParams.get("project_id"));
@@ -156,10 +161,10 @@ async function mockApi(page: Page, state: Fixture) {
     else if (method === "GET" && endpoint === `/api/v1/projects/${projectB}/documents`) body = [makeDocument("second-project-document", "独立正文.md", 1, projectB)];
     else if (method === "GET" && endpoint === `${root}/analysis-runs`) {
       if (state.baselineHistoryPending) await new Promise<void>((resolve) => { state.releaseBaselineHistory = resolve; });
-      body = [baseline()];
+      body = [baselineForState()];
     }
     else if (method === "GET" && endpoint === `/api/v1/projects/${projectB}/analysis-runs`) body = [];
-    else if (method === "GET" && endpoint === `/api/v1/analysis-runs/${runId}`) body = baseline();
+    else if (method === "GET" && endpoint === `/api/v1/analysis-runs/${runId}`) body = baselineForState();
     else if (method === "GET" && endpoint.startsWith(`/api/v1/analysis-runs/${runId}/`)) {
       const tail = endpoint.split("/").at(-1);
       if (tail === "issues" || tail === "clarifications") body = [];
@@ -242,7 +247,9 @@ async function mockApi(page: Page, state: Fixture) {
     else if (state.signedImpact && method === "POST" && endpoint === `/api/v1/analysis-runs/${runId}/rechecks`) {
       state.rechecks.push({ key: request.headers()["idempotency-key"] ?? "", body: request.postDataJSON() });
       if (state.recheckMode === "unknown") { await route.abort("failed"); return; }
-      if (state.recheckMode === "changed") {
+      if (state.recheckMode === "policy-incompatible") {
+        await reply(route, { detail: { code: "recheck_rule_exception_policy_incompatible", message: incompatibleRecheck } }, 409);
+      } else if (state.recheckMode === "changed") {
         state.signature = "b".repeat(64);
         await reply(route, { detail: { code: "recheck_inputs_changed", message: "资料已变化，请重新核对。" } }, 409);
       } else await reply(route, { detail: { code: "controlled_recheck_rejection", message: "受控拒绝；没有创建分析。" } }, 422);
@@ -376,6 +383,72 @@ test("handoff 明确开始才携带当前签名，409重核且未知结果只重
   expect(state.rechecks.slice(1).every(value => value.key === original.key && JSON.stringify(value.body) === JSON.stringify(original.body))).toBe(true);
   expect(state.requests.filter(value => value.endsWith("/material-impact"))).toHaveLength(getCount);
   expectNoUnexpected(state);
+});
+
+test("带签复检被明确拒绝后，键盘可前往同项目准备独立审查并返回原报告", async ({ page }) => {
+  const state = fixture();
+  state.requiredAuth = true;
+  state.signedImpact = true;
+  state.recheckMode = "policy-incompatible";
+  state.documents[0].active = false;
+  const saved = makeDocument("policy-recovery-saved-v2", "章节一.md", 2);
+  state.documents.push(saved);
+  const review = `/app/projects/${projectA}/runs/${runId}/revise?step=run&saved=${saved.id}&saved_version=2&previous=${chapterId}&previous_version=1`;
+  const check = `/app/projects/${projectA}/check`;
+  const report = `/app/projects/${projectA}/runs/${runId}/report?category=all&status=all`;
+  const posts = () => state.requests.filter(request => request.startsWith("POST "));
+  await mockApi(page, state);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto(review);
+  const origin = new URL(page.url()).origin;
+
+  const start = page.getByRole("button", { name: "开始复检", exact: true });
+  await expect(start).toBeEnabled();
+  expect(posts()).toEqual([]);
+  await start.click();
+  const notice = page.getByRole("alert").filter({ hasText: incompatibleRecheck });
+  await expect(notice).toContainText("这次没有创建复检。");
+  await expect(page.getByText("独立审查不会和原报告比较。请在审查准备页确认本次用稿。", { exact: true })).toBeVisible();
+  expect(state.rechecks).toEqual([{ key: expect.any(String), body: { expected_input_signature: state.signature } }]);
+  expect(state.rechecks[0].key).not.toBe("");
+  expect(new URL(page.url()).searchParams.get("recheck")).toBeNull();
+  await expect(page.getByRole("button", { name: "安全重试同一复检", exact: true })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "重新核对本次用稿", exact: true })).toHaveCount(0);
+
+  const shortcut = page.getByRole("link", { name: "前往准备独立审查", exact: true });
+  await expect(shortcut).toHaveAttribute("href", check);
+  await shortcut.focus();
+  await expect(shortcut).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(page).toHaveURL(url => url.origin === origin && url.pathname + url.search + url.hash === check);
+
+  // The new stand-alone review has its own empty selection in this fixture.
+  // Readiness and this navigation must not cause any request to submit or preview.
+  const offeredDraft = page.getByRole("group", { name: "本次待审新稿", exact: true })
+    .getByRole("checkbox", { name: /章节一\.md.*v2/u });
+  await expect(offeredDraft).toBeVisible();
+  await expect(offeredDraft).not.toBeChecked();
+  await expect(page.getByRole("button", { name: "开始校验", exact: true })).toBeDisabled();
+  await expect(page.locator("main input[type=checkbox]:checked")).toHaveCount(0);
+  expect(posts()).toEqual([`POST /api/v1/analysis-runs/${runId}/rechecks`]);
+
+  await page.goBack();
+  await expect(page).toHaveURL(url => url.origin === origin && url.pathname + url.search + url.hash === review);
+  await expect(page.locator(".revisionHeader")).toHaveAttribute("data-baseline-run-id", runId);
+  await expect(page.locator(".revisionTarget")).toContainText("已选择核对 v2");
+  const baselineLink = page.getByRole("link", { name: "返回基线报告", exact: true });
+  await expect(baselineLink).toHaveAttribute("href", report);
+  await baselineLink.click();
+  await expect(page).toHaveURL(url => url.origin === origin && url.pathname + url.search + url.hash === report);
+  const frozen = page.locator(".reportFrozenInputs li").filter({ hasText: saved.name });
+  await expect(frozen).toHaveCount(1);
+  await expect(frozen.locator("small")).toHaveText("v1");
+  expect(posts()).toEqual([`POST /api/v1/analysis-runs/${runId}/rechecks`]);
+  expect(state.rechecks).toHaveLength(1);
+  expect(state.uploads).toEqual([]);
+  expectNoUnexpected(state);
+
+  console.log("P84 signed recheck 409 recovery: same-project keyboard navigation, no branch launch, baseline and v2 unchanged");
 });
 
 test("显式目标收据不符不能冒充保存成功，未知结果锁定文件和目标", async ({ page }) => {
