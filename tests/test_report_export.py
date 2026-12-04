@@ -195,3 +195,63 @@ def test_export_reports_empty_target_universe_separately_from_positive_judgments
     output = _character_export(stage)
     assert "本次没有可与新稿对照的角色设定" in output
     assert "项未发现冲突" not in output
+
+def _model_scope_report(diagnostics):
+    return render_markdown_report(
+        project_name="隔离场景",
+        run_id="model-scope",
+        completed_at=None,
+        input_documents=[],
+        issues=[],
+        latest_feedback={},
+        clarifications=[],
+        diagnostics=diagnostics,
+    )
+
+
+def test_export_scopes_unused_flag_to_main_extraction_only(capsys):
+    output = _model_scope_report({
+        "model": {"used": False, "partial_fallback": False},
+        "evidence_investigator": {"enabled": True, "outcome": "completed"},
+    })
+
+    assert "主抽取未标记为使用模型" in output
+    assert "规则预检覆盖有限" in output
+    assert "不能据此判断其他阶段是否调用模型" in output
+    assert "模型未参与；本次只完成有限预检" not in output
+    assert "证据调查阶段收到模型服务响应" not in output
+    with capsys.disabled():
+        print("P95 Markdown main-extraction boundary verified")
+
+
+def test_export_missing_or_invalid_model_flag_is_unknown_not_unused(capsys):
+    for model in (None, {}, {"used": None}, {"used": 0}, {"used": "false"}):
+        output = _model_scope_report({"model": model})
+        assert "主抽取模型执行状态未知" in output
+        assert "主抽取未标记为使用模型" not in output
+    with capsys.disabled():
+        print("P95 Markdown absent or invalid model flag remains unknown")
+
+def test_export_mentions_only_a_witnessed_investigator_response(capsys):
+    row = {"purpose": "investigator", "status": "success", "category": "success",
+           "attempt": 1, "http_status": 200}
+    usage = {"scope": "evidence_investigator", "completeness": "completed_calls",
+             "terminal_status": "completed", "logical_calls": 1, "provider_calls": [row]}
+    stage = {"enabled": True, "outcome": "degraded", "usage": usage}
+    model = {"used": False, "partial_fallback": False}
+    notice = "证据调查阶段收到模型服务响应；这不表示调查已完成、结果已采纳或覆盖全文。"
+
+    assert notice in _model_scope_report({"model": model, "evidence_investigator": stage})
+    for changes in ({"attempt": None}, {"attempt": True}, {"attempt": 0}, {"http_status": 503},
+                    {"http_status": "200"}, {"purpose": "evidence_review"},
+                    {"status": "failure"}, {"category": "tool_response_shape"}):
+        altered = {**usage, "provider_calls": [{**row, **changes}]}
+        assert notice not in _model_scope_report({"model": model, "evidence_investigator": {**stage, "usage": altered}})
+    for changes in ({"scope": "extract"}, {"logical_calls": True}, {"logical_calls": 2},
+                    {"terminal_status": "running"}, {"completeness": "partial"}):
+        assert notice not in _model_scope_report({"model": model, "evidence_investigator": {**stage, "usage": {**usage, **changes}}})
+    for outcome in ("skipped", None, "unknown"):
+        assert notice not in _model_scope_report({"model": model, "evidence_investigator": {**stage, "outcome": outcome}})
+    assert notice not in _model_scope_report({"model": model, "issue_evidence_review": stage})
+    with capsys.disabled():
+        print("P95 Markdown investigator response evidence guards verified")

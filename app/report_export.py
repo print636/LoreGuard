@@ -82,13 +82,14 @@ def _evidence_lines(evidence: Sequence[Mapping[str, Any]],
 
 def _model_note(diagnostics: Mapping[str, Any] | None) -> str:
     model = diagnostics.get("model") if isinstance(diagnostics, Mapping) else None
-    if not isinstance(model, Mapping):
-        return "模型执行状态未知；请在网页运行审计中核对覆盖情况。"
-    if model.get("partial_fallback") is True:
-        return "模型部分结果已降级；已列出的问题仍可核对，未列出的问题不能视为不存在。"
-    if model.get("used") is True:
-        return "模型已参与；本报告不保证发现全部问题。"
-    return "模型未参与；本次只完成有限预检。"
+    if isinstance(model, Mapping):
+        if model.get("partial_fallback") is True:
+            return "模型部分结果已降级；已列出的问题仍可核对，未列出的问题不能视为不存在。"
+        if model.get("used") is True:
+            return "模型已参与；本报告不保证发现全部问题。"
+        if model.get("used") is False:
+            return "主抽取未标记为使用模型；规则预检覆盖有限，不能据此判断其他阶段是否调用模型。"
+    return "主抽取模型执行状态未知；请在网页运行审计中核对覆盖情况。"
 
 
 def _character_review_note(diagnostics: Mapping[str, Any] | None) -> str:
@@ -123,6 +124,48 @@ def _character_review_note(diagnostics: Mapping[str, Any] | None) -> str:
 
 def _valid_count(value: object) -> bool:
     return type(value) is int and 0 <= value <= 2**53 - 1
+
+
+def _investigator_response_note(diagnostics: Mapping[str, Any] | None) -> list[str]:
+    stage = diagnostics.get("evidence_investigator") if isinstance(diagnostics, Mapping) else None
+    if (
+        not isinstance(stage, Mapping)
+        or stage.get("enabled") is not True
+        or stage.get("outcome") not in ("completed", "degraded")
+    ):
+        return []
+    usage = stage.get("usage")
+    if (
+        not isinstance(usage, Mapping)
+        or usage.get("scope") != "evidence_investigator"
+        or usage.get("completeness") != "completed_calls"
+        or usage.get("terminal_status") != "completed"
+    ):
+        return []
+    count, calls = usage.get("logical_calls"), usage.get("provider_calls")
+    # The producer retains at most 64 rows. Do not treat a truncated ledger as exact.
+    if type(count) is not int or not 1 <= count <= 64 or type(calls) is not list or len(calls) != count:
+        return []
+    if any(
+        not isinstance(row, Mapping)
+        or row.get("purpose") != "investigator"
+        or row.get("status") not in ("success", "failure")
+        or type(row.get("category")) is not str
+        or not row["category"]
+        for row in calls
+    ):
+        return []
+    for row in calls:
+        attempt, status = row.get("attempt"), row.get("http_status")
+        if (
+            row["status"] == "success"
+            and row["category"] == "success"
+            and _valid_count(attempt) and attempt > 0
+            and type(status) is int and 200 <= status < 300
+        ):
+            # Transport response is not a verdict, accepted tool result, or coverage.
+            return ["证据调查阶段收到模型服务响应；这不表示调查已完成、结果已采纳或覆盖全文。"]
+    return []
 
 
 def _stage_supports_target_counts(stage: Mapping[str, Any]) -> bool:
@@ -234,6 +277,7 @@ def render_markdown_report(
         "## 结果边界",
         "",
         _model_note(diagnostics),
+        *_investigator_response_note(diagnostics),
         _character_review_note(diagnostics),
         _target_assessment_note(diagnostics),
         "报告只列出本次运行发现且带原文证据的结果；0 条问题不代表故事绝对无误。",
