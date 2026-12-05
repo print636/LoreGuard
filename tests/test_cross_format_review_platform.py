@@ -44,14 +44,24 @@ from tests.test_review_batch import _document, _project
 def cross_format_api(tmp_path, monkeypatch):
     database = tmp_path.resolve() / "cross-format-platform.sqlite3"
     url = URL.create("sqlite+pysqlite", database=str(database))
-    settings = Settings.model_construct(
+    # Match the Local Pro opt-in contract without mutating the shared class.
+    # Supporting a per-run choice does not enable character review.
+    base_opt_in = Settings.character_review_requires_opt_in
+
+    class PerRunChoiceSettings(Settings):
+        character_review_requires_opt_in = True
+
+    settings = PerRunChoiceSettings.model_construct(
         database_url=str(url), deployment_environment="local", auth_mode="anonymous",
         openai_api_key="", embedding_api_key="", use_celery=False,
         local_model_gateway_enabled=False, enable_model_extraction=False,
         enable_embeddings=False, enable_review_agent=False,
-        enable_character_consistency=False, character_review_requires_opt_in=True,
+        enable_character_consistency=False,
         enable_evidence_investigator=False, enable_issue_evidence_review=False,
     )
+    assert settings.character_review_requires_opt_in is True
+    assert settings.enable_character_consistency is False
+    assert Settings.character_review_requires_opt_in is base_opt_in
     attempts, dispatched = [], []
 
     def no_outbound(*_args, **_kwargs):
