@@ -122,7 +122,17 @@ from .story_samples import (
     foggy_ferry_file,
     foggy_ferry_info,
 )
-from .review_input_plan import build_review_input_plan, structured_input_preflights
+from .review_input_format import (
+    REVIEW_FORMAT_INCOMPATIBLE, REVIEW_FORMAT_MEMBER_LIMIT_EXCEEDED, ReviewFormatPlan,
+    ReviewInputFormatUnavailable, add_document_review_format,
+    has_unexecutable_review_format, load_run_review_format,
+    require_ordinary_review_format,
+)
+from .review_input_plan import (
+    build_explicit_format_review_input_plan,
+    build_review_input_plan,
+    structured_input_preflights,
+)
 from .report_evidence_preview import (
     HABIT_SCOPE_REFS_KEY,
     EvidencePreviewKind,
@@ -3486,10 +3496,14 @@ def create_text_document(
             narrative_context=payload.narrative_context,
             version=version,
         )
+        metadata = import_metadata(filename=payload.name, logical_name=logical_name,
+                                   replaces_document_id=payload.replace_document_id,
+                                   replaces_document_version=target_version)
         row = DocumentRow(project_id=project_id, name=logical_name, content=payload.content, version=version)
         try:
             db.add(row)
             db.flush()
+            add_document_review_format(db, row, uploaded_format=metadata["uploaded_format"])
             db.add(
                 DocumentContextRow(
                     document_id=row.id,
@@ -3515,9 +3529,6 @@ def create_text_document(
                     "message": "同名文档版本正在被更新，请刷新后重试",
                 },
             ) from None
-        metadata = import_metadata(filename=payload.name, logical_name=logical_name,
-                                   replaces_document_id=payload.replace_document_id,
-                                   replaces_document_version=target_version)
         return {**serialize_document(row, db=db), "superseded_document_ids": superseded,
                 **upload_response_fields(metadata, source="current_request")}
 
@@ -3760,6 +3771,7 @@ async def upload_document(
         try:
             db.add(row)
             db.flush()
+            add_document_review_format(db, row, uploaded_format=metadata["uploaded_format"])
             db.add(
                 DocumentContextRow(
                     document_id=row.id,
@@ -6348,18 +6360,57 @@ def _review_input_plan_changed() -> HTTPException:
     })
 
 
+def _review_format_request_error(exc: ReviewInputFormatUnavailable) -> HTTPException:
+    if str(exc) == REVIEW_FORMAT_MEMBER_LIMIT_EXCEEDED:
+        return HTTPException(409, detail={
+            "code": "review_format_member_limit_exceeded",
+            "message": REVIEW_FORMAT_MEMBER_LIMIT_EXCEEDED,
+        })
+    if str(exc) == REVIEW_FORMAT_INCOMPATIBLE:
+        return HTTPException(409, detail={
+            "code": "review_format_policy_incompatible",
+            "message": REVIEW_FORMAT_INCOMPATIBLE,
+        })
+    return HTTPException(409, detail={
+        "code": "review_format_proof_unavailable",
+        "message": "本次用稿的实际格式或冻结版本无法核验，请先重新核对选材。",
+    })
+
+
 def _resolve_review_input_plan(
     db, project_id: str, request: AnalysisRunIntentIn, *, expected_signature: str | None = None,
 ) -> tuple[list[DocumentRow], dict[str, str], dict, dict]:
+    """Legacy internal signature helper for existing frozen/compatibility callers."""
+    documents, roles, coverage, plan, _ = _resolve_review_input_plan_with_format(
+        db, project_id, request, expected_signature=expected_signature, allow_format_plan=False,
+    )
+    return documents, roles, coverage, plan
+
+
+def _resolve_review_input_plan_with_format(
+    db, project_id: str, request: AnalysisRunIntentIn, *, expected_signature: str | None = None,
+    allow_format_plan: bool = True,
+) -> tuple[list[DocumentRow], dict[str, str], dict, dict, ReviewFormatPlan | None]:
     selected_contexts: dict[str, dict] = {}
     try:
         documents, roles, coverage = _review_batch_selection(
             db, project_id=project_id, payload=request, selected_contexts_out=selected_contexts,
         )
-        plan = build_review_input_plan(
-            db, project_id=project_id, documents=documents, batch_roles=roles,
-            coverage=coverage, narrative_contexts=selected_contexts,
-        )
+        format_plan = None
+        if allow_format_plan:
+            plan, format_plan = build_explicit_format_review_input_plan(
+                db, project_id=project_id, documents=documents, batch_roles=roles,
+                coverage=coverage, narrative_contexts=selected_contexts,
+            )
+            if format_plan is not None:
+                require_ordinary_review_format(
+                    settings, batch_mode=request.mode, coverage=coverage,
+                )
+        else:
+            plan = build_review_input_plan(
+                db, project_id=project_id, documents=documents, batch_roles=roles,
+                coverage=coverage, narrative_contexts=selected_contexts,
+            )
     except HTTPException as exc:
         if expected_signature is not None and exc.status_code in (400, 404, 409):
             raise _review_input_plan_changed() from None
@@ -6371,6 +6422,8 @@ def _resolve_review_input_plan(
             "code": "character_profile_snapshot_limit_exceeded",
             "message": "已确认角色档案数量超过单次分析上限",
         }) from None
+    except ReviewInputFormatUnavailable as exc:
+        raise _review_format_request_error(exc) from None
     except ValueError:
         if expected_signature is not None:
             raise _review_input_plan_changed() from None
@@ -6380,7 +6433,7 @@ def _resolve_review_input_plan(
         }) from None
     if expected_signature is not None and plan["plan_signature"] != expected_signature:
         raise _review_input_plan_changed()
-    return documents, roles, coverage, plan
+    return documents, roles, coverage, plan, format_plan
 
 
 @app.post("/api/v1/projects/{project_id}/analysis-runs/input-plan")
@@ -6406,11 +6459,15 @@ def preview_review_input_plan(
             ).with_for_update(read=True))
             if project is None:
                 raise HTTPException(404, "项目不存在")
-            documents, batch_roles, coverage, plan = _resolve_review_input_plan(db, project_id, payload)
+            documents, batch_roles, coverage, plan, format_plan = _resolve_review_input_plan_with_format(
+                db, project_id, payload,
+            )
             if coverage.get("character_review_enabled") is not True:
                 # These advisories are not part of the signed plan and are never
                 # evaluated by the submission/recheck paths.
-                targets, backgrounds = structured_input_preflights(documents, batch_roles, plan)
+                targets, backgrounds = structured_input_preflights(
+                    documents, batch_roles, plan, format_plan=format_plan,
+                )
                 plan["structured_input_preflight"] = targets
                 plan["structured_background_preflight"] = backgrounds
             return plan
@@ -6457,12 +6514,13 @@ def start_analysis(
                 expected_review_plan_signature=expected_signature,
             )
             return _accepted_run_payload(db, existing, created=False)
+        review_format_plan = None
         if expected_signature is None:
             documents, batch_roles, coverage = _review_batch_selection(
                 db, project_id=project_id, payload=request,
             )
         else:
-            documents, batch_roles, coverage, _ = _resolve_review_input_plan(
+            documents, batch_roles, coverage, _, review_format_plan = _resolve_review_input_plan_with_format(
                 db, project_id, request, expected_signature=expected_signature,
             )
             coverage["expected_review_plan_signature"] = expected_signature
@@ -6506,8 +6564,12 @@ def start_analysis(
                     created_run,
                     list(documents),
                     batch_roles=batch_roles,
+                    review_format_plan=review_format_plan,
                 ),
             )
+        except ReviewInputFormatUnavailable as exc:
+            db.rollback()
+            raise _review_format_request_error(exc) from None
         except CharacterTraitSnapshotLimitExceeded:
             db.rollback()
             raise HTTPException(
@@ -6684,6 +6746,16 @@ def retry_run(
             return _accepted_run_payload(db, existing, created=False)
         if old.status not in {"failed", "cancelled"}:
             raise HTTPException(409, "仅失败或已取消任务可以重试")
+        try:
+            frozen_review_format = load_run_review_format(db, old)
+            if frozen_review_format is not None:
+                require_ordinary_review_format(
+                    settings,
+                    batch_mode=old.batch_mode or "full_review",
+                    coverage=old.batch_coverage,
+                )
+        except ReviewInputFormatUnavailable as exc:
+            raise _review_format_request_error(exc) from None
         snapshot_count = db.scalar(
             select(func.count())
             .select_from(AnalysisRunInputRow)
@@ -6713,12 +6785,15 @@ def retry_run(
         bind_account_provider_to_run(
             db, row, user_id=context.user_id, base_settings=settings
         )
-        row, created = _create_run_or_load_winner(
-            db,
-            row,
-            idempotency_key,
-            lambda created_run: copy_run_inputs(db, old.id, created_run),
-        )
+        try:
+            row, created = _create_run_or_load_winner(
+                db,
+                row,
+                idempotency_key,
+                lambda created_run: copy_run_inputs(db, old.id, created_run),
+            )
+        except ReviewInputFormatUnavailable as exc:
+            raise _review_format_request_error(exc) from None
         _require_idempotency_operation(
             db, row, retried_from_run_id=run_id
         )
@@ -6833,6 +6908,29 @@ def get_material_impact(
         run = _run_in_workspace(db, run_id, context.workspace_id)
         if run is None:
             raise HTTPException(404, "分析任务不存在")
+        if has_unexecutable_review_format(db, run):
+            # The legacy impact/recheck selector cannot compare an input with
+            # a new frozen interpretation (or an orphaned proof). Do not
+            # advertise a source signature, changed-input verdict, or usable
+            # comparison while that policy is unsupported here.
+            return material_impact(
+                db,
+                run,
+                selected=None,
+                batch_roles={},
+                recheck={
+                    "inputs_changed": None,
+                    "can_prepare": False,
+                    "reason": "recheck_review_format_incompatible",
+                    "input_signature": None,
+                },
+                comparison_status="unavailable",
+                traits_changed=None,
+                offset=offset,
+                limit=limit,
+                issue_offset=issue_offset,
+                issue_limit=issue_limit,
+            )
         selected, roles, changed, traits_changed = None, {}, None, None
         input_signature = None
         reason, comparison = None, "complete"
@@ -6919,6 +7017,11 @@ def start_recheck(
             }
         if baseline.status != "completed":
             raise HTTPException(409, "只有已完成的分析任务可以作为复检基准")
+        if has_unexecutable_review_format(db, baseline):
+            raise HTTPException(409, detail={
+                "code": "recheck_review_format_incompatible",
+                "message": "该基准任务的冻结用稿解释方式暂不能安全复检。",
+            })
         locked_project = db.scalar(
             select(ProjectRow)
             .where(

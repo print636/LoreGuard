@@ -220,6 +220,14 @@ class DocumentRow(Base):
     name: Mapped[str] = mapped_column(String(255))
     content: Mapped[str] = mapped_column(Text)
     version: Mapped[int] = mapped_column(Integer, default=1)
+    review_format_version: Mapped[int | None] = mapped_column(
+        Integer,
+        CheckConstraint(
+            "review_format_version IS NULL OR review_format_version = 1",
+            name="ck_documents_review_format_version",
+        ),
+        nullable=True,
+    )
     active: Mapped[bool] = mapped_column(Boolean, default=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utc_now_naive)
 
@@ -242,6 +250,31 @@ Index(
     sqlite_where=DocumentRow.active.is_(True),
     postgresql_where=DocumentRow.active.is_(True),
 )
+
+
+class DocumentRevisionReviewFormatRow(Base):
+    """Server-owned parse mode for a known document revision, not an upload receipt."""
+
+    __tablename__ = "document_revision_review_formats"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["project_id", "document_id"], ["documents.project_id", "documents.id"],
+            name="fk_document_revision_review_format_document", ondelete="CASCADE",
+        ),
+        CheckConstraint("document_version > 0", name="ck_document_revision_review_format_version"),
+        CheckConstraint(
+            "length(content_sha256) = 64", name="ck_document_revision_review_format_content_hash",
+        ),
+        CheckConstraint(
+            "interpretation_kind IN ('json_directives', 'plain_text')",
+            name="ck_document_revision_review_format_kind",
+        ),
+    )
+    document_id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    project_id: Mapped[str] = mapped_column(String(36), nullable=False)
+    document_version: Mapped[int] = mapped_column(Integer, nullable=False)
+    content_sha256: Mapped[str] = mapped_column(String(64), nullable=False)
+    interpretation_kind: Mapped[str] = mapped_column(String(24), nullable=False)
 
 
 class DocumentUploadReceiptRow(Base):
@@ -442,6 +475,26 @@ class AnalysisRunInputRow(Base):
     content: Mapped[str] = mapped_column(Text)
     content_sha256: Mapped[str] = mapped_column(String(64))
     ordinal: Mapped[int] = mapped_column(Integer)
+
+
+class AnalysisRunInputReviewFormatRow(Base):
+    """Parse mode frozen with one run input; never resolved through live documents."""
+
+    __tablename__ = "analysis_run_input_review_formats"
+    __table_args__ = (
+        CheckConstraint(
+            "interpretation_kind IN ('json_directives', 'plain_text', 'legacy_name')",
+            name="ck_analysis_run_input_review_format_kind",
+        ),
+        CheckConstraint(
+            "length(binding_sha256) = 64", name="ck_analysis_run_input_review_format_binding_hash",
+        ),
+    )
+    input_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("analysis_run_inputs.id", ondelete="CASCADE"), primary_key=True,
+    )
+    interpretation_kind: Mapped[str] = mapped_column(String(24), nullable=False)
+    binding_sha256: Mapped[str] = mapped_column(String(64), nullable=False)
 
 
 class AnalysisRunInputContextRow(Base):

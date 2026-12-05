@@ -73,6 +73,7 @@ export function recheckReason(reason: string | null | undefined): string {
     no_document_changes: "当前可用于复检的输入与原报告相同。其他未纳入资料是否适用于下一次审查，请以准备审查中的用稿清单为准。",
     run_not_completed: "原任务未完成，不能作为复检起点。可从审查页准备新任务。",
     snapshot_unavailable: "原报告冻结输入不完整，暂不能据此复检。",
+    recheck_review_format_incompatible: "原报告的跨格式用稿暂不能按相同方式复检；未判断稿件有变化。可重新核对用稿，发起独立审查。",
     logical_target_missing: "原目标文稿没有明确接续版本，请先核对资料。",
     missing_draft_review_targets: "原目标文稿没有明确接续版本，请先核对资料。",
     no_documents: "尚无可用于复检的资料。",
@@ -109,6 +110,7 @@ export function sourceContext(source: MaterialSource | null): string {
     role, publication, `故事范围：${source.story_scope || "未记录"}`].filter(Boolean).join(" · ");
 }
 export function impactHeadline(value: MaterialImpact): string {
+  if (value.recheck.reason === "recheck_review_format_incompatible") return "原报告暂不能按相同方式复检";
   if (value.comparison_status === "unavailable") return "暂时无法核对这份报告的资料变化";
   if (value.recheck.inputs_changed === true) return "这份报告的审查输入已有变化";
   if (value.summary.changed_sources || value.summary.not_included_sources) return "有资料变化，尚未纳入这份报告";

@@ -2,12 +2,14 @@ import { useLayoutEffect, useRef, useState } from "react";
 import { ApiError, apiJson } from "../../api/client";
 import type { AnalysisRunRequest, GuidedDocument } from "./guidedReview";
 import type { InputPlanState } from "./ReviewInputPlanPanel";
-import { isReviewInputPlanMismatch, normalizeReviewInputPlan, reviewInputPlanErrorCode, reviewInputPlanPath } from "./reviewInputPlan";
+import { isReviewInputPlanMismatch, normalizeReviewInputPlan, reviewFormatPlanErrorMessage, reviewInputPlanErrorCode, reviewInputPlanPath } from "./reviewInputPlan";
 
 const changedText = "资料已变化，本次没有启动。请重新核对用稿。";
 
 export function planFailure(error: unknown): { status: "changed" | "failed"; message: string } {
   const code = error instanceof ApiError ? reviewInputPlanErrorCode(error.detail) : null;
+  const formatMessage = reviewFormatPlanErrorMessage(code);
+  if (formatMessage) return { status: "changed", message: formatMessage };
   if (isReviewInputPlanMismatch(error) || (error instanceof ApiError && error.status === 404) || code === "review_input_plan_changed") {
     return { status: "changed", message: changedText };
   }

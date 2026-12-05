@@ -25,6 +25,17 @@ def _source(meta):
 
 def material_impact(db, run, *, selected, batch_roles, recheck, comparison_status,
                     traits_changed, offset, limit, issue_offset, issue_limit):
+    if recheck.get("reason") == "recheck_review_format_incompatible":
+        # No same-policy comparison exists. Do not query live drafts or count
+        # an unavailable source as an edited manuscript.
+        return dict(
+            schema_version="material-change-impact-v1", run_id=run.id, project_id=run.project_id,
+            comparison_status="unavailable", semantic_impact_complete=False, confirmed_traits_auto_invalidated=False,
+            confirmed_traits_changed=None, recheck=recheck,
+            summary=dict(changed_sources=0, added_sources=0, not_included_sources=0,
+                         affected_issues=0, unresolved_evidence=0, unresolved_sources=0),
+            sources=_page([], offset, limit), affected_issues=_page([], issue_offset, issue_limit),
+        )
     inputs = db.scalars(select(AnalysisRunInputRow).where(
         AnalysisRunInputRow.run_id == run.id).order_by(AnalysisRunInputRow.ordinal)).all()
     metadata = {m["document_id"]: m for m in run_input_metadata(db, run.id)} if comparison_status == "complete" else {}

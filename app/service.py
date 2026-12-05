@@ -139,7 +139,10 @@ from .issue_evidence_review import (
     IssueEvidenceReviewer,
     failed_issue_evidence_review,
 )
-from .parser import STRUCTURED_INPUT_EXCLUSIONS_KEY, unparsed_structured_document
+from .explicit_json_fact_review import (
+    JsonFactAnchor, UnsupportedJsonFact, prepare_affected_json_fact, project_json_fact_review,
+)
+from .parser import STRUCTURED_INPUT_EXCLUSIONS_KEY, review_input_is_json, unparsed_structured_document
 from .pipeline import AnalysisPipeline, DocumentInput, build_result_provenance
 from .provider import OpenAICompatibleProvider
 from .narrative_context import (
@@ -148,6 +151,19 @@ from .narrative_context import (
     latest_context_revisions,
     narrative_context_semantic_sha256,
     payload_sha256,
+)
+from .review_input_format import (
+    REVIEW_FORMAT_INCOMPATIBLE,
+    REVIEW_FORMAT_JSON_UNLOCATABLE,
+    REVIEW_FORMAT_NOT_ACTIVE,
+    REVIEW_FORMAT_PROOF_UNAVAILABLE,
+    ReviewFormatPlan,
+    ReviewInputFormatUnavailable,
+    has_frozen_review_format,
+    load_run_review_format_inputs,
+    read_frozen_review_format,
+    require_ordinary_review_format,
+    write_frozen_review_format,
 )
 from .runtime_provenance import safe_runtime_provenance
 from .execution_timing import (
@@ -245,6 +261,11 @@ def safe_persisted_analysis_error(value: object) -> str | None:
         return ANALYSIS_TIMEOUT_ERROR
     if message == NO_REVIEWABLE_STRUCTURED_INPUT_ERROR:
         return NO_REVIEWABLE_STRUCTURED_INPUT_ERROR
+    if message in {
+        REVIEW_FORMAT_INCOMPATIBLE, REVIEW_FORMAT_NOT_ACTIVE, REVIEW_FORMAT_JSON_UNLOCATABLE,
+        REVIEW_FORMAT_PROOF_UNAVAILABLE,
+    }:
+        return message
     return INTERNAL_ANALYSIS_ERROR
 
 
@@ -1688,8 +1709,11 @@ def capture_run_inputs(
     documents: list[DocumentRow],
     *,
     batch_roles: dict[str, str] | None = None,
+    review_format_plan: ReviewFormatPlan | None = None,
 ) -> list[AnalysisRunInputRow]:
     """Freeze current document bodies in the caller's creation transaction."""
+    if has_frozen_review_format(run.batch_coverage):
+        raise ReviewInputFormatUnavailable("冻结用稿的解释方式不能在创建前指定。")
     resolved_batch_roles = batch_roles or {}
     invalid_roles = set(resolved_batch_roles.values()) - {"target", "background"}
     unknown_documents = set(resolved_batch_roles) - {
@@ -1734,10 +1758,38 @@ def capture_run_inputs(
     narrative_contexts = _snapshot_narrative_contexts(
         db, snapshots, documents, document_contexts
     )
+    if review_format_plan is not None:
+        # The internal plan is not a trusted signature by itself. Rebuild the
+        # complete material (including ordinary intent and confirmed inputs)
+        # inside the same transaction, using the exact frozen context payloads.
+        from .review_input_plan import build_explicit_format_review_input_plan
+
+        _, current_plan = build_explicit_format_review_input_plan(
+            db, project_id=run.project_id, documents=documents, coverage=run.batch_coverage,
+            batch_roles=resolved_batch_roles,
+            narrative_contexts={doc.id: payload for doc, payload in zip(documents, narrative_contexts, strict=True)},
+        )
+        if current_plan != review_format_plan:
+            raise ReviewInputFormatUnavailable("已核对的用稿格式或范围已经变化，请重新核对。")
+        _store_review_format_inputs(db, run, snapshots, review_format_plan)
     _capture_confirmed_traits(db, run, narrative_contexts)
     db.add(AnalysisRunExecutionRow(run_id=run.id))
     run.input_chars = sum(len(row.content) for row in snapshots)
     return snapshots
+
+
+def _store_review_format_inputs(db, run, snapshots, plan, *, copying=False) -> None:
+    # SQL queries verify the rows we actually froze, not a reconstruction from
+    # mutable content after commit. This is only used for the dormant contract.
+    db.flush()
+    ids = [row.id for row in snapshots]
+    contexts = {row.input_id: row for row in db.scalars(select(AnalysisRunInputContextRow).where(
+        AnalysisRunInputContextRow.input_id.in_(ids)
+    ))}
+    narratives = {row.input_id: row for row in db.scalars(select(AnalysisRunInputNarrativeContextRow).where(
+        AnalysisRunInputNarrativeContextRow.input_id.in_(ids)
+    ))}
+    write_frozen_review_format(db, run, snapshots, contexts, narratives, plan, copying=copying)
 
 
 def copy_run_inputs(
@@ -1769,6 +1821,12 @@ def copy_run_inputs(
             )
         ).all()
     }
+    source_run = db.get(AnalysisRunRow, source_run_id)
+    if source_run is None or source_run.project_id != target_run.project_id or source_run.id == target_run.id:
+        raise ReviewInputFormatUnavailable("不能复制另一任务身份下的冻结用稿。")
+    format_plan = read_frozen_review_format(db, source_run, source, source_context, source_narrative_context)
+    if format_plan is None and has_frozen_review_format(target_run.batch_coverage):
+        raise ReviewInputFormatUnavailable("旧任务不能在重试时更换用稿解释方式。")
     copied: list[AnalysisRunInputRow] = []
     for row in source:
         snapshot = AnalysisRunInputRow(
@@ -1825,6 +1883,8 @@ def copy_run_inputs(
                     payload_sha256=payload_sha256(payload),
                 )
             )
+    if format_plan is not None:
+        _store_review_format_inputs(db, target_run, copied, format_plan, copying=True)
     source_traits = list(
         db.scalars(
             select(AnalysisRunCharacterTraitInputRow)
@@ -3041,13 +3101,21 @@ def _batch_target_document_ids(input_metadata: list[dict]) -> frozenset[str]:
 
 def _partition_structured_review_inputs(
     documents: list[DocumentInput], input_metadata: list[dict],
+    *, interpretation_by_id: dict[str, str] | None = None,
 ) -> tuple[list[DocumentInput], list[dict], list[dict]]:
     """Partition the verified frozen projection, never the persisted snapshot."""
     review_documents, review_metadata, exclusions = [], [], []
     for document, metadata in zip(documents, input_metadata, strict=True):
         if (document.id, document.name) != (metadata["document_id"], metadata["document_name"]):
             raise RuntimeError(CORRUPT_SNAPSHOT_ERROR)
-        if unparsed := unparsed_structured_document(document.name, document.content):
+        kind = (interpretation_by_id or {}).get(document.id)
+        try:
+            unparsed = unparsed_structured_document(document.name, document.content, interpretation_kind=kind)
+        except (ValueError, RecursionError):
+            if kind is not None:
+                raise ReviewInputFormatUnavailable(REVIEW_FORMAT_JSON_UNLOCATABLE) from None
+            raise
+        if unparsed is not None:
             exclusions.append({
                 "document_id": document.id,
                 "document_name": document.name,
@@ -3619,6 +3687,8 @@ def execute_analysis(
     previous_usage: dict | None = None
     execution_deadline = None
     completed_pipeline_usage = None
+    format_plan = None
+    structured_exclusions = []
 
     def checkpoint():
         # Ownership/cancellation retain precedence over the timing failure.
@@ -3629,13 +3699,28 @@ def execute_analysis(
     try:
         checkpoint()
         with SessionLocal() as db:
-            frozen_documents, frozen_metadata = _load_verified_snapshot(db, run_id)
             run = db.get(AnalysisRunRow, run_id)
             if run is None:
                 raise ValueError("analysis run is unavailable")
-            documents, input_metadata, structured_exclusions = _partition_structured_review_inputs(
-                frozen_documents, frozen_metadata,
+            # Validate every frozen member and the current stage configuration
+            # before projecting exclusions, resolving a provider or dispatching.
+            format_plan, format_sources = load_run_review_format_inputs(db, run)
+            base_settings = get_settings()
+            if format_plan is not None:
+                require_ordinary_review_format(base_settings, batch_mode=run.batch_mode, coverage=run.batch_coverage)
+            frozen_documents, frozen_metadata = _load_verified_snapshot(db, run_id)
+            verified_modes = (
+                {member.document_id: member.interpretation_kind for member in format_plan.members}
+                if format_plan else {}
             )
+            if format_plan is not None:
+                documents, input_metadata, structured_exclusions = _partition_structured_review_inputs(
+                    frozen_documents, frozen_metadata, interpretation_by_id=verified_modes,
+                )
+            else:
+                documents, input_metadata, structured_exclusions = _partition_structured_review_inputs(
+                    frozen_documents, frozen_metadata,
+                )
             excluded_ids = frozenset(row["document_id"] for row in structured_exclusions)
             if structured_exclusions and not _has_reviewable_structured_inputs(
                 run.batch_mode or "full_review", input_metadata,
@@ -3654,9 +3739,44 @@ def execute_analysis(
                     checkpoint()
                     raise WorkerLeaseLost("structured input failure could not be finalized")
                 return
-            provider_runtime = runtime_for_analysis_run(
-                db, run, base_settings=get_settings()
-            )
+            semantic_documents = documents
+            anchors: dict[str, JsonFactAnchor] = {}
+            format_input_ids = tuple(row.id for row in format_sources)
+            if format_plan is not None:
+                snapshots = {row.document_id: row for row in format_sources}
+                semantic_documents = []
+                for document in documents:
+                    checkpoint()
+                    kind = verified_modes.get(document.id)
+                    if kind is None:
+                        raise ReviewInputFormatUnavailable(REVIEW_FORMAT_PROOF_UNAVAILABLE)
+                    # In this new contract every JSON member needs readable
+                    # physical evidence, not just the suffix mismatch that
+                    # selected the contract. Legacy format guesses cannot
+                    # supply that proof (the known bad-item rule still runs).
+                    if kind == "legacy_name" and review_input_is_json(document.name, kind):
+                        raise ReviewInputFormatUnavailable(REVIEW_FORMAT_JSON_UNLOCATABLE)
+                    if kind == "json_directives":
+                        raw = snapshots.get(document.id)
+                        if raw is None:
+                            raise ReviewInputFormatUnavailable(REVIEW_FORMAT_PROOF_UNAVAILABLE)
+                        try:
+                            view, anchors[document.id] = prepare_affected_json_fact(
+                                document, input_id=raw.id, run_id=run.id, project_id=run.project_id,
+                                document_version=raw.document_version, content_sha256=raw.content_sha256,
+                            )
+                        except UnsupportedJsonFact:
+                            raise ReviewInputFormatUnavailable(REVIEW_FORMAT_JSON_UNLOCATABLE) from None
+                        semantic_documents.append(view)
+                    elif kind == "plain_text":
+                        semantic_documents.append(replace(document, interpretation_kind="plain_text"))
+                    else:
+                        semantic_documents.append(document)
+            provider_runtime = runtime_for_analysis_run(db, run, base_settings=base_settings)
+            if format_plan is not None:
+                require_ordinary_review_format(
+                    provider_runtime.settings, batch_mode=run.batch_mode, coverage=run.batch_coverage,
+                )
             settings = settings_for_execution_limits(
                 provider_runtime.settings, (run.batch_coverage or {}).get(EXECUTION_LIMITS_KEY)
             )
@@ -3698,10 +3818,25 @@ def execute_analysis(
                 emit(db, run_id, stage, progress, message)
 
             result = pipeline.run(
-                documents,
+                semantic_documents,
                 on_stage=on_stage,
                 checkpoint=checkpoint,
             )
+            if format_plan is not None:
+                checkpoint()
+                # emit() may have committed between reading and comparison.
+                # Reread the exact stored proof and source, not a prior ORM
+                # cache or the project's latest revision, before persisting.
+                persisted_plan, persisted_inputs = load_run_review_format_inputs(db, run, refresh=True)
+                if (persisted_plan != format_plan or tuple(row.id for row in persisted_inputs) != format_input_ids
+                        or result.model_used or result.prompt_tokens or result.completion_tokens):
+                    raise ReviewInputFormatUnavailable(REVIEW_FORMAT_PROOF_UNAVAILABLE)
+                if anchors:
+                    try:
+                        project_json_fact_review(result, documents, anchors)
+                    except UnsupportedJsonFact:
+                        raise ReviewInputFormatUnavailable(REVIEW_FORMAT_JSON_UNLOCATABLE) from None
+                    result.warnings.append("本次只按可定位的 JSON 显式事实核对结构化稿；原 JSON 文件未被改写。")
             if structured_exclusions:
                 result.diagnostics[STRUCTURED_INPUT_EXCLUSIONS_KEY] = structured_exclusions
                 result.warnings[:0] = [
@@ -4521,8 +4656,13 @@ def execute_analysis(
                 token,
                 "failed",
                 error=public_error,
-                message=ANALYSIS_TIMEOUT_ERROR if timed_out else "分析失败，可调用重试接口恢复",
+                message=public_error if (timed_out or isinstance(exc, ReviewInputFormatUnavailable))
+                else "分析失败，可调用重试接口恢复",
                 interrupted_usage=interrupted_usage,
+                structured_input_exclusions=(
+                    structured_exclusions if format_plan is not None and isinstance(exc, ReviewInputFormatUnavailable)
+                    else None
+                ),
             )
         else:
             interrupted_usage = _combined_interrupted_usage(

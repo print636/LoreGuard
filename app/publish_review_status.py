@@ -14,6 +14,9 @@ from .narrative_context import (
     narrative_context_semantic_sha256, payload_sha256,
 )
 from .parser import STRUCTURED_INPUT_EXCLUSIONS_KEY, unparsed_structured_document
+from .review_input_format import (
+    ReviewFormatPlan, has_unexecutable_review_format, load_run_review_format,
+)
 
 
 _RUN_WINDOW = 32
@@ -161,10 +164,35 @@ def _by_document(rows):
     return {row["document_id"]: row for row in rows} if ids is not None else None
 
 
-def _participation(db, run, payload, targets, source, frozen_body):
+def _verified_format_member(plan: ReviewFormatPlan, source):
+    matches = [member for member in plan.members if member.document_id == source.document_id]
+    if len(matches) != 1:
+        return None
+    member = matches[0]
+    if any((getattr(member, key) != getattr(source, key)) for key in (
+        "document_id", "document_name", "document_version", "content_sha256",
+        "batch_role", "document_role", "story_scope",
+    )):
+        return None
+    return member
+
+
+def _participation(
+    db, run, payload, targets, source, frozen_body,
+    *, format_plan: ReviewFormatPlan | None = None,
+):
     """Prove a marked run's admitted scope against its own frozen sources."""
+    source_unparsed = None
+    if format_plan is not None:
+        bound_source = _verified_format_member(format_plan, source)
+        if bound_source is None:
+            return "unknown"
+        source_unparsed = unparsed_structured_document(
+            source.document_name, frozen_body,
+            interpretation_kind=bound_source.interpretation_kind,
+        )
     if payload is None:
-        return "legacy"
+        return "unknown" if format_plan is not None else "legacy"
     if not isinstance(payload, dict):
         return "unknown"
     marked = STRUCTURED_INPUT_EXCLUSIONS_KEY in payload
@@ -179,13 +207,14 @@ def _participation(db, run, payload, targets, source, frozen_body):
         }
         if None in admitted.values() or admitted["target"] & admitted["background"]:
             admitted = None
-    if not marked:
+    if not marked and format_plan is None:
         # Older reports may lack execution projections. Do not ignore a
         # surviving projection that contradicts the frozen plan, however:
         # a missing exclusion marker must not turn it into a clean report.
         planned_background = _id_set(run.batch_coverage.get("background_document_ids"))
         if (
-            ("review_batch" in payload and (
+            source_unparsed is not None
+            or ("review_batch" in payload and (
                 admitted is None or admitted["target"] != targets
                 or planned_background is not None and admitted["background"] != planned_background
             ))
@@ -197,13 +226,15 @@ def _participation(db, run, payload, targets, source, frozen_body):
             return "unknown"
         return "legacy"
 
-    raw_exclusions = payload[STRUCTURED_INPUT_EXCLUSIONS_KEY]
+    raw_exclusions = payload[STRUCTURED_INPUT_EXCLUSIONS_KEY] if marked else []
     if (admitted is None or chunks is None or not isinstance(raw_exclusions, list)
-            or not 1 <= len(raw_exclusions) <= _PARTICIPATION_INPUT_LIMIT):
+            or len(raw_exclusions) > _PARTICIPATION_INPUT_LIMIT or (marked and not raw_exclusions)):
         return "unknown"
     exclusions = _by_document(raw_exclusions)
     snapshot = payload.get("input_snapshot")
     if exclusions is None or not isinstance(snapshot, dict) or snapshot.get("immutable") is not True:
+        return "unknown"
+    if source_unparsed is not None and source.document_id not in exclusions:
         return "unknown"
     inputs = snapshot.get("documents")
     if not isinstance(inputs, list) or not 1 <= len(inputs) <= _PARTICIPATION_INPUT_LIMIT:
@@ -219,6 +250,23 @@ def _participation(db, run, payload, targets, source, frozen_body):
             or any(row.batch_role not in admitted for row in all_frozen)
             or {row.document_id for row in all_frozen if row.batch_role == "target"} != targets):
         return "unknown"
+    frozen_formats = None
+    if format_plan is not None:
+        frozen_formats = {member.document_id: member for member in format_plan.members}
+        if len(frozen_formats) != len(format_plan.members) or frozen_formats.keys() != by_id.keys():
+            return "unknown"
+        for key, row in by_id.items():
+            member = frozen_formats[key]
+            if (
+                member.document_id != row.document_id
+                or member.document_name != row.document_name
+                or member.document_version != row.document_version
+                or member.content_sha256 != row.content_sha256
+                or member.batch_role != row.batch_role
+                or member.document_role != row.document_role
+                or member.story_scope != row.story_scope
+            ):
+                return "unknown"
     for role in admitted:
         if admitted[role] != {row.document_id for row in all_frozen
                               if row.batch_role == role and row.document_id not in exclusions}:
@@ -263,12 +311,21 @@ def _participation(db, run, payload, targets, source, frozen_body):
     for key, body in bodies.items():
         if sha256(body.encode("utf-8")).hexdigest() != by_id[key].content_sha256:
             return "unknown"
-        unparsed = unparsed_structured_document(by_id[key].document_name, body)
+        kind = frozen_formats[key].interpretation_kind if frozen_formats is not None else None
+        unparsed = (
+            source_unparsed
+            if format_plan is not None and key == source.document_id
+            else unparsed_structured_document(
+                by_id[key].document_name, body, interpretation_kind=kind,
+            )
+        )
         if unparsed is None or unparsed.item_index != exclusions[key]["item_index"]:
             return "unknown"
     if source.document_id in exclusions:
         return "excluded"
-    return "partial" if source.document_id in admitted["target"] else "unknown"
+    if source.document_id not in admitted["target"]:
+        return "unknown"
+    return "partial" if exclusions else "legacy"
 
 
 def publication_review_status(db, *, project_id, document_id, document_version, context_revision):
@@ -310,6 +367,7 @@ def publication_review_status(db, *, project_id, document_id, document_version, 
         _frozen_sources().where(AnalysisRunInputRow.document_id == document_id,
                                AnalysisRunInputRow.run_id.in_([row.id for row in candidates]))
     ).all()}
+    format_char_budget = _EXCLUDED_SOURCE_CHAR_LIMIT
     for run in candidates:
         source = frozen.get(run.id)
         targets = _targets(run.batch_coverage)
@@ -338,9 +396,34 @@ def publication_review_status(db, *, project_id, document_id, document_version, 
             if not isinstance(frozen_body, str) or sha256(frozen_body.encode("utf-8")).hexdigest() != content_sha:
                 unavailable = True
                 continue
+            format_plan = None
+            if has_unexecutable_review_format(db, run):
+                # The candidate was selected from this authorized project,
+                # but the full run row is needed to verify the immutable
+                # format stamp and every input binding. An orphaned proof or
+                # disagreement must never fall back to filename parsing.
+                bound_run = db.get(AnalysisRunRow, run.id)
+                if bound_run is None or bound_run.project_id != project_id:
+                    unavailable = True
+                    continue
+                members, chars = db.execute(select(
+                    func.count(AnalysisRunInputRow.id),
+                    func.coalesce(func.sum(func.length(AnalysisRunInputRow.content)), 0),
+                ).where(AnalysisRunInputRow.run_id == run.id)).one()
+                if not 0 < members <= _PARTICIPATION_INPUT_LIMIT or not 0 <= chars <= format_char_budget:
+                    unavailable = True
+                    continue
+                format_char_budget -= chars
+                format_plan = load_run_review_format(db, bound_run)
+                if format_plan is None:
+                    unavailable = True
+                    continue
             diagnostic = db.get(AnalysisDiagnosticRow, run.id)
             payload = diagnostic.payload if diagnostic is not None else None
-            participation = _participation(db, run, payload, targets, source, frozen_body)
+            participation = _participation(
+                db, run, payload, targets, source, frozen_body,
+                format_plan=format_plan,
+            )
         except (ValueError, TypeError, AttributeError, RecursionError):
             unavailable = True
             continue
