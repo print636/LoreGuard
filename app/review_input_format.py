@@ -9,12 +9,20 @@ from sqlalchemy import select
 
 from .db import (
     AnalysisRunInputContextRow, AnalysisRunInputNarrativeContextRow,
-    AnalysisRunInputReviewFormatRow, AnalysisRunInputRow, AnalysisRunRow, DocumentRevisionReviewFormatRow,
+    AnalysisRunInputReviewFormatRow, AnalysisRunInputRow, AnalysisRunRow, DocumentRevisionReviewFormatRow, ProjectRow,
 )
 from .narrative_context import narrative_context_semantic_sha256, payload_sha256
 
 
 REVIEW_FORMAT_POLICY_V1 = "explicit-review-format-v1"
+RULES_ONLY_EXECUTION = "deterministic_rules_v1"
+RULES_ONLY_REVIEW_FORMAT_POLICY = "explicit-review-format-rules-only-v1"
+RULES_ONLY_UNAVAILABLE = "当前不能使用仅用规则的跨格式审查。请重新核对用稿；未按其他方式审查。"
+RULES_ONLY_IDENTITY = {"schema_version": 1, "source": "deterministic_only", "configured": False,
+                       "execution_profile": RULES_ONLY_EXECUTION}
+_RULES_ONLY_MAX_MEMBERS = 32
+_RULES_ONLY_MAX_DOCUMENT_CHARS = 256_000
+_RULES_ONLY_MAX_TOTAL_CHARS = 1_000_000
 REVIEW_FORMAT_COVERAGE_KEY = "frozen_review_format_v1"
 REVIEW_FORMAT_NOT_ACTIVE = "此任务的冻结用稿解释方式尚不能执行，请返回核对本次用稿。"
 REVIEW_FORMAT_PROOF_UNAVAILABLE = "冻结用稿的解释类型或原文无法核对。"
@@ -42,6 +50,81 @@ _REVIEW_INTENT_FIELDS = (
 
 class ReviewInputFormatUnavailable(ValueError):
     """Fixed error: do not log document names, content, or hidden plan fields."""
+
+
+class RulesOnlyReviewUnavailable(ReviewInputFormatUnavailable):
+    def __init__(self) -> None:
+        super().__init__(RULES_ONLY_UNAVAILABLE)
+
+
+def has_rules_only_profile(run) -> bool:
+    coverage = run.batch_coverage
+    marker = coverage.get(REVIEW_FORMAT_COVERAGE_KEY) if type(coverage) is dict else None
+    identity = getattr(run, "provider_identity", None)
+    return ((type(coverage) is dict and "review_execution" in coverage)
+            or (type(marker) is dict and ("execution_profile" in marker or
+                                         marker.get("policy") == RULES_ONLY_REVIEW_FORMAT_POLICY))
+            or (type(identity) is dict and "execution_profile" in identity))
+
+
+def exact_rules_only_identity(identity) -> bool:
+    return type(identity) is dict and identity.keys() == RULES_ONLY_IDENTITY.keys() and all(
+        type(identity[key]) is type(value) and identity[key] == value for key, value in RULES_ONLY_IDENTITY.items()
+    )
+
+
+def rules_only_authority(db, *, project_id, author_id, workspace_id=None) -> str:
+    project = db.get(ProjectRow, project_id)
+    _require(project is not None and _identity_text(project.workspace_id, 36)
+             and _identity_text(project_id, 36) and _identity_text(author_id, 36)
+             and (workspace_id is None or project.workspace_id == workspace_id))
+    return payload_sha256({"project_id": project_id, "workspace_id": project.workspace_id,
+                           "author_id": author_id})
+
+
+def rules_only_context_sha256(members, contexts) -> str:
+    revision_material = []
+    for member in members:
+        context = contexts.get(member.document_id)
+        _require(type(context) is dict)
+        rev_id, rev = context.get("context_revision_id"), context.get("context_revision")
+        scope_hash = context.get("scope_sha256")
+        scope = context.get("scope")
+        _require(type(rev) is int and rev >= 0 and
+                 ((rev == 0 and rev_id is None) or (rev > 0 and _identity_text(rev_id, 36)))
+                 and type(scope) is dict and _is_hash(scope_hash) and scope_hash == payload_sha256(scope))
+        revision_material.append([member.document_id, rev_id, rev, scope_hash])
+    return payload_sha256(revision_material)
+
+
+def require_rules_only_sources(members, contents) -> None:
+    from .explicit_json_fact_review import can_preview_affected_json_fact
+    from .parser import review_input_is_json
+
+    if (not 0 < len(members) <= _RULES_ONLY_MAX_MEMBERS
+            or not any(m.batch_role == "target" and m.interpretation_kind == "json_directives"
+                       and m.changes_legacy_interpretation for m in members)
+            or any(len(contents[m.document_id]) > _RULES_ONLY_MAX_DOCUMENT_CHARS for m in members)
+            or sum(len(contents[m.document_id]) for m in members) > _RULES_ONLY_MAX_TOTAL_CHARS):
+        raise RulesOnlyReviewUnavailable()
+    for member in members:
+        if (member.interpretation_kind == _LEGACY and review_input_is_json(member.document_name, _LEGACY)
+                or member.interpretation_kind == "json_directives"
+                and not can_preview_affected_json_fact(member.document_name, contents[member.document_id])):
+            raise RulesOnlyReviewUnavailable()
+
+
+def require_rules_only_settings(settings, *, batch_mode, coverage) -> None:
+    # Do not call provider/role configuration resolution in this lane.
+    if not (_ordinary_review_format_intent(batch_mode, coverage)
+            and coverage.get("review_execution") == RULES_ONLY_EXECUTION
+            and coverage.get("character_review_enabled") is False
+            and not coverage.get("character_baseline_run_id")
+            and getattr(settings, "character_review_requires_opt_in", None) is True
+            and type(getattr(settings, "enable_character_consistency", None)) is bool
+            and getattr(settings, "enable_model_extraction", None) is True
+            and all(getattr(settings, name, None) is False for name in _EXTRA_REVIEW_FORMAT_STAGES)):
+        raise RulesOnlyReviewUnavailable()
 
 
 def _require(condition: bool) -> None:
@@ -104,10 +187,13 @@ class ReviewFormatPlan:
     signature: str
     members: tuple[ReviewFormatMember, ...]
     intent_sha256: str
+    policy: str = REVIEW_FORMAT_POLICY_V1
+    authority_sha256: str | None = None
+    context_sha256: str | None = None
 
 
 def review_plan_intent(coverage: dict) -> dict:
-    return {key: coverage[key] for key in _REVIEW_INTENT_FIELDS if key in coverage}
+    return {key: coverage[key] for key in (*_REVIEW_INTENT_FIELDS, "review_execution") if key in coverage}
 
 
 def _member(*, document_id, name, version, batch_role, context, content_sha, kind) -> ReviewFormatMember:
@@ -201,7 +287,7 @@ def has_frozen_review_format(coverage: object) -> bool:
 def has_unexecutable_review_format(db, run) -> bool:
     # A stamp or an orphaned input proof may not use legacy comparison. The
     # check uses the run's frozen input join, never current drafts or receipts.
-    if has_frozen_review_format(run.batch_coverage):
+    if has_frozen_review_format(run.batch_coverage) or has_rules_only_profile(run):
         return True
     return db.scalar(
         select(AnalysisRunInputReviewFormatRow.input_id)
@@ -213,7 +299,9 @@ def has_unexecutable_review_format(db, run) -> bool:
 
 def _marker(plan: ReviewFormatPlan) -> dict:
     return {
-        "policy": REVIEW_FORMAT_POLICY_V1,
+        "policy": plan.policy,
+        **({"execution_profile": RULES_ONLY_EXECUTION, "authority_sha256": plan.authority_sha256,
+            "context_sha256": plan.context_sha256} if plan.policy == RULES_ONLY_REVIEW_FORMAT_POLICY else {}),
         "review_plan_signature": plan.signature,
         "intent_sha256": plan.intent_sha256,
         "member_count": len(plan.members),
@@ -247,6 +335,23 @@ def _validate_run_selection(run, plan: ReviewFormatPlan) -> None:
         _require(type(actual) is list and all(_identity_text(i, 36) for i in actual)
                  and len(actual) == len(wanted) and set(actual) == wanted
                  and (role != "target" or bool(wanted)))
+
+
+def _validate_frozen_lane(db, run, snapshots, narratives, plan, *, copying=False):
+    if plan.policy != RULES_ONLY_REVIEW_FORMAT_POLICY:
+        _require(not has_rules_only_profile(run))
+        return
+    _require(not copying and run.provider_config_id is None and exact_rules_only_identity(run.provider_identity)
+             and run.batch_coverage.get("character_review_enabled") is False
+             and run.batch_coverage.get("review_execution") == RULES_ONLY_EXECUTION
+             and _ordinary_review_format_intent(run.batch_mode, run.batch_coverage)
+             and plan.authority_sha256 == rules_only_authority(
+                 db, project_id=run.project_id, author_id=run.requested_by_user_id,
+             )
+             and plan.context_sha256 == rules_only_context_sha256(
+                 plan.members, {row.document_id: narratives[row.id].payload for row in snapshots},
+             ))
+    require_rules_only_sources(plan.members, {row.document_id: row.content for row in snapshots})
 
 
 def _members_from_inputs(run, snapshots, contexts, narratives, kinds):
@@ -285,6 +390,7 @@ def write_frozen_review_format(db, run, snapshots, contexts, narratives, plan, *
     members = _members_from_inputs(run, snapshots, contexts, narratives,
                                    [member.interpretation_kind for member in plan.members])
     _require(members == plan.members)
+    _validate_frozen_lane(db, run, snapshots, narratives, plan, copying=copying)
     for row, member in zip(snapshots, members, strict=True):
         db.add(AnalysisRunInputReviewFormatRow(
             input_id=row.id, interpretation_kind=member.interpretation_kind,
@@ -303,10 +409,10 @@ def read_frozen_review_format(db, run, snapshots, contexts, narratives, *, refre
     }
     coverage = run.batch_coverage
     if not has_frozen_review_format(coverage):
-        _require(not claims)
+        _require(not claims and not has_rules_only_profile(run))
         return None
     marker = coverage[REVIEW_FORMAT_COVERAGE_KEY]
-    _require(type(marker) is dict and marker.get("policy") == REVIEW_FORMAT_POLICY_V1
+    _require(type(marker) is dict and marker.get("policy") in (REVIEW_FORMAT_POLICY_V1, RULES_ONLY_REVIEW_FORMAT_POLICY)
              and _is_hash(marker.get("review_plan_signature")) and _is_hash(marker.get("members_sha256"))
              and _is_hash(marker.get("intent_sha256"))
              and type(marker.get("member_count")) is int and marker["member_count"] == len(snapshots)
@@ -314,8 +420,12 @@ def read_frozen_review_format(db, run, snapshots, contexts, narratives, *, refre
              and set(claims) == {row.id for row in snapshots})
     members = _members_from_inputs(run, snapshots, contexts, narratives,
                                    [claims[row.id].interpretation_kind for row in snapshots])
-    plan = ReviewFormatPlan(run.project_id, marker["review_plan_signature"], members, marker["intent_sha256"])
+    plan = ReviewFormatPlan(
+        run.project_id, marker["review_plan_signature"], members, marker["intent_sha256"],
+        marker["policy"], marker.get("authority_sha256"), marker.get("context_sha256"),
+    )
     _validate_run_selection(run, plan)
+    _validate_frozen_lane(db, run, snapshots, narratives, plan)
     _require(_marker(plan) == marker)
     for row, member in zip(snapshots, members, strict=True):
         _require(claims[row.id].binding_sha256 == _binding(run, row, member, marker))

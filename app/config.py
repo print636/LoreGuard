@@ -353,6 +353,9 @@ class Settings(BaseSettings):
     # Only the isolated author factory requires explicit per-run consent. This
     # profile marker cannot be enabled by dotenv or by a request.
     character_review_requires_opt_in: ClassVar[bool] = False
+    # Code-only capability of the isolated, authenticated Local Pro factory.
+    # This is deliberately not configurable by env, JSON, or client consent.
+    rules_only_author_choice_available: ClassVar[bool] = False
     # The isolated launcher advertises the policy. Only a new, opted-in
     # account run carrying the frozen policy can activate it on its stage copy.
     habit_scene_policy_available: ClassVar[bool] = False

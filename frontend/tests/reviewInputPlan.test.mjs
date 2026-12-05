@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   isReviewInputPlanMismatch, normalizeReviewFormatRepairOnly, normalizeReviewInputPlan, reviewFormatPlanErrorMessage, reviewInputPlanErrorCode, reviewInputPlanPath,
+  normalizeRulesOnlyOffer, normalizeRulesOnlyReviewPlan, rulesOnlyPreviewRequest, rulesOnlySubmitRequest,
 } from "../src/features/workflow/reviewInputPlan.ts";
 import { exactFormatDraft, exactFormatHistory, exactFormatReplacement } from "../src/features/workflow/formatRevisionHandoff.ts";
 
@@ -235,4 +236,80 @@ test("an exact policy 409 can expose only current non-signable repair identities
   ]) assert.equal(decode(error(), [...sources.slice(0, 2), doc]), null);
   assert.equal(decode(error(), [...sources, sources[0]]), null);
   assert.equal(decode(error(), sources, { ...request, character_review_enabled: true }), null);
+});
+
+function rulesFixture() {
+  const project = "project";
+  const scope = { schema_version: 1, timeline_key: "主线", branch: { path: ["河岸"] } };
+  const scopeSha = "c".repeat(64), offerScope = "e".repeat(64), confirmation = "2096240000." + "f".repeat(64);
+  const targets = [chapterB, chapterA].map(source => ({
+    ...source, narrative_scope: scope, context_revision: 2, scope_sha256: scopeSha,
+  }));
+  const backgrounds = [{ ...background, narrative_scope: scope, context_revision: 1, scope_sha256: scopeSha }];
+  const docs = [...targets, ...backgrounds].map(source => ({
+    id: source.document_id, version: source.document_version, name: source.document_name, active: true,
+    project_id: project, document_role: source.document_role,
+    narrative_context: { publication_status: source.publication_status, resolution_state: "confirmed",
+      context_revision: source.context_revision, scope, scope_sha256: scopeSha },
+  }));
+  const offer = { schema: "rules-only-offer-v1", project_id: project, execution: "deterministic_rules_v1",
+    scope_sha256: offerScope, intent: response().intent, targets, backgrounds };
+  const wrap = (value = offer, patch = {}) =>
+    ({ detail: { code: "review_format_policy_incompatible", message: "incompatible", rules_only_offer: value, ...patch } });
+  const decode = (value, receivedDocs = docs, requested = request) =>
+    normalizeRulesOnlyOffer(value, project, requested, receivedDocs);
+  const recognized = decode(wrap());
+  const explicit = rulesOnlyPreviewRequest(request, recognized);
+  const checks = { items: [], status: "checked", unchecked_count: 0 };
+  const reply = response({ intent: { ...offer.intent, review_execution: offer.execution }, targets, backgrounds,
+    rules_only_offer_scope: offerScope, rules_only_confirmation: confirmation,
+    structured_input_preflight: checks, structured_background_preflight: checks });
+  return { offer, wrap, decode, recognized, explicit, reply, offerScope, confirmation, project, docs };
+}
+
+test("a bounded rules-only offer is non-signable and matches current selected versions and scope", () => {
+  const { offer, wrap, decode, recognized, project, docs } = rulesFixture();
+  assert.deepEqual(recognized.targets.map(row => row.id), ["b", "a"]);
+  assert.deepEqual(recognized.backgrounds.map(row => row.id), ["history"]);
+  assert.ok(!("signature" in recognized) && !("confirmation" in recognized));
+  assert.throws(() => normalizeReviewInputPlan(wrap(), project, request, selected));
+  assert.equal(decode({ detail: { code: "review_format_policy_incompatible", message: "generic" } }), null);
+  assert.equal(decode(wrap(offer, { repair_only: {} })), null);
+  assert.equal(decode(wrap(offer, { code: "review_input_plan_changed" })), null);
+  assert.equal(decode(wrap(), docs, { ...request, character_review_enabled: true }), null);
+  assert.equal(decode(wrap(), docs, { ...request, expected_review_plan_signature: sign }), null);
+  for (const bad of [
+    { project_id: "foreign" }, { scope_sha256: "wrong" }, { plan_signature: sign },
+    { targets: [offer.targets[0], offer.targets[0]] },
+    { targets: [{ ...offer.targets[0], context_revision: 3 }, offer.targets[1]] },
+    { backgrounds: [{ ...offer.backgrounds[0], document_version: 1 }] },
+    { backgrounds: [{ ...offer.backgrounds[0], document_name: "近名历史.md" }] },
+    { backgrounds: [{ ...offer.backgrounds[0], narrative_scope: { ...offer.backgrounds[0].narrative_scope, timeline_key: "异线" } }] },
+    { intent: { ...offer.intent, character_review_enabled: undefined } },
+    { intent: { ...offer.intent, requested_target_document_ids: ["a", "missing"] } },
+  ]) assert.equal(decode(wrap({ ...offer, ...bad })), null);
+});
+
+test("an explicit rules-only recheck must match the offer before a separate signed submission", () => {
+  const { recognized, explicit, reply, offerScope, confirmation, project, docs } = rulesFixture();
+  assert.deepEqual(explicit, { ...request, character_review_enabled: false, review_execution: "deterministic_rules_v1",
+    rules_only_offer_scope: offerScope });
+  assert.ok(!("expected_review_plan_signature" in explicit) && !("rules_only_confirmation" in explicit));
+  const parse = (value, receivedDocs = docs) =>
+    normalizeRulesOnlyReviewPlan(value, project, explicit, selected, receivedDocs, recognized);
+  const ready = parse(reply);
+  assert.deepEqual(rulesOnlySubmitRequest(explicit, ready), { ...explicit, expected_review_plan_signature: sign,
+    rules_only_confirmation: confirmation });
+  assert.throws(() => normalizeReviewInputPlan(reply, project, request, selected));
+  for (const bad of [
+    { rules_only_offer_scope: "b".repeat(64) }, { rules_only_confirmation: undefined },
+    { rules_only_confirmation: sign }, { plan_signature: undefined },
+    { intent: response().intent }, { intent: { ...reply.intent, character_review_enabled: undefined } },
+    { targets: [{ ...reply.targets[0], scope_sha256: "0".repeat(64) }, reply.targets[1]] },
+    { backgrounds: [] }, { structured_background_preflight: undefined },
+    { structured_input_preflight: { status: "partial", items: [], unchecked_count: 1 } },
+  ]) assert.throws(() => parse({ ...reply, ...bad }));
+  assert.throws(() => parse(reply, docs.map(doc => doc.id !== "history" ? doc : {
+    ...doc, narrative_context: { ...doc.narrative_context, context_revision: 2 },
+  })));
 });

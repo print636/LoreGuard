@@ -92,6 +92,7 @@ def create_app():
     class IsolatedSettings(config.Settings):
         model_config = SettingsConfigDict(env_file=None)
         character_review_requires_opt_in = True
+        rules_only_author_choice_available = True
         habit_scene_policy_available = True
 
         @classmethod

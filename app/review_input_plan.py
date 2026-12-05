@@ -6,7 +6,8 @@ from .explicit_json_fact_review import can_preview_affected_json_fact
 from .narrative_context import narrative_context_semantic_sha256, payload_sha256
 from .parser import review_input_is_json, unparsed_structured_document
 from .review_input_format import (
-    ReviewFormatPlan,
+    ReviewFormatPlan, RulesOnlyReviewUnavailable, RULES_ONLY_EXECUTION, RULES_ONLY_REVIEW_FORMAT_POLICY,
+    require_rules_only_sources, rules_only_context_sha256,
     current_review_format_members, review_format_signature_material, review_plan_intent,
 )
 from .service import _prepare_confirmed_trait_snapshots, document_content_sha256
@@ -180,17 +181,19 @@ def build_review_input_plan(
 
 
 def build_explicit_format_review_input_plan(
-    db, *, project_id, documents, batch_roles, coverage, narrative_contexts,
+    db, *, project_id, documents, batch_roles, coverage, narrative_contexts, rules_only_authority=None,
 ) -> tuple[dict, ReviewFormatPlan | None]:
     """Verify all selected version claims before the caller checks mode eligibility."""
     return _build_review_input_plan(
         db, project_id=project_id, documents=documents, batch_roles=batch_roles,
         coverage=coverage, narrative_contexts=narrative_contexts, explicit_format=True,
+        rules_only_authority=rules_only_authority,
     )
 
 
 def _build_review_input_plan(
     db, *, project_id, documents, batch_roles, coverage, narrative_contexts, explicit_format=False,
+    rules_only_authority=None,
 ) -> tuple[dict, ReviewFormatPlan | None]:
     """Build the same selection; the new contract is a separate internal value."""
 
@@ -247,9 +250,21 @@ def _build_review_input_plan(
             narrative_contexts=narrative_contexts,
         )
         material = review_format_signature_material(material, members)
+    extra = {}
+    if "review_execution" in coverage or rules_only_authority is not None:
+        if (not explicit_format or not rules_only_authority or material is legacy_material
+                or coverage.get("review_execution") != RULES_ONLY_EXECUTION):
+            raise RulesOnlyReviewUnavailable()
+        require_rules_only_sources(members, {doc.id: doc.content for doc in documents})
+        context_sha = rules_only_context_sha256(members, narrative_contexts)
+        extra = {"policy": RULES_ONLY_REVIEW_FORMAT_POLICY, "authority_sha256": rules_only_authority,
+                 "context_sha256": context_sha}
+        material = {**material, "schema": "review-input-plan-v3",
+                    "format_policy": RULES_ONLY_REVIEW_FORMAT_POLICY,
+                    "authority_sha256": rules_only_authority, "context_sha256": context_sha}
     signature = payload_sha256(material)
     format_plan = (
-        ReviewFormatPlan(project_id, signature, members, payload_sha256(intent))
+        ReviewFormatPlan(project_id, signature, members, payload_sha256(intent), **extra)
         if material is not legacy_material else None
     )
     excluded = [

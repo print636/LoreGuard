@@ -24,7 +24,7 @@ import {
   type ReviewSensitivity,
 } from "./guidedReview";
 import ReviewInputPlanPanel from "./ReviewInputPlanPanel";
-import { exactPublishedHistorySource, type FormatRevisionTarget } from "./reviewInputPlan";
+import { exactPublishedHistorySource, rulesOnlySubmitRequest, type FormatRevisionTarget } from "./reviewInputPlan";
 import type { FormatRevisionReturn, FormatRevisionSelection } from "./formatRevisionHandoff";
 import useReviewInputPlan, { planFailure } from "./useReviewInputPlan";
 
@@ -302,17 +302,31 @@ export default function GuidedReviewLaunch({
   }
 
   async function startDraftReview() {
+    const confirmedState = inputPlan.state;
     if (!draftRequest || busy || action || launchRef.current || !planScope ||
-      inputPlan.state.status !== "ready" || inputPlan.state.scope !== planScope) return;
+      (confirmedState.status !== "ready" && confirmedState.status !== "rules_ready") || confirmedState.scope !== planScope) return;
     const launch = Symbol("draft review");
+    const rulesOnly = confirmedState.status === "rules_ready";
+    const submission = confirmedState.status === "rules_ready"
+      ? rulesOnlySubmitRequest(confirmedState.request, confirmedState.plan)
+      : { ...draftRequest, expected_review_plan_signature: confirmedState.plan.signature };
     launchRef.current = launch;
     try {
       setAction("review");
       setReviewError("");
-      await onStart({ ...draftRequest, expected_review_plan_signature: inputPlan.state.plan.signature });
-      if (launchRef.current === launch) setDeepReviewSelection(null);
+      await onStart(submission);
+      if (launchRef.current === launch) {
+        if (rulesOnly) inputPlan.invalidate(planScope, { status: "changed", message: "已提交本次规则预检，请在任务与记录中核对结果。" });
+        setDeepReviewSelection(null);
+      }
     } catch (error) {
       if (launchRef.current !== launch) return;
+      if (rulesOnly) {
+        inputPlan.invalidate(planScope, { status: "changed", message: error instanceof ApiError && error.status === 409
+          ? "这次规则用稿确认已不能提交。没有切换到其他审查方式，请重新核对用稿。"
+          : "无法确认本次规则预检是否已创建。请先核对任务与记录，再决定是否重新核对用稿。" });
+        return;
+      }
       const failure = planFailure(error);
       if (failure.status === "changed" || error instanceof ApiError && error.status === 409) inputPlan.invalidate(planScope, failure);
       else setReviewError(error instanceof ApiError ? `无法启动新稿审查：${error.message}` : "无法确认任务是否已启动。请先到“任务与记录”核对，再决定是否重试。");
@@ -605,6 +619,9 @@ export default function GuidedReviewLaunch({
                 )}
                 {returnNotice && <p className="stageNotice" role="status">{returnNotice}</p>}
                 <ReviewInputPlanPanel state={inputPlan.state} selfCheck={draftOnlyAvailable} refreshing={inputPlan.refreshing} onRetry={() => void inputPlan.retry()}
+                  controlsLocked={busy || Boolean(action) || projectLoading}
+                  onCheckRulesOnly={() => { if (!busy && !action && !projectLoading) void inputPlan.checkRulesOnly(); }}
+                  onDismissRulesOnly={inputPlan.dismissRulesOnly}
                   historyFormatReturn={historyFormatReturn}
                   canOpenHistoryFormatRevision={target => !busy && !action && !projectLoading && !inputPlan.refreshing &&
                     (inputPlan.state.status === "ready" ? Boolean(exactPublishedHistorySource(inputPlan.state.plan.backgrounds, target))
@@ -622,17 +639,21 @@ export default function GuidedReviewLaunch({
                   <button
                     className="startValidation"
                     type="button"
-                    disabled={busy || Boolean(action) || inputPlan.refreshing || inputPlan.state.status !== "ready"}
+                    disabled={busy || Boolean(action) || inputPlan.refreshing ||
+                      (inputPlan.state.status !== "ready" && inputPlan.state.status !== "rules_ready")}
                     onClick={() => void startDraftReview()}
                   >
                     {busy || action === "review" ? "正在提交审查…"
+                      : inputPlan.state.status === "rules_ready" ? "开始规则预检（不调用模型）"
                       : `开始校验${selectedDraftIds.length ? `（${selectedDraftIds.length} 份）` : ""}`}
                   </button>
-                  <p><span className={`boundaryLight ${providerTone}`} aria-hidden="true" /><b>模型连接：{providerLabel}</b><small>{draftOnlyAvailable
+                  {inputPlan.state.status === "rules_ready"
+                    ? <p><b>本次不调用模型</b><small>此选择只用于本次规则预检，不改变原设置。</small></p>
+                    : <p><span className={`boundaryLight ${providerTone}`} aria-hidden="true" /><b>模型连接：{providerLabel}</b><small>{draftOnlyAvailable
                     ? "当前为无正式背景的有限自检；模型不可用时，规则结果不会冒充 AI 判断。"
                     : formalFallbackAvailable
                       ? "角色覆盖仍有限；模型不可用时，规则结果不会冒充 AI 判断。"
-                      : "状态只表示连接准备情况；模型不可用时，规则结果不会冒充 AI 判断。"}</small></p>
+                      : "状态只表示连接准备情况；模型不可用时，规则结果不会冒充 AI 判断。"}</small></p>}
                 </div>
               </div>
             )}

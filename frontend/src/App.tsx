@@ -100,6 +100,7 @@ import {
 import { fetchReviewClues, reviewClueOutcomeLabel, type ReviewClueResult } from "./reviewClues";
 import {
   ApiError,
+  createIdempotencyKey,
   apiFetch,
   apiJson,
   apiJsonIdempotent,
@@ -1517,15 +1518,15 @@ export default function App({ identity, onLoggedOut }: AppProps) {
     if (!hasInputPlan) prepareRunView();
     setMessage(hasInputPlan ? "正在提交已核对的用稿…" : "审查已开始；使用模型时可能产生费用。");
     try {
-      const created = await apiJsonIdempotent<AcceptedRunInfo>(
+      const rulesOnly = request?.review_execution === "deterministic_rules_v1";
+      // The explicit rules action sends exactly one request. A lost response
+      // does not implicitly resubmit, switch modes, or reuse another action.
+      const submit = rulesOnly ? apiJson : apiJsonIdempotent;
+      const headers = new Headers({ "Content-Type": "application/json" });
+      if (rulesOnly) headers.set("Idempotency-Key", createIdempotencyKey());
+      const created = await submit<AcceptedRunInfo>(
         `/api/v1/projects/${id}/analysis-runs`,
-        request
-          ? {
-              method: "POST",
-              headers: { "Content-Type": "application/json" },
-              body: JSON.stringify(request),
-            }
-          : { method: "POST" },
+        request ? { method: "POST", headers, body: JSON.stringify(request) } : { method: "POST" },
       );
       if (epoch !== viewEpochRef.current) return;
       if (hasInputPlan) {

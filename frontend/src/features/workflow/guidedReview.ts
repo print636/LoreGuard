@@ -112,12 +112,17 @@ export function selectedContextDocument(
 export type AnalysisRunRequest = {
   mode: ReviewMode;
   sensitivity: ReviewSensitivity;
-  character_review_enabled?: true;
+  character_review_enabled?: boolean;
   character_baseline_run_id?: string;
   target_document_ids?: string[];
   no_formal_context_expected?: boolean;
   expected_review_plan_signature?: string;
+  review_execution?: typeof RULES_ONLY_EXECUTION;
+  rules_only_offer_scope?: string;
+  rules_only_confirmation?: string;
 };
+
+export const RULES_ONLY_EXECUTION = "deterministic_rules_v1" as const;
 
 const keyPattern = /^[A-Za-z0-9_.:\-\u4e00-\u9fff]{1,80}$/u;
 const roleValues = new Set<DocumentRole>([
