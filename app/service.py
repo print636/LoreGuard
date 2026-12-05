@@ -40,6 +40,7 @@ from .db import (
     AnalysisRecordRow,
     AnalysisRunCharacterTraitInputRow,
     AnalysisRunExecutionRow,
+    AnalysisRunComparisonRow,
     AnalysisRunInputContextRow,
     AnalysisRunInputNarrativeContextRow,
     AnalysisRunInputRow,
@@ -143,7 +144,7 @@ from .explicit_json_fact_review import (
     JsonFactAnchor, UnsupportedJsonFact, prepare_affected_json_fact, project_json_fact_review,
 )
 from .parser import STRUCTURED_INPUT_EXCLUSIONS_KEY, review_input_is_json, unparsed_structured_document
-from .pipeline import AnalysisPipeline, DocumentInput, build_result_provenance
+from .pipeline import AnalysisPipeline, BaselineExtractor, DocumentInput, build_result_provenance
 from .provider import OpenAICompatibleProvider
 from .narrative_context import (
     canonical_scope_payload,
@@ -164,6 +165,9 @@ from .review_input_format import (
     read_frozen_review_format,
     require_ordinary_review_format,
     write_frozen_review_format,
+    exact_rules_only_identity, has_rules_only_profile, require_rules_only_settings, rules_only_authority,
+    RulesOnlyReviewUnavailable, RULES_ONLY_EXECUTION, RULES_ONLY_IDENTITY,
+    RULES_ONLY_REVIEW_FORMAT_POLICY, RULES_ONLY_UNAVAILABLE,
 )
 from .runtime_provenance import safe_runtime_provenance
 from .execution_timing import (
@@ -263,7 +267,7 @@ def safe_persisted_analysis_error(value: object) -> str | None:
         return NO_REVIEWABLE_STRUCTURED_INPUT_ERROR
     if message in {
         REVIEW_FORMAT_INCOMPATIBLE, REVIEW_FORMAT_NOT_ACTIVE, REVIEW_FORMAT_JSON_UNLOCATABLE,
-        REVIEW_FORMAT_PROOF_UNAVAILABLE,
+        REVIEW_FORMAT_PROOF_UNAVAILABLE, RULES_ONLY_UNAVAILABLE,
     }:
         return message
     return INTERNAL_ANALYSIS_ERROR
@@ -1714,6 +1718,9 @@ def capture_run_inputs(
     """Freeze current document bodies in the caller's creation transaction."""
     if has_frozen_review_format(run.batch_coverage):
         raise ReviewInputFormatUnavailable("冻结用稿的解释方式不能在创建前指定。")
+    rules_only = has_rules_only_profile(run)
+    if rules_only and (review_format_plan is None or review_format_plan.policy != RULES_ONLY_REVIEW_FORMAT_POLICY):
+        raise RulesOnlyReviewUnavailable()
     resolved_batch_roles = batch_roles or {}
     invalid_roles = set(resolved_batch_roles.values()) - {"target", "background"}
     unknown_documents = set(resolved_batch_roles) - {
@@ -1768,6 +1775,9 @@ def capture_run_inputs(
             db, project_id=run.project_id, documents=documents, coverage=run.batch_coverage,
             batch_roles=resolved_batch_roles,
             narrative_contexts={doc.id: payload for doc, payload in zip(documents, narrative_contexts, strict=True)},
+            rules_only_authority=(rules_only_authority(
+                db, project_id=run.project_id, author_id=run.requested_by_user_id,
+            ) if rules_only else None),
         )
         if current_plan != review_format_plan:
             raise ReviewInputFormatUnavailable("已核对的用稿格式或范围已经变化，请重新核对。")
@@ -1796,6 +1806,8 @@ def copy_run_inputs(
     db, source_run_id: str, target_run: AnalysisRunRow
 ) -> list[AnalysisRunInputRow]:
     """Create a retry run from the original immutable snapshot."""
+    if has_rules_only_profile(target_run):
+        raise RulesOnlyReviewUnavailable()
     source = db.scalars(
         select(AnalysisRunInputRow)
         .where(AnalysisRunInputRow.run_id == source_run_id)
@@ -1822,6 +1834,8 @@ def copy_run_inputs(
         ).all()
     }
     source_run = db.get(AnalysisRunRow, source_run_id)
+    if source_run is not None and has_rules_only_profile(source_run):
+        raise RulesOnlyReviewUnavailable()
     if source_run is None or source_run.project_id != target_run.project_id or source_run.id == target_run.id:
         raise ReviewInputFormatUnavailable("不能复制另一任务身份下的冻结用稿。")
     format_plan = read_frozen_review_format(db, source_run, source, source_context, source_narrative_context)
@@ -2367,7 +2381,7 @@ def claim_analysis_run(run_id: str, worker_token: str) -> bool:
             .select_from(AnalysisRunInputRow)
             .where(AnalysisRunInputRow.run_id == run_id)
         )
-        if not snapshot_count:
+        if not snapshot_count and not has_rules_only_profile(run):
             db.rollback()
             _mark_legacy_run_unusable(run_id)
             return False
@@ -2789,11 +2803,20 @@ def _finalize_terminal(
     message: str,
     interrupted_usage: dict | None = None,
     structured_input_exclusions: list[dict] | None = None,
+    preserve_diagnostics: bool = False,
 ) -> bool:
+    if preserve_diagnostics and (interrupted_usage is not None or structured_input_exclusions):
+        raise ValueError("terminal accounting cannot modify preserved diagnostics")
     with SessionLocal() as db:
-        diagnostic = db.get(AnalysisDiagnosticRow, run_id)
+        if status == "cancelled" and not preserve_diagnostics and interrupted_usage is None:
+            # The first checkpoint can observe a pre-existing cancel before the
+            # worker loads its contract. Inspect only the run before touching a
+            # legacy accounting path, and preserve a V3 run's original ledger.
+            cancelled_run = db.get(AnalysisRunRow, run_id)
+            preserve_diagnostics = cancelled_run is not None and has_rules_only_profile(cancelled_run)
+        diagnostic = None if preserve_diagnostics else db.get(AnalysisDiagnosticRow, run_id)
         existing_payload = dict(diagnostic.payload) if diagnostic else {}
-        cumulative_usage = _merge_usage_accounting(
+        cumulative_usage = None if preserve_diagnostics else _merge_usage_accounting(
             existing_payload.get("usage_accounting"),
             interrupted_usage,
             terminal_status=status,
@@ -2805,7 +2828,7 @@ def _finalize_terminal(
         ]
         if status == "completed":
             conditions.append(AnalysisRunRow.cancel_requested.is_(False))
-        if structured_input_exclusions:
+        if structured_input_exclusions or (preserve_diagnostics and status == "failed"):
             conditions.append(AnalysisRunRow.cancel_requested.is_(False))
         values = {
             "status": status,
@@ -3662,6 +3685,53 @@ def _narrative_settings_for_run(settings, run: AnalysisRunRow):
     return local
 
 
+class _RulesOnlyExtractor(BaselineExtractor):
+    """Normal baseline extraction, with no instantiated model or transport."""
+
+    def extract(self, document: DocumentInput):
+        from .domain import ModelExecutionDiagnostics
+
+        parsed = super().extract(document)
+        # No model chunks were planned. Rule-side chunk bounds remain separately
+        # visible under pipeline chunking, and are not failed/skipped model work.
+        parsed.model_execution = ModelExecutionDiagnostics(
+            enabled=False, configured=False, reason_codes=["disabled"], provider_calls=[],
+        )
+        return parsed
+
+
+def _rules_only_settings(base_settings):
+    from .config import Settings
+    from .execution_timing import _LOGICAL_FIELDS, _READ_FIELDS
+
+    # Do not clone the deployment settings or resolve an account. Retain the
+    # existing wall-clock and diagnostic chunk limits, not provider fields.
+    safe_fields = (
+        *_LOGICAL_FIELDS, *_READ_FIELDS, "analysis_run_timeout_seconds", "execution_timing_profile",
+        "model_chunk_max_chars", "model_chunk_overlap_lines", "model_max_chunks_per_document",
+    )
+    return Settings.model_construct(
+        **{field: getattr(base_settings, field) for field in safe_fields},
+        enable_model_extraction=False, enable_character_consistency=False, enable_review_agent=False,
+        enable_embeddings=False, enable_evidence_investigator=False, enable_issue_evidence_review=False,
+    )
+
+
+def _require_rules_only_pristine(db, run) -> None:
+    # A zero-token request can still have called a provider. No pre-existing
+    # diagnostic (including malformed payload) is legitimate for a live run
+    # in this lane. Keep it and the counters unchanged on an invariant stop.
+    if (run.provider_config_id is not None or not exact_rules_only_identity(run.provider_identity)
+            or type(run.prompt_tokens) is not int or run.prompt_tokens != 0
+            or type(run.completion_tokens) is not int or run.completion_tokens != 0
+            or type(run.estimated_cost_usd) not in (int, float) or run.estimated_cost_usd != 0
+            or db.get(AnalysisDiagnosticRow, run.id, populate_existing=True) is not None
+            or db.scalar(select(AnalysisRunComparisonRow.id).where(
+                AnalysisRunComparisonRow.target_run_id == run.id,
+            ).limit(1)) is not None):
+        raise RulesOnlyReviewUnavailable()
+
+
 def execute_analysis(
     run_id: str,
     *,
@@ -3689,6 +3759,7 @@ def execute_analysis(
     completed_pipeline_usage = None
     format_plan = None
     structured_exclusions = []
+    rules_only = False
 
     def checkpoint():
         # Ownership/cancellation retain precedence over the timing failure.
@@ -3704,9 +3775,15 @@ def execute_analysis(
                 raise ValueError("analysis run is unavailable")
             # Validate every frozen member and the current stage configuration
             # before projecting exclusions, resolving a provider or dispatching.
+            rules_only = has_rules_only_profile(run)
             format_plan, format_sources = load_run_review_format_inputs(db, run)
             base_settings = get_settings()
-            if format_plan is not None:
+            if rules_only:
+                _require_rules_only_pristine(db, run)
+                require_rules_only_settings(base_settings, batch_mode=run.batch_mode, coverage=run.batch_coverage)
+                if format_plan is None or format_plan.policy != RULES_ONLY_REVIEW_FORMAT_POLICY:
+                    raise RulesOnlyReviewUnavailable()
+            elif format_plan is not None:
                 require_ordinary_review_format(base_settings, batch_mode=run.batch_mode, coverage=run.batch_coverage)
             frozen_documents, frozen_metadata = _load_verified_snapshot(db, run_id)
             verified_modes = (
@@ -3772,13 +3849,16 @@ def execute_analysis(
                         semantic_documents.append(replace(document, interpretation_kind="plain_text"))
                     else:
                         semantic_documents.append(document)
-            provider_runtime = runtime_for_analysis_run(db, run, base_settings=base_settings)
-            if format_plan is not None:
-                require_ordinary_review_format(
-                    provider_runtime.settings, batch_mode=run.batch_mode, coverage=run.batch_coverage,
-                )
+            provider_runtime = None
+            if rules_only:
+                execution_settings = _rules_only_settings(base_settings)
+            else:
+                provider_runtime = runtime_for_analysis_run(db, run, base_settings=base_settings)
+                execution_settings = provider_runtime.settings
+                if format_plan is not None:
+                    require_ordinary_review_format(execution_settings, batch_mode=run.batch_mode, coverage=run.batch_coverage)
             settings = settings_for_execution_limits(
-                provider_runtime.settings, (run.batch_coverage or {}).get(EXECUTION_LIMITS_KEY)
+                execution_settings, (run.batch_coverage or {}).get(EXECUTION_LIMITS_KEY)
             )
             settings = _narrative_settings_for_run(settings, run)
             if settings.analysis_run_timeout_seconds is not None:
@@ -3790,7 +3870,7 @@ def execute_analysis(
                 )
                 settings._execution_deadline = execution_deadline
                 checkpoint()
-            previous_diagnostic = db.get(AnalysisDiagnosticRow, run_id)
+            previous_diagnostic = None if rules_only else db.get(AnalysisDiagnosticRow, run_id)
             if previous_diagnostic and isinstance(previous_diagnostic.payload, dict):
                 candidate_usage = previous_diagnostic.payload.get("usage_accounting")
                 previous_usage = _merge_usage_accounting(
@@ -3798,7 +3878,12 @@ def execute_analysis(
                     candidate_usage if isinstance(candidate_usage, dict) else None,
                     terminal_status="running",
                 )
-            if getattr(AnalysisPipeline, "accepts_run_local_settings", False):
+            if rules_only:
+                pipeline = AnalysisPipeline(
+                    extractor=_RulesOnlyExtractor(), settings=settings,
+                    target_document_ids=_batch_target_document_ids(input_metadata),
+                )
+            elif getattr(AnalysisPipeline, "accepts_run_local_settings", False):
                 # Scope only the built-in pair selection; injected pipelines
                 # keep their existing constructor and run contracts.
                 if run.batch_mode == "draft_review" and getattr(AnalysisPipeline, "accepts_frozen_rule_targets", False) is True:
@@ -3831,6 +3916,15 @@ def execute_analysis(
                 if (persisted_plan != format_plan or tuple(row.id for row in persisted_inputs) != format_input_ids
                         or result.model_used or result.prompt_tokens or result.completion_tokens):
                     raise ReviewInputFormatUnavailable(REVIEW_FORMAT_PROOF_UNAVAILABLE)
+                if rules_only:
+                    _require_rules_only_pristine(db, run)
+                    require_rules_only_settings(get_settings(), batch_mode=run.batch_mode, coverage=run.batch_coverage)
+                    model_observation = result.diagnostics.get("model")
+                    if (result.model_used is not False or type(result.prompt_tokens) is not int
+                            or type(result.completion_tokens) is not int
+                            or type(model_observation) is not dict or model_observation.get("enabled") is not False
+                            or model_observation.get("provider_calls") != []):
+                        raise RulesOnlyReviewUnavailable()
                 if anchors:
                     try:
                         project_json_fact_review(result, documents, anchors)
@@ -3852,7 +3946,9 @@ def execute_analysis(
                     "charged_tokens": result.prompt_tokens + result.completion_tokens,
                     "charged_token_semantics": "heuristic_or_reported_internal_debit", "provider_calls": None,
                 }
-            result.diagnostics["account_provider_execution"] = {
+            result.diagnostics["account_provider_execution"] = (
+                {"identity": dict(RULES_ONLY_IDENTITY), "available": False,
+                 "unavailable_reason": None} if rules_only else {
                 "identity": provider_runtime.identity,
                 "available": provider_runtime.available,
                 "unavailable_reason": (
@@ -3868,7 +3964,7 @@ def execute_analysis(
                     }
                     else "provider_unavailable"
                 ),
-            }
+            })
             checkpoint()
             review_result = None
             baseline_reported_tokens = (
@@ -3897,87 +3993,93 @@ def execute_analysis(
                 if previous_usage is not None
                 else 0
             )
-            character_stage_settings = _character_stage_settings_for_run(
-                settings, run
-            )
-            character_stage_result = None
-            character_stage = None
-            character_failure_stage = "character_stage_initialization"
-            character_review_clues = ()
-            character_stage_db = CharacterConsistencyDatabase(
-                SessionLocal,
-                run_id=run_id,
-                worker_token=token,
-            )
-            if settings.enable_character_consistency:
-                checkpoint()
-                _emit_owned(
-                    db,
-                    run_id,
-                    token,
-                    "character_consistency",
-                    76,
-                    "正在从冻结设定与新稿中核对角色一致性",
+            if rules_only:
+                from .character_consistency_stage import _empty_stage_result
+
+                character_review_clues = ()
+                character_stage_result = _empty_stage_result("disabled", "feature_disabled")
+            else:
+                character_stage_settings = _character_stage_settings_for_run(
+                    settings, run
                 )
-            try:
-                if run is None:
-                    raise ValueError("analysis run is unavailable")
-                character_stage = CharacterConsistencyStage(
-                    settings=character_stage_settings,
-                    provider=_CharacterConsistencyAccountingProvider(
-                        character_stage_settings,
-                        character_usage_tracker,
-                    ),
-                    checkpoint=checkpoint,
-                    observation_recorder=CharacterObservationRecorder(),
-                    observation_applicable=run.batch_mode != "baseline_build",
-                )
-                character_failure_stage = "character_stage_execution"
-                character_stage_result = character_stage.run(
-                    character_stage_db,
+                character_stage_result = None
+                character_stage = None
+                character_failure_stage = "character_stage_initialization"
+                character_review_clues = ()
+                character_stage_db = CharacterConsistencyDatabase(
+                    SessionLocal,
                     run_id=run_id,
-                    project_id=run.project_id,
-                    documents=frozen_documents,
-                    metadata=frozen_metadata,
-                    **({"excluded_document_ids": excluded_ids} if excluded_ids else {}),
-                    remaining_run_tokens=max(
-                        0,
-                        settings.per_run_token_budget
-                        - pipeline_budget_debit
-                        - historical_charged_tokens,
-                    ),
+                    worker_token=token,
                 )
-                character_stage_db.raise_if_ownership_lost()
-                character_failure_stage = "character_claim_resolution_validation"
-                claim_resolution = validate_claim_resolution_payload(
-                    character_stage_db, run=run,
-                    payload=character_stage_result.diagnostics.get(CLAIM_RESOLUTION_KEY),
-                )
-                if claim_resolution is not None:
-                    character_stage_result.diagnostics[CLAIM_RESOLUTION_KEY] = claim_resolution
-                character_failure_stage = "character_explanation_assertion_validation"
-                assertion_refs = validate_explanation_assertion_payload(
-                    character_stage_db, run=run,
-                    payload=character_stage_result.diagnostics.get(EXPLANATION_ASSERTION_REFS_KEY),
-                )
-                if assertion_refs is not None:
-                    character_stage_result.diagnostics[EXPLANATION_ASSERTION_REFS_KEY] = assertion_refs
-            except (AnalysisCancelled, WorkerLeaseLost, AnalysisDeadlineExceeded):
-                raise
-            except Exception as exc:
-                character_stage_result = failed_character_consistency_stage()
-                recording_failed = character_stage is not None and getattr(character_stage, "observation_recording_failed", False)
-                character_stage_result.diagnostics["failure_diagnostic_v1"] = _safe_character_failure(
-                    exc, stage="character_observation_recording" if recording_failed else character_failure_stage,
-                )
-                character_stage_result.diagnostics["observation_recording"] = {
-                    "status": "failed",
-                    "reason_code": (
-                        "observation_recording_failed"
-                        if recording_failed
-                        else "character_stage_failed"
-                    ),
-                }
+                if settings.enable_character_consistency:
+                    checkpoint()
+                    _emit_owned(
+                        db,
+                        run_id,
+                        token,
+                        "character_consistency",
+                        76,
+                        "正在从冻结设定与新稿中核对角色一致性",
+                    )
+                try:
+                    if run is None:
+                        raise ValueError("analysis run is unavailable")
+                    character_stage = CharacterConsistencyStage(
+                        settings=character_stage_settings,
+                        provider=_CharacterConsistencyAccountingProvider(
+                            character_stage_settings,
+                            character_usage_tracker,
+                        ),
+                        checkpoint=checkpoint,
+                        observation_recorder=CharacterObservationRecorder(),
+                        observation_applicable=run.batch_mode != "baseline_build",
+                    )
+                    character_failure_stage = "character_stage_execution"
+                    character_stage_result = character_stage.run(
+                        character_stage_db,
+                        run_id=run_id,
+                        project_id=run.project_id,
+                        documents=frozen_documents,
+                        metadata=frozen_metadata,
+                        **({"excluded_document_ids": excluded_ids} if excluded_ids else {}),
+                        remaining_run_tokens=max(
+                            0,
+                            settings.per_run_token_budget
+                            - pipeline_budget_debit
+                            - historical_charged_tokens,
+                        ),
+                    )
+                    character_stage_db.raise_if_ownership_lost()
+                    character_failure_stage = "character_claim_resolution_validation"
+                    claim_resolution = validate_claim_resolution_payload(
+                        character_stage_db, run=run,
+                        payload=character_stage_result.diagnostics.get(CLAIM_RESOLUTION_KEY),
+                    )
+                    if claim_resolution is not None:
+                        character_stage_result.diagnostics[CLAIM_RESOLUTION_KEY] = claim_resolution
+                    character_failure_stage = "character_explanation_assertion_validation"
+                    assertion_refs = validate_explanation_assertion_payload(
+                        character_stage_db, run=run,
+                        payload=character_stage_result.diagnostics.get(EXPLANATION_ASSERTION_REFS_KEY),
+                    )
+                    if assertion_refs is not None:
+                        character_stage_result.diagnostics[EXPLANATION_ASSERTION_REFS_KEY] = assertion_refs
+                except (AnalysisCancelled, WorkerLeaseLost, AnalysisDeadlineExceeded):
+                    raise
+                except Exception as exc:
+                    character_stage_result = failed_character_consistency_stage()
+                    recording_failed = character_stage is not None and getattr(character_stage, "observation_recording_failed", False)
+                    character_stage_result.diagnostics["failure_diagnostic_v1"] = _safe_character_failure(
+                        exc, stage="character_observation_recording" if recording_failed else character_failure_stage,
+                    )
+                    character_stage_result.diagnostics["observation_recording"] = {
+                        "status": "failed",
+                        "reason_code": (
+                            "observation_recording_failed"
+                            if recording_failed
+                            else "character_stage_failed"
+                        ),
+                    }
 
             tracked_character_usage = character_usage_tracker.safe_dict(
                 terminal_status="completed"
@@ -4401,11 +4503,12 @@ def execute_analysis(
             db.execute(
                 delete(AnalysisRecordRow).where(AnalysisRecordRow.run_id == run_id)
             )
-            db.execute(
-                delete(AnalysisDiagnosticRow).where(
-                    AnalysisDiagnosticRow.run_id == run_id
+            if not rules_only:
+                db.execute(
+                    delete(AnalysisDiagnosticRow).where(
+                        AnalysisDiagnosticRow.run_id == run_id
+                    )
                 )
-            )
             db.add_all(record_rows)
             for issue in result.issues:
                 extra = dict(issue.metadata)
@@ -4479,9 +4582,15 @@ def execute_analysis(
             }
             # The worker includes this run's authorized protocol selection;
             # health has no run context and describes deployment defaults.
-            result.diagnostics["runtime_provenance"] = safe_runtime_provenance(
-                character_stage_settings
-            )
+            if rules_only:
+                result.diagnostics["rules_only_execution"] = {
+                    "profile": RULES_ONLY_EXECUTION,
+                    "model_requested": False,
+                }
+            else:
+                result.diagnostics["runtime_provenance"] = safe_runtime_provenance(
+                    character_stage_settings
+                )
             persisted_diagnostics = dict(result.diagnostics)
             character_diagnostics = persisted_diagnostics.get("character_consistency")
             if (
@@ -4502,11 +4611,15 @@ def execute_analysis(
             db.add(AnalysisDiagnosticRow(
                 run_id=run_id, payload=persisted_diagnostics
             ))
-            cost = configured_cost_usd(
+            cost = 0 if rules_only else configured_cost_usd(
                 result.prompt_tokens, result.completion_tokens, get_settings()
             )
             if execution_deadline is not None:
                 execution_deadline.checkpoint()
+            rules_only_completion = (
+                AnalysisRunRow.provider_config_id.is_(None), AnalysisRunRow.prompt_tokens == 0,
+                AnalysisRunRow.completion_tokens == 0, AnalysisRunRow.estimated_cost_usd == 0,
+            ) if rules_only else ()
             completed = db.execute(
                 update(AnalysisRunRow)
                 .where(
@@ -4514,6 +4627,7 @@ def execute_analysis(
                     AnalysisRunRow.status == "running",
                     AnalysisRunRow.cancel_requested.is_(False),
                     _owned_run_clause(run_id, token),
+                    *rules_only_completion,
                 )
                 .values(
                     prompt_tokens=result.prompt_tokens,
@@ -4526,6 +4640,8 @@ def execute_analysis(
             if completed != 1:
                 db.rollback()
                 checkpoint()
+                if rules_only:
+                    raise RulesOnlyReviewUnavailable()
                 raise WorkerLeaseLost("run could not be completed by this worker")
 
             # Comparison depends on the final diagnostics and on the guarded
@@ -4533,12 +4649,13 @@ def execute_analysis(
             # valid analysis, but it must also never leave a completed recheck
             # looking silently pending: roll back its savepoint and persist an
             # explicit all-unverifiable comparison instead.
-            try:
-                with db.begin_nested():
-                    materialize_run_comparison(db, run_id)
-            except Exception:
-                with db.begin_nested():
-                    mark_comparison_unverifiable(db, run_id)
+            if not rules_only:
+                try:
+                    with db.begin_nested():
+                        materialize_run_comparison(db, run_id)
+                except Exception:
+                    with db.begin_nested():
+                        mark_comparison_unverifiable(db, run_id)
 
             last_progress = db.scalar(
                 select(func.max(RunEventRow.progress)).where(
@@ -4583,7 +4700,7 @@ def execute_analysis(
                 execution_deadline.checkpoint()
             db.commit()
     except AnalysisCancelled:
-        interrupted_usage = _combined_interrupted_usage(
+        interrupted_usage = None if rules_only else _combined_interrupted_usage(
             pipeline,
             investigator_usage,
             issue_review_usage,
@@ -4597,6 +4714,7 @@ def execute_analysis(
             error=None,
             message="任务已按取消请求停止",
             interrupted_usage=interrupted_usage,
+            preserve_diagnostics=rules_only,
         )
     except WorkerLeaseHeartbeatError:
         if raise_on_failure:
@@ -4608,7 +4726,7 @@ def execute_analysis(
         try:
             _checkpoint(run_id, token, heartbeat)
         except AnalysisCancelled:
-            interrupted_usage = _combined_interrupted_usage(
+            interrupted_usage = None if rules_only else _combined_interrupted_usage(
                 pipeline,
                 investigator_usage,
                 issue_review_usage,
@@ -4622,6 +4740,7 @@ def execute_analysis(
                 error=None,
                 message="任务已按取消请求停止",
                 interrupted_usage=interrupted_usage,
+                preserve_diagnostics=rules_only,
             )
             return
         except WorkerLeaseHeartbeatError:
@@ -4637,6 +4756,23 @@ def execute_analysis(
             execution_deadline is not None and execution_deadline.remaining_seconds() <= 0
         )
         public_error = ANALYSIS_TIMEOUT_ERROR if timed_out else safe_analysis_error(exc)
+        if rules_only:
+            # Stop without auto-retry or lowering the contract, even if an old
+            # attempt left corrupt or positive usage/accounting fields.
+            if not _finalize_terminal(
+                run_id, token, "failed", error=public_error, message=public_error,
+                preserve_diagnostics=True,
+            ):
+                try:
+                    _checkpoint(run_id, token, heartbeat)
+                except AnalysisCancelled:
+                    _finalize_terminal(
+                        run_id, token, "cancelled", error=None,
+                        message="任务已按取消请求停止", preserve_diagnostics=True,
+                    )
+                except WorkerLeaseLost:
+                    pass
+            return
         if finalize_failure or timed_out:
             interrupted_usage = _combined_interrupted_usage(
                 None if timed_out and completed_pipeline_usage is not None else pipeline,

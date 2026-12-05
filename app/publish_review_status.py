@@ -357,7 +357,7 @@ def publication_review_status(db, *, project_id, document_id, document_version, 
     # created_at/id index supplies this order. Excluded modes still consume
     # window slots; unseen history cannot then be called an exhaustive absence.
     window = db.execute(select(AnalysisRunRow.id, AnalysisRunRow.status, AnalysisRunRow.batch_mode,
-        AnalysisRunRow.batch_coverage).where(AnalysisRunRow.project_id == project_id)
+        AnalysisRunRow.batch_coverage, AnalysisRunRow.provider_identity).where(AnalysisRunRow.project_id == project_id)
         .order_by(AnalysisRunRow.created_at.desc(), AnalysisRunRow.id.desc()).limit(_RUN_WINDOW + 1)).all()
     candidates = [row for row in window[:_RUN_WINDOW] if row.status == "completed" and row.batch_mode in ("draft_review", "full_review")]
     unavailable = len(window) > _RUN_WINDOW

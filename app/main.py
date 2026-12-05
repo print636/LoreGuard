@@ -126,7 +126,8 @@ from .review_input_format import (
     REVIEW_FORMAT_INCOMPATIBLE, REVIEW_FORMAT_MEMBER_LIMIT_EXCEEDED, ReviewFormatPlan,
     ReviewInputFormatUnavailable, add_document_review_format, allows_review_format_repair_preview,
     has_unexecutable_review_format, load_run_review_format,
-    require_ordinary_review_format,
+    require_ordinary_review_format, require_rules_only_settings, rules_only_authority,
+    exact_rules_only_identity, has_rules_only_profile, RulesOnlyReviewUnavailable, RULES_ONLY_IDENTITY,
 )
 from .review_input_plan import (
     build_explicit_format_review_input_plan,
@@ -466,6 +467,7 @@ class AnalysisRunIntentIn(BaseModel):
     no_formal_context_expected: bool = Field(default=False, strict=True)
     character_review_enabled: bool = Field(default=False, strict=True)
     character_baseline_run_id: str | None = Field(default=None, min_length=1, max_length=36)
+    review_execution: Literal["deterministic_rules_v1"] | None = None
     sensitivity: Literal[
         "conservative", "balanced", "exploratory"
     ] = "balanced"
@@ -635,8 +637,11 @@ def _review_batch_intent(payload: AnalysisRunIntentIn) -> dict:
         character_choice["character_baseline_run_id"] = payload.character_baseline_run_id
     elif payload.character_baseline_run_id is not None:
         raise HTTPException(422, "仅在新稿启用角色审查时指定基线")
+    if "review_execution" in payload.model_fields_set and payload.review_execution is None:
+        raise HTTPException(422, "审查执行方式不能为空")
     return {
         **character_choice,
+        **({"review_execution": payload.review_execution} if payload.review_execution is not None else {}),
         "mode": payload.mode,
         "sensitivity": payload.sensitivity,
         "requested_target_document_ids": requested,
@@ -1936,6 +1941,7 @@ def _require_idempotency_operation(
     recheck_baseline_run_id: str | None = None,
     review_batch_intent: dict | None = None,
     expected_review_plan_signature: str | None = None,
+    rules_only_actor_id: str | None = None,
     recheck_character_review: bool | None = None,
     recheck_expected_input_signature: str | None = None,
 ) -> None:
@@ -1960,10 +1966,17 @@ def _require_idempotency_operation(
             coverage.get("no_formal_context_expected", False)
         ),
     }
+    if "review_execution" in coverage:
+        actual_intent["review_execution"] = coverage["review_execution"]
     if settings.character_review_requires_opt_in:
         actual_intent.setdefault("character_review_enabled", False)
     if (
         actual_source == retried_from_run_id
+        and has_rules_only_profile(run) == (rules_only_actor_id is not None)
+        and (rules_only_actor_id is None or (
+            run.requested_by_user_id == rules_only_actor_id and run.provider_config_id is None
+            and exact_rules_only_identity(run.provider_identity)
+        ))
         and actual_baseline == recheck_baseline_run_id
         and (
             recheck_character_review is None
@@ -1979,6 +1992,12 @@ def _require_idempotency_operation(
                 and coverage.get("expected_review_plan_signature") == expected_review_plan_signature)
         )
     ):
+        if rules_only_actor_id is not None:
+            try:
+                if load_run_review_format(db, run) is None:
+                    raise RulesOnlyReviewUnavailable()
+            except ReviewInputFormatUnavailable as exc:
+                raise _review_format_request_error(exc) from None
         return
     raise HTTPException(
         409,
@@ -6361,7 +6380,28 @@ def _review_input_plan_changed() -> HTTPException:
     })
 
 
+def rules_only_author_entry_enabled() -> bool:
+    """Dormant until author preview/confirmation UI and deployment are reviewed."""
+    return False
+
+
+def _check_rules_only_request(payload: AnalysisRunIntentIn, context: AuthContext, *, submit=False) -> bool:
+    if payload.review_execution is None:
+        return False
+    if (context.role != "owner" or context.anonymous or not context.user_id
+            or not rules_only_author_entry_enabled()
+            or payload.mode != "draft_review" or not payload.target_document_ids
+            or payload.character_review_enabled is not False
+            or "character_review_enabled" not in payload.model_fields_set
+            or payload.character_baseline_run_id is not None
+            or (submit and getattr(payload, "expected_review_plan_signature", None) is None)):
+        raise _review_format_request_error(RulesOnlyReviewUnavailable())
+    return True
+
+
 def _review_format_request_error(exc: ReviewInputFormatUnavailable) -> HTTPException:
+    if isinstance(exc, RulesOnlyReviewUnavailable):
+        return HTTPException(409, detail={"code": "review_rules_only_unavailable", "message": str(exc)})
     if str(exc) == REVIEW_FORMAT_MEMBER_LIMIT_EXCEEDED:
         return HTTPException(409, detail={
             "code": "review_format_member_limit_exceeded",
@@ -6391,6 +6431,7 @@ def _resolve_review_input_plan(
 def _resolve_review_input_plan_with_format(
     db, project_id: str, request: AnalysisRunIntentIn, *, expected_signature: str | None = None,
     allow_format_plan: bool = True, allow_format_repair_preview: bool = False,
+    rules_authority: str | None = None,
 ) -> tuple[list[DocumentRow], dict[str, str], dict, dict, ReviewFormatPlan | None]:
     selected_contexts: dict[str, dict] = {}
     try:
@@ -6402,8 +6443,11 @@ def _resolve_review_input_plan_with_format(
             plan, format_plan = build_explicit_format_review_input_plan(
                 db, project_id=project_id, documents=documents, batch_roles=roles,
                 coverage=coverage, narrative_contexts=selected_contexts,
+                rules_only_authority=rules_authority,
             )
-            if format_plan is not None:
+            if rules_authority is not None:
+                require_rules_only_settings(settings, batch_mode=request.mode, coverage=coverage)
+            elif format_plan is not None:
                 try:
                     require_ordinary_review_format(settings, batch_mode=request.mode, coverage=coverage)
                 except ReviewInputFormatUnavailable as exc:
@@ -6458,6 +6502,7 @@ def preview_review_input_plan(
     headers = {"Cache-Control": "private, no-store"}
     response.headers.update(headers)
     try:
+        rules_only = _check_rules_only_request(payload, context)
         _require_explicit_draft_plan(_review_batch_intent(payload))
         with SessionLocal() as db:
             if db.get_bind().dialect.name == "sqlite":
@@ -6473,6 +6518,9 @@ def preview_review_input_plan(
             documents, batch_roles, coverage, plan, format_plan = _resolve_review_input_plan_with_format(
                 db, project_id, payload,
                 allow_format_repair_preview=context.role == "owner" and not context.anonymous,
+                rules_authority=(rules_only_authority(
+                    db, project_id=project_id, author_id=context.user_id, workspace_id=context.workspace_id,
+                ) if rules_only else None),
             )
             if coverage.get("character_review_enabled") is not True:
                 # These advisories are not part of the signed plan and are never
@@ -6499,6 +6547,7 @@ def start_analysis(
     context: AuthContext = Depends(require_csrf),
 ) -> dict:
     request = payload or AnalysisRunIn()
+    rules_only = _check_rules_only_request(request, context, submit=True)
     intent = _review_batch_intent(request)
     expected_signature = request.expected_review_plan_signature
     if expected_signature is not None:
@@ -6524,6 +6573,7 @@ def start_analysis(
                 retried_from_run_id=None,
                 review_batch_intent=intent,
                 expected_review_plan_signature=expected_signature,
+                rules_only_actor_id=context.user_id if rules_only else None,
             )
             return _accepted_run_payload(db, existing, created=False)
         review_format_plan = None
@@ -6534,6 +6584,9 @@ def start_analysis(
         else:
             documents, batch_roles, coverage, _, review_format_plan = _resolve_review_input_plan_with_format(
                 db, project_id, request, expected_signature=expected_signature,
+                rules_authority=(rules_only_authority(
+                    db, project_id=project_id, author_id=context.user_id, workspace_id=context.workspace_id,
+                ) if rules_only else None),
             )
             coverage["expected_review_plan_signature"] = expected_signature
             freeze_explicit_rule_exception_policy(request.mode, coverage, settings)
@@ -6546,15 +6599,16 @@ def start_analysis(
             coverage[BOUNDED_CHINESE_CUSTODY_POLICY_KEY] = BOUNDED_CHINESE_CUSTODY_POLICY_V1
         if timing is not None:
             coverage[EXECUTION_LIMITS_KEY] = timing
-        provider_runtime = account_provider_runtime(
-            db, user_id=context.user_id, base_settings=settings
-        )
-        _require_character_review_provider(coverage, provider_runtime)
-        enforce_daily_model_budget(
-            db,
-            context.workspace_id,
-            model_available=provider_runtime.available,
-        )
+        if not rules_only:
+            provider_runtime = account_provider_runtime(
+                db, user_id=context.user_id, base_settings=settings
+            )
+            _require_character_review_provider(coverage, provider_runtime)
+            enforce_daily_model_budget(
+                db,
+                context.workspace_id,
+                model_available=provider_runtime.available,
+            )
         run = AnalysisRunRow(
             project_id=project_id,
             requested_by_user_id=context.user_id,
@@ -6563,9 +6617,12 @@ def start_analysis(
             sensitivity=request.sensitivity,
             batch_coverage=coverage,
         )
-        bind_account_provider_to_run(
-            db, run, user_id=context.user_id, base_settings=settings
-        )
+        if rules_only:
+            run.provider_identity = dict(RULES_ONLY_IDENTITY)
+        else:
+            bind_account_provider_to_run(
+                db, run, user_id=context.user_id, base_settings=settings
+            )
         try:
             run, created = _create_run_or_load_winner(
                 db,
@@ -6597,6 +6654,7 @@ def start_analysis(
             retried_from_run_id=None,
             review_batch_intent=intent,
             expected_review_plan_signature=expected_signature,
+            rules_only_actor_id=context.user_id if rules_only else None,
         )
         payload = _accepted_run_payload(db, run, created=created)
         run_id = run.id
@@ -6750,6 +6808,8 @@ def retry_run(
     with SessionLocal() as db:
         old = _run_in_workspace(db, run_id, context.workspace_id)
         if not old: raise HTTPException(404, "分析任务不存在")
+        if has_rules_only_profile(old):
+            raise _review_format_request_error(RulesOnlyReviewUnavailable())
         existing = _idempotent_run(db, old.project_id, idempotency_key)
         if existing is not None:
             _require_idempotency_operation(
