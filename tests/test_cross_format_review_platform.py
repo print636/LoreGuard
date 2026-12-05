@@ -180,7 +180,9 @@ def _run_count(state):
         return db.scalar(select(func.count()).select_from(AnalysisRunRow))
 
 
-def test_signed_cross_format_review_persists_native_issue_and_exact_raw_exports(cross_format_api, capsys):
+def test_signed_cross_format_review_persists_native_issue_and_exact_raw_exports(
+    cross_format_api, capsys, monkeypatch,
+):
     state = cross_format_api
     material = _materials(state)
     plan = _preview(state, material)
@@ -222,7 +224,21 @@ def test_signed_cross_format_review_persists_native_issue_and_exact_raw_exports(
         replace_document_id=material.structured["id"],
     )
     assert newer["version"] == 3 and newer["id"] != material.structured["id"]
-    service.execute_analysis(run_id, raise_on_failure=True)
+    native_results = []
+    original_pipeline_run = service.AnalysisPipeline.run
+
+    def observe_native_result(pipeline, *args, **kwargs):
+        result = original_pipeline_run(pipeline, *args, **kwargs)
+        native_results.append(result)
+        return result
+
+    # Keep the actual result so we also see the warnings appended by the
+    # worker after the native pipeline finishes, before event aggregation.
+    with monkeypatch.context() as signed_observer:
+        signed_observer.setattr(service.AnalysisPipeline, "run", observe_native_result)
+        service.execute_analysis(run_id, raise_on_failure=True)
+    (native_result,) = native_results
+    signed_warnings = tuple(native_result.warnings)
 
     def publication_advisory(document):
         prefix = f"/api/v1/projects/{material.project_id}/documents/{document['id']}"
@@ -261,7 +277,21 @@ def test_signed_cross_format_review_persists_native_issue_and_exact_raw_exports(
         warnings = list(db.scalars(select(RunEventRow.message).where(
             RunEventRow.run_id == run_id, RunEventRow.stage == "warning",
         )))
-        assert not any(material.plain["name"] in message and "JSON" in message for message in warnings)
+        def named_json_warnings(name):
+            prefixes = tuple(f"{name}: {kind}" for kind in (
+                "JSON 指令数组第 ", "JSON parse error:", "JSON 指令解析第 ",
+            ))
+            return tuple(warning for warning in signed_warnings if warning.startswith(prefixes))
+
+        bad_warning = (
+            f"{material.bad['name']}: JSON 指令数组第 2 项应是文本。"
+            "原稿仍冻结，但该稿未参与本次审查；请改正后用修订稿重新发起。"
+        )
+        assert named_json_warnings(material.bad["name"]) == (bad_warning,)
+        assert named_json_warnings(material.plain["name"]) == ()
+        # Persisted events may group unrelated documents' warnings. Confirm
+        # the known bad warning is published, not where other substrings land.
+        assert any(message == bad_warning or message.startswith(bad_warning + "；") for message in warnings)
         records = list(db.scalars(select(AnalysisRecordRow).where(AnalysisRecordRow.run_id == run_id)))
         assert material.bad["id"] not in {row.evidence["document_id"] for row in records}
         facts = [row for row in records if row.kind == "fact" and row.attrs.get("subject") == "刻纹尺"]
