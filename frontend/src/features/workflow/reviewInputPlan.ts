@@ -1,4 +1,4 @@
-import type { AnalysisRunRequest, GuidedDocument } from "./guidedReview.ts";
+import type { AnalysisRunRequest, GuidedDocument, ScopedGuidedDocument } from "./guidedReview.ts";
 
 export type ReviewInputSource = {
   id: string;
@@ -84,6 +84,83 @@ function normalizeStructuredInputPreflight(
       group, ...(row.format_origin === "verified_json_revision" ? { formatOrigin: row.format_origin } : {}) });
   }
   return { status, items, uncheckedCount: data.unchecked_count };
+}
+
+export type ReviewFormatRepairOnly = {
+  items: StructuredInputPreflight["items"];
+};
+
+function onlyKeys(row: Record<string, unknown> | null, keys: string[]): row is Record<string, unknown> {
+  return row !== null && Object.keys(row).length === keys.length && keys.every(key => Object.hasOwn(row, key));
+}
+
+export function normalizeReviewFormatRepairOnly(
+  value: unknown, projectId: string, request: AnalysisRunRequest,
+  selected: GuidedDocument[], documents: ScopedGuidedDocument[],
+): ReviewFormatRepairOnly | null {
+  const wrapper = record(value), detail = record(wrapper?.detail), repair = record(detail?.repair_only);
+  const ids = request.target_document_ids || [];
+  if (request.mode !== "draft_review" || request.character_review_enabled || request.character_baseline_run_id ||
+      request.expected_review_plan_signature || !ids.length || ids.length > 256 || new Set(ids).size !== ids.length ||
+      !onlyKeys(wrapper, ["detail"]) || !onlyKeys(detail, ["code", "message", "repair_only"]) ||
+      detail.code !== "review_format_policy_incompatible" || typeof detail.message !== "string" ||
+      !onlyKeys(repair, ["kind", "project_id", "sensitivity", "no_formal_context_expected", "selected_versions", "items"]) ||
+      repair.kind !== "verified_json_item_repairs_v1" || repair.project_id !== projectId ||
+      repair.sensitivity !== request.sensitivity || repair.no_formal_context_expected !== Boolean(request.no_formal_context_expected) ||
+      !Array.isArray(repair.selected_versions) || repair.selected_versions.length !== ids.length ||
+      !Array.isArray(repair.items) || !repair.items.length || repair.items.length > 32) return null;
+
+  const byId = new Map<string, ScopedGuidedDocument | null>();
+  for (const document of documents) byId.set(document.id, byId.has(document.id) ? null : document);
+  const selectedById = new Map(selected.map(source => [source.id, source]));
+  if (selected.length !== ids.length || selectedById.size !== ids.length) return null;
+  const expectedIds = new Set(ids);
+  function exactCurrent(id: string, group: FormatRevisionGroup) {
+    const source = byId.get(id);
+    const context = source?.narrative_context;
+    if (!source || source.project_id !== projectId || source.active !== true || source.document_role !== "chapter" ||
+        context?.resolution_state !== "confirmed") return null;
+    const publication = context.publication_status;
+    return (group === "target" ? expectedIds.has(id) && (publication === "draft" || publication === "in_review")
+      : !expectedIds.has(id) && !request.no_formal_context_expected && publication === "published") ? source : null;
+  }
+  function exactScope(source: GuidedDocument, identity: Record<string, unknown>) {
+    const context = source.narrative_context;
+    const revision = context?.context_revision ?? context?.revision;
+    return integer(identity.context_revision) && identity.context_revision > 0 &&
+      revision === identity.context_revision &&
+      (context?.context_revision === undefined || context.revision === undefined || context.context_revision === context.revision) &&
+      typeof identity.scope_sha256 === "string" && /^[0-9a-f]{64}$/.test(identity.scope_sha256) &&
+      context?.scope_sha256 === identity.scope_sha256;
+  }
+  const pendingIds = new Set(ids);
+  for (const raw of repair.selected_versions) {
+    const row = record(raw);
+    if (!onlyKeys(row, ["document_id", "document_version", "context_revision", "scope_sha256"]) || !label(row.document_id, 36) ||
+        !integer(row.document_version) || row.document_version < 1 || !pendingIds.delete(row.document_id)) return null;
+    const expected = selectedById.get(row.document_id), current = exactCurrent(row.document_id, "target");
+    if (!expected || !current || expected.version !== row.document_version ||
+        current.version !== row.document_version || expected.name !== current.name ||
+        !exactScope(current, row) || !exactScope(expected, row)) return null;
+  }
+  const seen = new Set<string>();
+  const items: ReviewFormatRepairOnly["items"] = [];
+  for (const raw of repair.items) {
+    const item = record(raw);
+    if (!onlyKeys(item, ["document_id", "document_name", "document_version", "invalid_item_index", "group",
+      "format_origin", "context_revision", "scope_sha256"]) ||
+        !label(item.document_id, 36) || !label(item.document_name) || !integer(item.document_version) || item.document_version < 1 ||
+        !integer(item.invalid_item_index) || item.invalid_item_index < 1 ||
+        (item.group !== "target" && item.group !== "background") ||
+        item.format_origin !== "verified_json_revision" || item.document_name.toLowerCase().endsWith(".json") ||
+        !hasFormatRevisionSource(item.document_name, item.format_origin) || seen.has(item.document_id)) return null;
+    const current = exactCurrent(item.document_id, item.group);
+    if (!current || current.name !== item.document_name || current.version !== item.document_version || !exactScope(current, item)) return null;
+    seen.add(item.document_id);
+    items.push({ id: current.id, name: current.name, version: current.version, group: item.group,
+      invalidItemIndex: item.invalid_item_index, formatOrigin: item.format_origin });
+  }
+  return { items };
 }
 
 function scopeLabels(scope: Record<string, unknown> | null): string[] {

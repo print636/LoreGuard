@@ -321,24 +321,42 @@ def read_frozen_review_format(db, run, snapshots, contexts, narratives, *, refre
         _require(claims[row.id].binding_sha256 == _binding(run, row, member, marker))
     return plan
 
-def require_ordinary_review_format(settings, *, batch_mode, coverage):
-    """Check actual configured stages without changing flags or resolving a key."""
+_EXTRA_REVIEW_FORMAT_STAGES = (
+    "enable_review_agent", "enable_embeddings", "enable_evidence_investigator", "enable_issue_evidence_review",
+)
+
+
+def _ordinary_review_format_intent(batch_mode, coverage):
+    return (batch_mode == "draft_review" and type(coverage) is dict
+            and coverage.get("mode") == "draft_review"
+            and coverage.get("character_review_enabled", False) is False
+            and coverage.get("character_baseline_run_id") is None
+            and not coverage.get("recheck_baseline_run_id"))
+
+
+def _review_format_character_active(settings, *, batch_mode, coverage):
     from .account_provider import run_character_review_consented
 
-    ordinary = (batch_mode == "draft_review" and type(coverage) is dict
-                and coverage.get("mode") == "draft_review"
-                and coverage.get("character_review_enabled", False) is False
-                and coverage.get("character_baseline_run_id") is None
-                and not coverage.get("recheck_baseline_run_id"))
-    incompatible = any(getattr(settings, name, None) is not False for name in (
-        "enable_model_extraction", "enable_review_agent", "enable_embeddings",
-        "enable_evidence_investigator", "enable_issue_evidence_review",
-    ))
-    if (not ordinary or incompatible or (
-            settings.enable_character_consistency
-            and run_character_review_consented(settings, batch_mode=batch_mode, coverage=coverage)
-    )):
+    return settings.enable_character_consistency and run_character_review_consented(
+        settings, batch_mode=batch_mode, coverage=coverage,
+    )
+
+
+def require_ordinary_review_format(settings, *, batch_mode, coverage):
+    """Check actual configured stages without changing flags or resolving a key."""
+    ordinary = _ordinary_review_format_intent(batch_mode, coverage)
+    incompatible = any(getattr(settings, name, None) is not False
+                       for name in ("enable_model_extraction", *_EXTRA_REVIEW_FORMAT_STAGES))
+    if not ordinary or incompatible or _review_format_character_active(settings, batch_mode=batch_mode, coverage=coverage):
         raise ReviewInputFormatUnavailable(REVIEW_FORMAT_INCOMPATIBLE)
+
+
+def allows_review_format_repair_preview(settings, *, batch_mode, coverage):
+    """Read-only advisory for the normal Local Pro mismatch, not a way to start."""
+    return (_ordinary_review_format_intent(batch_mode, coverage)
+            and getattr(settings, "enable_model_extraction", None) is True
+            and all(getattr(settings, name, None) is False for name in _EXTRA_REVIEW_FORMAT_STAGES)
+            and not _review_format_character_active(settings, batch_mode=batch_mode, coverage=coverage))
 
 
 def load_run_review_format_inputs(db, run, *, refresh=False):

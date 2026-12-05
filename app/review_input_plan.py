@@ -99,6 +99,75 @@ def structured_input_preflights(
     return target_preflight, background_preflight
 
 
+def verified_review_format_repair_only(
+    documents, batch_roles, plan: dict, format_plan: ReviewFormatPlan, narrative_contexts: dict,
+) -> dict | None:
+    """Project only actual bad-item advice, never the signed plan or its secrets."""
+    project_id = plan["project_id"]
+    intent = plan["intent"]
+    if format_plan.project_id != project_id:
+        return None
+    target_ids = intent["requested_target_document_ids"]
+    target_versions = {row["document_id"]: row["document_version"] for row in plan["targets"]}
+    if not target_ids or len(target_ids) != len(target_versions) or set(target_ids) != set(target_versions):
+        return None
+    def scope_binding(document_id):
+        # The same public context identity already returned with current docs.
+        context = narrative_contexts.get(document_id, {})
+        revision, scope_sha = context.get("context_revision"), context.get("scope_sha256")
+        if (context.get("resolution_state") != "confirmed" or type(revision) is not int or revision < 1
+                or type(scope_sha) is not str or len(scope_sha) != 64):
+            return None
+        return {"context_revision": revision, "scope_sha256": scope_sha}
+
+    target_bindings = {document_id: scope_binding(document_id) for document_id in target_ids}
+    if not all(target_bindings.values()):
+        return None
+    verified = {
+        (member.document_id, member.document_name, member.document_version, member.batch_role)
+        for member in format_plan.members
+        if member.interpretation_kind == "json_directives" and member.changes_legacy_interpretation
+        and member.document_role == "chapter"
+    }
+    if not verified:
+        return None
+    targets, backgrounds = structured_input_preflights(documents, batch_roles, plan, format_plan=format_plan)
+    items = []
+    for group, rows, preflight in (
+        ("target", plan["targets"], targets), ("background", plan["backgrounds"], backgrounds),
+    ):
+        eligible = {row["document_id"] for row in rows
+                    if row["resolution_state"] == "confirmed" and row["document_role"] == "chapter"
+                    and row["publication_status"] in ({"draft", "in_review"} if group == "target" else {"published"})}
+        for item in preflight["items"]:
+            document_id = item["document_id"]
+            name, version = item["document_name"], item["document_version"]
+            binding = scope_binding(document_id)
+            if (binding is not None and document_id in eligible and item.get("format_origin") == "verified_json_revision"
+                    and (document_id, name, version, group) in verified):
+                items.append({
+                    "document_id": document_id, "document_name": name, "document_version": version,
+                    "invalid_item_index": item["invalid_item_index"], "group": group,
+                    "format_origin": "verified_json_revision", **binding,
+                })
+    if not items:
+        return None
+    # Bind inert advice to the same public versions and scope identity; omit
+    # bodies, content digests, settings, background lists and signatures.
+    return {
+        "kind": "verified_json_item_repairs_v1",
+        "project_id": project_id,
+        "sensitivity": intent["sensitivity"],
+        "no_formal_context_expected": intent["no_formal_context_expected"],
+        "selected_versions": [
+            {"document_id": document_id, "document_version": target_versions[document_id],
+             **target_bindings[document_id]}
+            for document_id in target_ids
+        ],
+        "items": items,
+    }
+
+
 def build_review_input_plan(
     db, *, project_id, documents, batch_roles, coverage, narrative_contexts,
 ) -> dict:

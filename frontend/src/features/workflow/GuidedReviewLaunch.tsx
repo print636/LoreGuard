@@ -20,7 +20,7 @@ import {
   isConfirmed,
   type AnalysisRunRequest,
   type BaselineRunSummary,
-  type GuidedDocument,
+  type ScopedGuidedDocument,
   type ReviewSensitivity,
 } from "./guidedReview";
 import ReviewInputPlanPanel from "./ReviewInputPlanPanel";
@@ -34,7 +34,7 @@ type Props = {
   projectId: string;
   selectionUserId: string;
   selectionWorkspaceId: string;
-  documents: GuidedDocument[];
+  documents: ScopedGuidedDocument[];
   runs: RunSummary[];
   busy: boolean;
   projectLoading: boolean;
@@ -259,7 +259,14 @@ export default function GuidedReviewLaunch({
   } : null;
   const planScope = draftRequest ? JSON.stringify([storageKey, draftRequest,
     selectedDrafts.map(document => [document.id, document.name, document.version])]) : "";
-  const candidate = draftRequest ? { scope: planScope, request: draftRequest, selected: selectedDrafts } : null;
+  // Only repair advice depends on the still-current active version and context.
+  // Leave the normal signed plan's cache key and request unchanged.
+  const repairContext = useMemo(() => JSON.stringify(documents.filter(row => row.active).map(row => {
+    const context = row.narrative_context;
+    return [row.project_id, row.id, row.name, row.version, row.document_role, context?.resolution_state,
+      context?.publication_status, context?.context_revision, context?.revision, context?.scope_sha256];
+  })), [documents]);
+  const candidate = draftRequest ? { scope: planScope, request: draftRequest, selected: selectedDrafts, repairContext, documents } : null;
   const manualFormatCheck = formatRevisionReturn
     ? `“${formatRevisionReturn.target.name}”v${formatRevisionReturn.target.version} 的旧核对已失效。请刷新资料后重新核对本次用稿；没有启动审查。`
     : undefined;
@@ -599,12 +606,14 @@ export default function GuidedReviewLaunch({
                 {returnNotice && <p className="stageNotice" role="status">{returnNotice}</p>}
                 <ReviewInputPlanPanel state={inputPlan.state} selfCheck={draftOnlyAvailable} refreshing={inputPlan.refreshing} onRetry={() => void inputPlan.retry()}
                   historyFormatReturn={historyFormatReturn}
-                  canOpenHistoryFormatRevision={target => !busy && !action && !projectLoading &&
-                    inputPlan.state.status === "ready" && Boolean(exactPublishedHistorySource(inputPlan.state.plan.backgrounds, target)) &&
+                  canOpenHistoryFormatRevision={target => !busy && !action && !projectLoading && !inputPlan.refreshing &&
+                    (inputPlan.state.status === "ready" ? Boolean(exactPublishedHistorySource(inputPlan.state.plan.backgrounds, target))
+                      : inputPlan.state.status === "repair_only" && inputPlan.state.repair.items.some(item =>
+                          item.group === "background" && item.id === target.id && item.name === target.name && item.version === target.version)) &&
                     Boolean(canOpenHistoryFormatRevision?.(target))}
                   openHistoryFormatRevision={onOpenHistoryFormatRevision
                     ? target => onOpenHistoryFormatRevision({ kind: "history", target, selectedIds: selectedDraftIds, sensitivity }) : undefined}
-                  canOpenTargetFormatRevision={target => !busy && !action && !projectLoading &&
+                  canOpenTargetFormatRevision={target => !busy && !action && !projectLoading && !inputPlan.refreshing &&
                     selectedDrafts.some(row => row.id === target.id && row.name === target.name && row.version === target.version) &&
                     Boolean(canOpenTargetFormatRevision?.(target))}
                   openTargetFormatRevision={onOpenTargetFormatRevision

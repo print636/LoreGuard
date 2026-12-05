@@ -1078,3 +1078,178 @@ def test_native_long_name_checks_bad_proof_before_v1_fallback(cross_format_api, 
     _assert_long_name_proof_rejected(state, launch, intent, v1)
     with capsys.disabled():
         print(f"P119_NATIVE_LONG_NAMES_BAD_PROOF_REJECTED_{bad_proof.upper()}")
+
+
+def test_local_pro_settings_repair_only_preview_preserves_hard_start_boundary(
+    cross_format_api, monkeypatch, capsys,
+):
+    from app import auth
+    from app.db import (
+        AnalysisRunExecutionRow, DocumentNarrativeContextRevisionRow,
+        DocumentRevisionReviewFormatRow, DocumentRow, DocumentUploadReceiptRow,
+    )
+
+    state = cross_format_api
+    client = state.client
+    material = _materials(state)
+    near = _document(client, material.project_id, name="appendix-near.md", role="chapter", publication="draft")
+    foreign_project = _project(client)["id"]
+    foreign = _document(client, foreign_project, name="appendix.md", role="chapter", publication="draft")
+    from tests.test_docx_import import make_docx
+
+    text = make_docx("<w:p><w:r><w:t>Night-log original source.</w:t></w:r></w:p>")
+    upload = client.post(f"/api/v1/projects/{material.project_id}/documents",
+                         files={"file": ("night-log.docx", text,
+                                         "application/vnd.openxmlformats-officedocument.wordprocessingml.document")},
+                         data={"document_role": "chapter", "narrative_context": json.dumps({
+                             "resolution_state": "confirmed", "publication_status": "draft",
+                             "scope": {"timeline_key": "main"},
+                         })})
+    assert upload.status_code == 201, upload.text
+    prior_history = upload.json()
+    bad_body = '{"directives":["@fact subject=seal predicate=material value=iron",{"note":"synthetic"}]}'
+    historical = _document(
+        client, material.project_id, name="night-log-import.json", role="chapter", publication="draft",
+        replace_document_id=prior_history["id"], content=bad_body,
+    )
+    assert (historical["name"], historical["version"]) == ("night-log.docx", 2)
+    release = client.post(f"/api/v1/projects/{material.project_id}/documents/{historical['id']}/publish", json={
+        "expected_document_version": historical["version"],
+        "expected_revision": historical["narrative_context"]["context_revision"],
+    })
+    assert release.status_code == 201 and release.json()["publication_status"] == "published"
+    assert release.json()["revision"] == historical["narrative_context"]["context_revision"] + 1
+    eligible = client.post(material.launch + "/input-plan", json=material.intent)
+    assert eligible.status_code == 200 and "repair_only" not in eligible.json()
+    assert eligible.json()["structured_background_preflight"]["items"] == [{
+        "document_id": historical["id"], "document_name": historical["name"], "document_version": 2,
+        "format_origin": "verified_json_revision", "invalid_item_index": 2,
+    }]
+    old_signature = eligible.json()["plan_signature"]
+    assert len(old_signature) == 64
+
+    def snapshot():
+        with state.sessions() as db:
+            return tuple(tuple(db.execute(select(model.__table__).order_by(*model.__table__.primary_key.columns)))
+                         for model in (DocumentRow, DocumentNarrativeContextRevisionRow,
+                                       DocumentRevisionReviewFormatRow, DocumentUploadReceiptRow,
+                                       AnalysisRunRow, AnalysisRunInputRow, AnalysisRunInputReviewFormatRow,
+                                       AnalysisRunExecutionRow, AnalysisDiagnosticRow, AnalysisRecordRow,
+                                       IssueRow, RunEventRow))
+
+    def verify_no_runtime(*_args, **_kwargs):
+        pytest.fail("repair-only must not resolve a provider or enforce a task budget")
+
+    locked = state.settings.model_copy(update={
+        "enable_model_extraction": True, "enable_character_consistency": True,
+        "auth_secret_key": "test-auth-secret-for-repair-preview-only",
+    })
+    monkeypatch.setattr(main, "settings", locked)
+    monkeypatch.setattr(auth, "get_settings", lambda: locked)
+    monkeypatch.setattr(main, "account_provider_runtime", verify_no_runtime)
+    monkeypatch.setattr(main, "enforce_daily_model_budget", verify_no_runtime)
+    token = "test-csrf-token-for-repair-preview-only"
+    client.cookies.set(auth.CSRF_COOKIE, token)
+    csrf = {"X-CSRF-Token": token}
+    actor = AuthContext(user_id=LOCAL_USER_ID, workspace_id=LOCAL_WORKSPACE_ID, role="owner",
+                        anonymous=False, session_id="test-repair-preview", csrf_hash=auth._digest_token(token, locked))
+    monkeypatch.setitem(main.app.dependency_overrides, get_auth_context, lambda: actor)
+    initial = snapshot()
+
+    def preview(intent=material.intent):
+        return client.post(material.launch + "/input-plan", json=intent, headers=csrf)
+
+    def generic(response, status, code=None):
+        assert response.status_code == status, response.text
+        detail = response.json()["detail"]
+        if code:
+            assert detail["code"] == code
+        assert "repair_only" not in detail and "plan_signature" not in response.text
+
+    missing_csrf = client.post(material.launch + "/input-plan", json=material.intent)
+    generic(missing_csrf, 403)
+    denied = preview()
+    assert denied.status_code == 409 and denied.headers["cache-control"] == "private, no-store"
+    outer = denied.json()
+    assert set(outer) == {"detail"} and set(outer["detail"]) == {"code", "message", "repair_only"}
+    assert outer["detail"]["code"] == "review_format_policy_incompatible"
+
+    def scope_receipt(doc, group=None):
+        metadata = release.json() if group == "background" else doc["narrative_context"]
+        revision = metadata.get("context_revision") or metadata["revision"]
+        return {"context_revision": revision, "scope_sha256": metadata["scope_sha256"]}
+
+    assert outer["detail"]["repair_only"] == {
+        "kind": "verified_json_item_repairs_v1", "project_id": material.project_id,
+        "sensitivity": "balanced", "no_formal_context_expected": False,
+        "selected_versions": [
+            {"document_id": doc["id"], "document_version": doc["version"], **scope_receipt(doc)}
+            for doc in sorted([material.structured, material.bad, material.plain], key=lambda row: row["id"])
+        ],
+        "items": [
+            {"document_id": doc["id"], "document_name": doc["name"], "document_version": 2,
+             "format_origin": "verified_json_revision", "invalid_item_index": 2, "group": group, **scope_receipt(doc, group)}
+            for doc, group in ((material.bad, "target"), (historical, "background"))
+        ],
+    }
+    assert all(value not in denied.text for value in (old_signature, "plan_signature", "synthetic", near["id"], foreign["id"]))
+    generic(client.post(material.launch, headers=csrf, json={
+        **material.intent, "expected_review_plan_signature": old_signature,
+    }), 409, "review_format_policy_incompatible")
+    generic(preview({**material.intent, "target_document_ids": [foreign["id"]]}), 404)
+    generic(preview({**material.intent, "mode": "full_review", "target_document_ids": None}), 422)
+    # The conservative attachment is for the default primary-extraction mismatch,
+    # not an authenticated view of otherwise ineligible extra-stage requests.
+    with monkeypatch.context() as extra:
+        extra.setattr(main, "settings", locked.model_copy(update={"enable_review_agent": True}))
+        generic(preview(), 409, "review_format_policy_incompatible")
+    with monkeypatch.context() as role:
+        role.setitem(main.app.dependency_overrides, get_auth_context, lambda: AuthContext(
+            user_id=actor.user_id, workspace_id=actor.workspace_id, role="editor", anonymous=False,
+            session_id=actor.session_id, csrf_hash=actor.csrf_hash,
+        ))
+        generic(preview(), 409, "review_format_policy_incompatible")
+    with monkeypatch.context() as wrong_workspace:
+        wrong_workspace.setitem(main.app.dependency_overrides, get_auth_context, lambda: AuthContext(
+            user_id=actor.user_id, workspace_id="other-synthetic-workspace", role="owner", anonymous=False,
+            session_id=actor.session_id, csrf_hash=actor.csrf_hash,
+        ))
+        generic(preview(), 404)
+    assert snapshot() == initial and _run_count(state) == 0
+
+    # Bad proof is never converted into a warning. Restore the exact file proof
+    # before the synthetic author explicitly supplies a new revision.
+    with state.sessions.begin() as db:
+        proof = db.get(DocumentRevisionReviewFormatRow, material.bad["id"])
+        saved_hash, proof.content_sha256 = proof.content_sha256, "0" * 64
+    damaged = snapshot()
+    generic(preview(), 409, "review_format_proof_unavailable")
+    assert snapshot() == damaged
+    with state.sessions.begin() as db:
+        db.get(DocumentRevisionReviewFormatRow, material.bad["id"]).content_sha256 = saved_hash
+
+    def author_revision(doc, upload_name, publication):
+        response = client.post(f"/api/v1/projects/{material.project_id}/documents/text", headers=csrf, json={
+            "name": upload_name,
+            "content": "{\n  \"directives\": [\n    \"@fact subject=seal predicate=material value=iron\"\n  ]\n}\n",
+            "document_role": "chapter", "replace_document_id": doc["id"],
+            "narrative_context": {"resolution_state": "confirmed", "publication_status": publication,
+                                  "scope": {"timeline_key": "main"}},
+        })
+        assert response.status_code == 201, response.text
+        updated = response.json()
+        assert (updated["name"], updated["version"], updated["id"] != doc["id"]) == (doc["name"], 3, True)
+        return updated
+
+    # History returns as draft (no inherited publication). Only these explicit
+    # test revisions write; the preview/failed submit do not.
+    author_revision(historical, "night-log-repair.json", "draft")
+    repaired = author_revision(material.bad, "appendix-repair.json", "draft")
+    after_author_edit = snapshot()
+    generic(preview(), 404)  # retired v2 ID
+    next_intent = {**material.intent, "target_document_ids": [material.structured["id"], repaired["id"], material.plain["id"]]}
+    generic(preview(next_intent), 409, "review_format_policy_incompatible")
+    assert snapshot() == after_author_edit and _run_count(state) == 0
+    assert not state.attempts and not state.dispatched
+    with capsys.disabled():
+        print("P122_NATIVE_LOCAL_PRO_409_REPAIR_ONLY_NO_START")

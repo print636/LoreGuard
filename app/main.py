@@ -124,7 +124,7 @@ from .story_samples import (
 )
 from .review_input_format import (
     REVIEW_FORMAT_INCOMPATIBLE, REVIEW_FORMAT_MEMBER_LIMIT_EXCEEDED, ReviewFormatPlan,
-    ReviewInputFormatUnavailable, add_document_review_format,
+    ReviewInputFormatUnavailable, add_document_review_format, allows_review_format_repair_preview,
     has_unexecutable_review_format, load_run_review_format,
     require_ordinary_review_format,
 )
@@ -132,6 +132,7 @@ from .review_input_plan import (
     build_explicit_format_review_input_plan,
     build_review_input_plan,
     structured_input_preflights,
+    verified_review_format_repair_only,
 )
 from .report_evidence_preview import (
     HABIT_SCOPE_REFS_KEY,
@@ -6389,7 +6390,7 @@ def _resolve_review_input_plan(
 
 def _resolve_review_input_plan_with_format(
     db, project_id: str, request: AnalysisRunIntentIn, *, expected_signature: str | None = None,
-    allow_format_plan: bool = True,
+    allow_format_plan: bool = True, allow_format_repair_preview: bool = False,
 ) -> tuple[list[DocumentRow], dict[str, str], dict, dict, ReviewFormatPlan | None]:
     selected_contexts: dict[str, dict] = {}
     try:
@@ -6403,9 +6404,19 @@ def _resolve_review_input_plan_with_format(
                 coverage=coverage, narrative_contexts=selected_contexts,
             )
             if format_plan is not None:
-                require_ordinary_review_format(
-                    settings, batch_mode=request.mode, coverage=coverage,
-                )
+                try:
+                    require_ordinary_review_format(settings, batch_mode=request.mode, coverage=coverage)
+                except ReviewInputFormatUnavailable as exc:
+                    if (allow_format_repair_preview and expected_signature is None
+                            and str(exc) == REVIEW_FORMAT_INCOMPATIBLE
+                            and allows_review_format_repair_preview(settings, batch_mode=request.mode, coverage=coverage)):
+                        repair = verified_review_format_repair_only(
+                            documents, roles, plan, format_plan, selected_contexts,
+                        )
+                        if repair is not None:
+                            failure = _review_format_request_error(exc)
+                            raise HTTPException(409, detail={**failure.detail, "repair_only": repair}) from None
+                    raise
         else:
             plan = build_review_input_plan(
                 db, project_id=project_id, documents=documents, batch_roles=roles,
@@ -6461,6 +6472,7 @@ def preview_review_input_plan(
                 raise HTTPException(404, "项目不存在")
             documents, batch_roles, coverage, plan, format_plan = _resolve_review_input_plan_with_format(
                 db, project_id, payload,
+                allow_format_repair_preview=context.role == "owner" and not context.anonymous,
             )
             if coverage.get("character_review_enabled") is not True:
                 # These advisories are not part of the signed plan and are never
