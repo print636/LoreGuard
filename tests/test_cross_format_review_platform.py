@@ -913,3 +913,168 @@ def test_real_docx_logical_name_survives_bad_json_and_corrected_frozen_review(cr
     assert not state.attempts
     with capsys.disabled():
         print("P111_DOCX_LOGICAL_JSON_NATIVE_REVIEW_OK", flush=True)
+
+
+def _long_markdown_filename(prefix, length):
+    name = prefix.ljust(length - 3, "a") + ".md"
+    assert len(name) == length
+    return name
+
+
+def _upload_long_name_fixture(state, project_id, name, publication, body, *, replaces=None):
+    form = {"document_role": "chapter", "narrative_context": json.dumps({
+        "resolution_state": "confirmed", "publication_status": publication,
+        "scope": {"timeline_key": "main"},
+    })}
+    if replaces is not None:
+        form["replace_document_id"] = replaces
+    response = state.client.post(
+        f"/api/v1/projects/{project_id}/documents",
+        files={"file": (name, body.encode("utf-8"), "application/json" if name.endswith(".json") else "text/markdown")},
+        data=form,
+    )
+    assert response.status_code == 201, response.text
+    return response.json()
+
+
+def _long_name_v1_plan(state, project_id, target_ids):
+    intent = {"mode": "draft_review", "character_review_enabled": False, "target_document_ids": target_ids}
+    request = main.AnalysisRunIntentIn(**intent)
+    with state.sessions() as db:
+        contexts = {}
+        documents, roles, coverage = main._review_batch_selection(
+            db, project_id=project_id, payload=request, selected_contexts_out=contexts,
+        )
+        v1 = build_review_input_plan(
+            db, project_id=project_id, documents=documents, batch_roles=roles,
+            coverage=coverage, narrative_contexts=contexts,
+        )
+    return f"/api/v1/projects/{project_id}/analysis-runs", intent, v1
+
+
+def _assert_long_name_proof_rejected(state, launch, intent, v1):
+    preview = state.client.post(launch + "/input-plan", json=intent)
+    submitted = state.client.post(launch, json={**intent, "expected_review_plan_signature": v1["plan_signature"]})
+    for response in (preview, submitted):
+        assert response.status_code == 409, response.text
+        assert response.json()["detail"]["code"] == "review_format_proof_unavailable"
+    assert _run_count(state) == 0 and not state.dispatched and not state.attempts
+
+
+def test_native_long_name_unchanged_review_preserves_v1_preview_and_first_launch(cross_format_api, capsys):
+    from app.db import DocumentRevisionReviewFormatRow, DocumentRow
+
+    state = cross_format_api
+    project_id = _project(state.client)["id"]
+    expected = {}
+    targets, legacy_ids = [], []
+    for proof, width, publication in (
+        ("legacy", 255, "draft"), ("legacy", 256, "published"),
+        ("typed", 255, "published"), ("typed", 256, "draft"),
+    ):
+        name = _long_markdown_filename(proof, width)
+        body = f"# 合成{proof}正文 {width}\r\n窗台铺着银灰石。\r\n"
+        doc = _upload_long_name_fixture(state, project_id, name, publication, body)
+        assert (doc["name"], doc["version"], doc["uploaded_format"]) == (name, 1, "markdown")
+        expected[doc["id"]] = (name, 1, body)
+        if publication == "draft":
+            targets.append(doc["id"])
+        if proof == "legacy":
+            legacy_ids.append(doc["id"])
+
+    # SQLite accepted these names on upload. Emulate untouched pre-0027 rows
+    # by removing both new fields only; do not modify old name/content/context.
+    with state.sessions.begin() as db:
+        for doc_id, (_name, version, body) in expected.items():
+            row = db.get(DocumentRow, doc_id)
+            proof = db.get(DocumentRevisionReviewFormatRow, doc_id)
+            assert row.review_format_version == 1
+            assert (proof.interpretation_kind, proof.document_version, proof.content_sha256) == (
+                "plain_text", version, sha256(body.encode("utf-8")).hexdigest(),
+            )
+            if doc_id in legacy_ids:
+                row.review_format_version = None
+                db.delete(proof)
+
+    launch, intent, v1 = _long_name_v1_plan(state, project_id, targets)
+    preview = state.client.post(launch + "/input-plan", json=intent)
+    assert preview.status_code == 200, preview.text
+    plan = preview.json()
+    assert plan["plan_signature"] == v1["plan_signature"]
+    assert {row["document_id"] for row in plan["targets"]} == set(targets)
+    assert {row["document_id"] for row in plan["backgrounds"]} == set(expected) - set(targets)
+    assert {row["document_id"]: (row["document_name"], row["document_version"])
+            for row in plan["targets"] + plan["backgrounds"]} == {
+        doc_id: (name, version) for doc_id, (name, version, _body) in expected.items()
+    }
+    assert _run_count(state) == 0 and not state.dispatched
+    accepted = state.client.post(launch, json={**intent, "expected_review_plan_signature": v1["plan_signature"]})
+    assert accepted.status_code == 202, accepted.text
+    run_id = accepted.json()["id"]
+    with state.sessions() as db:
+        run = db.get(AnalysisRunRow, run_id)
+        assert run.status == "queued" and run.batch_coverage["expected_review_plan_signature"] == v1["plan_signature"]
+        assert REVIEW_FORMAT_COVERAGE_KEY not in run.batch_coverage
+        assert db.scalar(select(func.count()).select_from(AnalysisRunInputReviewFormatRow)) == 0
+        frozen = list(db.scalars(select(AnalysisRunInputRow).where(AnalysisRunInputRow.run_id == run_id)))
+        assert len(frozen) == len(expected)
+        assert {row.document_id: (row.document_name, row.document_version, row.content) for row in frozen} == expected
+        assert all(row.content_sha256 == sha256(row.content.encode("utf-8")).hexdigest() for row in frozen)
+    assert _run_count(state) == 1 and state.dispatched == [run_id] and not state.attempts
+    with capsys.disabled():
+        print("P119_NATIVE_LONG_NAMES_V1_FIRST_ACCEPTED")
+
+
+@pytest.mark.parametrize("long_member", ("affected_target", "inherited_background"))
+def test_native_long_names_cannot_downgrade_affected_v2_review(cross_format_api, capsys, long_member):
+    from app.db import DocumentRevisionReviewFormatRow, DocumentRow
+
+    state = cross_format_api
+    project_id = _project(state.client)["id"]
+    target_name = _long_markdown_filename("draft", 256) if long_member == "affected_target" else "draft.md"
+    history_name = _long_markdown_filename("history", 256) if long_member == "inherited_background" else "history.md"
+    old = _upload_long_name_fixture(state, project_id, target_name, "draft", "旧稿：轮架是铜。")
+    history = _upload_long_name_fixture(state, project_id, history_name, "published", "旧章：轮架是竹。")
+    body = '{\r\n  "directives": [\r\n    ' + json.dumps("@fact subject=测风环 predicate=轮架材质 value=银") + '\r\n  ]\r\n}\r\n'
+    doc = _upload_long_name_fixture(state, project_id, "repair.json", "draft", body, replaces=old["id"])
+    assert (doc["name"], doc["version"], doc["uploaded_format"], doc["replaces_document_id"]) == (
+        target_name, 2, "json", old["id"],
+    )
+    with state.sessions.begin() as db:
+        proof = db.get(DocumentRevisionReviewFormatRow, doc["id"])
+        assert (proof.interpretation_kind, proof.document_version, proof.content_sha256) == (
+            "json_directives", 2, sha256(body.encode("utf-8")).hexdigest(),
+        )
+        if long_member == "inherited_background":
+            # A different legacy member, not the short format-changing target,
+            # exceeds the bound on members of this would-be V2 plan.
+            db.get(DocumentRow, history["id"]).review_format_version = None
+            db.delete(db.get(DocumentRevisionReviewFormatRow, history["id"]))
+
+    launch, intent, v1 = _long_name_v1_plan(state, project_id, [doc["id"]])
+    assert [row["document_id"] for row in v1["targets"]] == [doc["id"]]
+    assert [row["document_id"] for row in v1["backgrounds"]] == [history["id"]]
+    _assert_long_name_proof_rejected(state, launch, intent, v1)
+    with capsys.disabled():
+        print(f"P119_NATIVE_LONG_NAMES_AFFECTED_V2_REJECTED_{long_member.upper()}")
+
+
+@pytest.mark.parametrize("bad_proof", ("orphan", "wrong_hash"))
+def test_native_long_name_checks_bad_proof_before_v1_fallback(cross_format_api, capsys, bad_proof):
+    from app.db import DocumentRevisionReviewFormatRow, DocumentRow
+
+    state = cross_format_api
+    project_id = _project(state.client)["id"]
+    doc = _upload_long_name_fixture(
+        state, project_id, _long_markdown_filename("marked", 256), "draft", "草稿：木窗朝东。",
+    )
+    _upload_long_name_fixture(state, project_id, "history.md", "published", "旧章：石窗朝东。")
+    with state.sessions.begin() as db:
+        if bad_proof == "orphan":
+            db.get(DocumentRow, doc["id"]).review_format_version = None
+        else:
+            db.get(DocumentRevisionReviewFormatRow, doc["id"]).content_sha256 = "0" * 64
+    launch, intent, v1 = _long_name_v1_plan(state, project_id, [doc["id"]])
+    _assert_long_name_proof_rejected(state, launch, intent, v1)
+    with capsys.disabled():
+        print(f"P119_NATIVE_LONG_NAMES_BAD_PROOF_REJECTED_{bad_proof.upper()}")

@@ -22,6 +22,7 @@ REVIEW_FORMAT_INCOMPATIBLE = "当前审查设置无法使用此跨格式用稿�
 REVIEW_FORMAT_MEMBER_LIMIT_EXCEEDED = "本次用稿超过跨格式审查可核对的 256 份上限，未创建任务。"
 REVIEW_FORMAT_JSON_UNLOCATABLE = "本次有 JSON 指令的冻结原文出处无法核对，审查未完成；请按原稿检查指令结构后重新核对用稿。"
 _MAX_MEMBERS = 256
+_MAX_V2_DOCUMENT_NAME_CHARS = 255
 _REVISION_LOOKUP_CHUNK = 128
 _DOC_SCHEMA = 1
 _UPLOAD_KINDS = {
@@ -110,7 +111,9 @@ def review_plan_intent(coverage: dict) -> dict:
 
 
 def _member(*, document_id, name, version, batch_role, context, content_sha, kind) -> ReviewFormatMember:
-    _require(_identity_text(document_id, 36) and _identity_text(name, 255)
+    # SQLite multipart can retain a longer logical name in a legitimate V1
+    # plan. Validate the intact name here; limit only the V2 frozen shape.
+    _require(_identity_text(document_id, 36) and type(name) is str and bool(name.strip())
              and type(version) is int and version > 0
              and type(batch_role) is str and batch_role in {"target", "background"}
              and type(context) is dict
@@ -122,6 +125,12 @@ def _member(*, document_id, name, version, batch_role, context, content_sha, kin
         document_id, name, version, batch_role, context["legacy_document_role"], context["legacy_story_scope"],
         content_sha, narrative_context_semantic_sha256(context), kind,
     )
+
+
+def _require_v2_member_limits(members) -> None:
+    if len(members) > _MAX_MEMBERS:
+        raise ReviewInputFormatUnavailable(REVIEW_FORMAT_MEMBER_LIMIT_EXCEEDED)
+    _require(all(_identity_text(member.document_name, _MAX_V2_DOCUMENT_NAME_CHARS) for member in members))
 
 
 def current_review_format_members(db, *, project_id, documents, batch_roles, narrative_contexts):
@@ -160,8 +169,8 @@ def current_review_format_members(db, *, project_id, documents, batch_roles, nar
         out.append(_member(document_id=doc.id, name=doc.name, version=doc.version,
                            batch_role=batch_roles[doc.id], context=narrative_contexts[doc.id],
                            content_sha=content_sha, kind=kind))
-    if len(out) > _MAX_MEMBERS and any(member.changes_legacy_interpretation for member in out):
-        raise ReviewInputFormatUnavailable(REVIEW_FORMAT_MEMBER_LIMIT_EXCEEDED)
+    if any(member.changes_legacy_interpretation for member in out):
+        _require_v2_member_limits(out)
     return tuple(out)
 
 
@@ -169,8 +178,7 @@ def review_format_signature_material(original: dict, members: tuple[ReviewFormat
     """Only an affected, server-owned selection changes the signature material."""
     if not any(member.changes_legacy_interpretation for member in members):
         return original
-    if len(members) > _MAX_MEMBERS:
-        raise ReviewInputFormatUnavailable(REVIEW_FORMAT_MEMBER_LIMIT_EXCEEDED)
+    _require_v2_member_limits(members)
     _require(original.get("schema") == "review-input-plan-v1")
     rows = original["documents"]
     _require(len(rows) == len(members))
@@ -251,6 +259,7 @@ def _members_from_inputs(run, snapshots, contexts, narratives, kinds):
     for ordinal, (row, kind) in enumerate(zip(snapshots, kinds, strict=True)):
         context, narrative = contexts[row.id], narratives[row.id]
         _require(row.run_id == run.id and type(row.ordinal) is int and row.ordinal == ordinal
+                 and _identity_text(row.document_name, _MAX_V2_DOCUMENT_NAME_CHARS)
                  and row.content_sha256 == _hash(row.content)
                  and context.input_id == narrative.input_id == row.id
                  and type(narrative.schema_version) is int and narrative.schema_version == 1
