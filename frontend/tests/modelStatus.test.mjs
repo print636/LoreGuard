@@ -398,13 +398,36 @@ test('malformed counters and unknown reason values are conservative', () => {
   assert.match(unknownReason.detail, /最终未解决终态/);
 });
 
-test('zero successful chunks is clearly a limited preflight', () => {
+test('confirmed disabled main extraction is limited, not a provider fallback or an all-run claim', () => {
   const disabled = {enabled:false, configured:false, total_chunks:2,
     attempted_chunks:0, succeeded_chunks:0, failed_chunks:0, skipped_chunks:2,
     invalid_records:0, empty_response_chunks:0, reason_codes:['disabled']};
   const result = describeModelStatus(disabled);
   assert.equal(result.coverage, 'limited');
-  assert.match(result.label, /完全降级.*有限预检/);
+  assert.equal(result.label, '主抽取未启用');
+  assert.match(result.detail, /普通正文.*规则预检覆盖有限/);
+  assert.match(result.counts, /计划 2 · 尝试 0 · 成功 0 · 失败 0 · 跳过 2/);
+  assert.match(result.emptyCaveat, /不能证明没有/);
+  assert.equal(describeModelStatus({...disabled, used:true}).label, result.label);
+
+  for (const changes of [{configured:true}, {reason_codes:[]},
+    {reason_codes:['disabled','provider_error']}, {attempted_chunks:1, failed_chunks:1, skipped_chunks:1},
+    {repair_attempted:true}, {repair:{attempted:true}}]) {
+    const unclear = describeModelStatus({...disabled, ...changes});
+    assert.equal(unclear.coverage, 'limited');
+    assert.doesNotMatch(unclear.label, /未启用|完全降级/);
+  }
+  assert.equal(describeModelStatus({...disabled, skipped_chunks:1}).coverage, 'unknown');
+  assert.equal(describeModelStatus({...disabled, reason_codes:'disabled'}).coverage, 'unknown');
+});
+
+test('enabled extraction with real failures and zero successes remains visibly degraded', () => {
+  const failed = {...complete, succeeded_chunks:0, failed_chunks:complete.attempted_chunks,
+    reason_codes:['provider_error']};
+  const result = describeModelStatus(failed);
+  assert.equal(result.coverage, 'limited');
+  assert.match(result.label, /完全降级.*普通正文.*有限预检/);
+  assert.match(result.detail, /模型服务失败/);
   assert.match(result.emptyCaveat, /不能证明没有/);
 });
 

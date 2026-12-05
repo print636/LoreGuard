@@ -3322,14 +3322,14 @@ export default function App({ identity, onLoggedOut }: AppProps) {
                     : "所选运行尚未核实，旧运行诊断不会显示在这里。"}
                 </div> : <div className="recordGrid diagnosticGrid">
                   <div>
-                    <span>整体审查覆盖</span>
+                    <span>普通正文抽取与角色审查覆盖</span>
                     <code>{modelStatus.label}</code>
                     <small>
                       {modelStatus.counts}
                       <br />
                       {modelStatus.detail}
                       <br />
-                      按分块记录执行状态，不等于模型请求次数。
+                      按分块记录执行状态，不等于模型请求次数；不包含证据调查。
                     </small>
                   </div>
                   <div>
@@ -3577,6 +3577,7 @@ export default function App({ identity, onLoggedOut }: AppProps) {
                   {runInfo.status === "completed" && <div className="reviewCoverageCharacterGroup reportModelExecution" data-coverage={reportModelExecution.coverage}>
                     <b>{reportModelExecution.label}</b>
                     <span>{reportModelExecution.detail}</span>
+                    <span>这里仅说明普通正文抽取，不包含证据调查或角色审查。</span>
                     {!selectedRunHasUnparsedInput && reportExtractionScope && <span>{reportExtractionScope}</span>}
                   </div>}
                   <div className="reportFrozenInputs">

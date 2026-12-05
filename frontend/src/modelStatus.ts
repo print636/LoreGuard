@@ -580,8 +580,15 @@ export function describeModelStatus(model?: ModelDiagnostics): ModelStatusView {
       };
     }
   }
-  const reasonDetail = (model.reason_codes ?? [])
-    .map(code => reasons[code] ?? '其他执行限制').join('；');
+  const reasonCodes = model.reason_codes ?? [];
+  if (!Array.isArray(reasonCodes) || reasonCodes.some(code => typeof code !== 'string')) {
+    return {
+      coverage: 'unknown', label: 'AI 语义审查执行状态未知',
+      detail: '结构化执行原因无法核对，不能据此判断普通正文抽取的状态。', counts: '',
+      emptyCaveat: '执行记录不完整，当前结果不能证明没有其他问题。',
+    };
+  }
+  const reasonDetail = reasonCodes.map(code => reasons[code] ?? '其他执行限制').join('；');
   const invalidCounts = dispositionSupplied
     ? `观察到无效记录 ${invalid} · 最终未解决 ${unresolved} · 已恢复 ${recovered} · 固定 repair 路径 ${model.repair_final_path ?? 'not_needed'}`
     : invalid > 0
@@ -649,10 +656,30 @@ export function describeModelStatus(model?: ModelDiagnostics): ModelStatusView {
       counts, emptyCaveat: '本次模型覆盖不完整，当前结果不能证明没有其他问题。',
     };
   }
+  const repairFlags = [model.repair_attempted, model.repair_succeeded, model.repair_failed,
+    model.repair?.attempted, model.repair?.succeeded, model.repair?.failed];
+  const limitedCaveat = '普通正文的规则预检范围有限，当前结果不能证明没有其他问题。';
+  // This is the extractor's own disabled branch, not the combined run/model flag.
+  if (model.enabled === false && model.configured === false &&
+      attempted === 0 && succeeded === 0 && failed === 0 && skipped === total && invalid === 0 && empty === 0 &&
+      !repairIncomplete && !repairFlags.includes(true) && !agentIncomplete && reasonCodes.length === 1 && reasonCodes[0] === 'disabled') {
+    return {
+      coverage: 'limited', label: '主抽取未启用',
+      detail: '普通正文没有启用模型抽取；规则预检覆盖有限。', counts,
+      emptyCaveat: limitedCaveat,
+    };
+  }
+  if (model.enabled !== true || reasonCodes.includes('disabled')) {
+    return {
+      coverage: 'limited', label: '主抽取未记录完成的模型分块',
+      detail: '现有记录无法明确区分普通正文抽取未启用或未完成。', counts,
+      emptyCaveat: limitedCaveat,
+    };
+  }
   return {
-    coverage: 'limited', label: '模型完全降级：仅完成有限预检',
-    detail: reasonDetail || '本次没有分块完成模型语义抽取，仅运行确定性基线。', counts,
-    emptyCaveat: '本次仅完成有限预检，当前结果不能证明没有其他问题。',
+    coverage: 'limited', label: '模型完全降级：普通正文仅完成有限预检',
+    detail: reasonDetail || '没有分块完成模型语义抽取，普通正文只按确定性规则预检。', counts,
+    emptyCaveat: limitedCaveat,
   };
 }
 
