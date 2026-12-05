@@ -1,6 +1,7 @@
 import { documentRoles } from "../../documentContext";
-import { publicationStatuses } from "./guidedReview";
-import { exactPublishedHistorySource, type FormatRevisionTarget, type ReviewFormatRepairOnly, type ReviewInputPlan, type ReviewInputSource, type StructuredInputPreflight } from "./reviewInputPlan";
+import { publicationStatuses, type AnalysisRunRequest } from "./guidedReview";
+import { exactPublishedHistorySource, type FormatRevisionTarget, type ReviewFormatRepairOnly, type ReviewInputPlan, type ReviewInputSource,
+  type RulesOnlyOffer, type RulesOnlyReviewPlan, type StructuredInputPreflight } from "./reviewInputPlan";
 
 type FormatRevisionAction = {
   openTargetFormatRevision?: (item: FormatRevisionTarget) => void;
@@ -13,6 +14,9 @@ export type InputPlanState =
   | { status: "idle" | "loading"; scope: string }
   | { status: "ready"; scope: string; plan: ReviewInputPlan }
   | { status: "repair_only"; scope: string; repairContext: string; repair: ReviewFormatRepairOnly }
+  | { status: "rules_offer"; scope: string; repairContext: string; offer: RulesOnlyOffer }
+  | { status: "rules_loading"; scope: string; repairContext: string }
+  | { status: "rules_ready"; scope: string; repairContext: string; request: AnalysisRunRequest; plan: RulesOnlyReviewPlan }
   | { status: "failed" | "changed"; scope: string; message: string };
 
 function Sources({ title, rows, empty }: { title: string; rows: ReviewInputSource[]; empty?: string }) {
@@ -96,16 +100,17 @@ function HistoryReturnNotice({ expected, plan }: { expected: FormatRevisionTarge
 
 export default function ReviewInputPlanPanel({
   state, selfCheck, refreshing, onRetry, openTargetFormatRevision, canOpenTargetFormatRevision,
-  openHistoryFormatRevision, canOpenHistoryFormatRevision, historyFormatReturn,
+  openHistoryFormatRevision, canOpenHistoryFormatRevision, historyFormatReturn, onCheckRulesOnly, onDismissRulesOnly, controlsLocked,
 }: {
   state: InputPlanState; selfCheck: boolean; refreshing: boolean; onRetry: () => void;
   historyFormatReturn?: FormatRevisionTarget;
+  onCheckRulesOnly: () => void; onDismissRulesOnly: () => void; controlsLocked: boolean;
 } & FormatRevisionAction) {
   const formatNotice = state.status === "ready" ? visibleFormatNotice(state.plan.structuredInputPreflight) : undefined;
   const backgroundNotice = state.status === "ready" ? visibleFormatNotice(state.plan.structuredBackgroundPreflight) : undefined;
   const repairTargets = state.status === "repair_only" ? state.repair.items.filter(item => item.group === "target") : [];
   const repairHistory = state.status === "repair_only" ? state.repair.items.filter(item => item.group === "background") : [];
-  return <section className="reviewInputPlan" aria-label="核对本次用稿" aria-busy={state.status === "loading" || refreshing}>
+  return <section className="reviewInputPlan" aria-label="核对本次用稿" aria-busy={state.status === "loading" || state.status === "rules_loading" || refreshing}>
     <h4>核对本次用稿</h4>
     {state.status === "idle" && <p>选好新稿后，这里会列出本次真正要用的文稿和版本。</p>}
     {state.status === "loading" && <p role="status">正在核对真正要用的文稿和版本，尚未启动审查…</p>}
@@ -123,6 +128,26 @@ export default function ReviewInputPlanPanel({
       <p>即使修订了格式，在这套设置下仍不能启动这类审查。这里没有核清其余稿件的格式。</p>
       <button type="button" onClick={onRetry} disabled={refreshing}>{refreshing ? "正在刷新资料…" : "刷新用稿并重新核对"}</button>
     </>}
+    {state.status === "rules_offer" && <section className="reviewInputPlanFormat" aria-label="规则预检选项">
+      <h5>仅用规则预检</h5>
+      <p role="status">当前设置不能启动普通跨格式审查，未创建任务。你可以先按规则核对同一批用稿。</p>
+      <p>规则预检不调用模型、角色深审或调查，只核查能定位到原文的事实和规则。没有列出问题，不代表全文通过。</p>
+      <button type="button" onClick={onCheckRulesOnly} disabled={controlsLocked || refreshing}>按规则重新核对用稿</button>
+    </section>}
+    {state.status === "rules_loading" && <section className="reviewInputPlanFormat" aria-label="正在核对规则用稿">
+      <p role="status">正在核对规则预检要用的文稿和版本，尚未创建任务…</p>
+      <button type="button" onClick={onDismissRulesOnly} disabled={controlsLocked}>取消这次核对</button>
+    </section>}
+    {state.status === "rules_ready" && <section className="reviewInputPlanFormat" aria-label="规则预检用稿确认">
+      <h5>确认规则预检用稿</h5>
+      <p role="status">请核对文件名和版本。这次不会调用模型，也不会进行角色深审或调查；尚未创建任务。</p>
+      <p>只核查下列用稿中能定位到原文的事实和规则。没有列出问题，不代表全文通过。</p>
+      <div className="reviewInputPlanLists">
+        <Sources title="规则预检的新稿" rows={state.plan.targets} />
+        <Sources title="规则预检的背景" rows={state.plan.backgrounds} empty="本次没有适用的正式背景，只核查所选新稿。" />
+      </div>
+      <button type="button" onClick={onDismissRulesOnly} disabled={controlsLocked}>退出规则用稿核对</button>
+    </section>}
     {historyFormatReturn && <HistoryReturnNotice expected={historyFormatReturn} plan={state.status === "ready" ? state.plan : undefined} />}
     {state.status === "ready" && <>
       <p role="status">{formatNotice || backgroundNotice || historyFormatReturn

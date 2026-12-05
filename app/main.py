@@ -12,8 +12,10 @@ from typing import Annotated, Literal
 from uuid import UUID
 
 from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, Query, Response, UploadFile
+from fastapi.exception_handlers import request_validation_exception_handler
+from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import StreamingResponse
+from fastapi.responses import JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field
 from prometheus_client import CONTENT_TYPE_LATEST, generate_latest
@@ -128,6 +130,11 @@ from .review_input_format import (
     has_unexecutable_review_format, load_run_review_format,
     require_ordinary_review_format, require_rules_only_settings, rules_only_authority,
     exact_rules_only_identity, has_rules_only_profile, RulesOnlyReviewUnavailable, RULES_ONLY_IDENTITY,
+    RULES_ONLY_EXECUTION,
+)
+from .rules_only_confirmation import (
+    RULES_ONLY_OFFER_SCHEMA, local_pro_rules_only_choice, offer_scope_sha256,
+    preview_confirmation, verified_preview_confirmation, rules_only_source_lists,
 )
 from .review_input_plan import (
     build_explicit_format_review_input_plan,
@@ -258,6 +265,63 @@ async def lifespan(_: FastAPI):
 
 
 app = FastAPI(title="LoreGuard API", version="0.1.0", lifespan=lifespan)
+
+
+# These exact author routes accept a short-lived preview receipt. Validation
+# can carry the whole submitted object, not just the value at a known field.
+_REVIEW_VALIDATION_ROUTES = frozenset({
+    "/api/v1/projects/{project_id}/analysis-runs",
+    "/api/v1/projects/{project_id}/analysis-runs/input-plan",
+})
+_REVIEW_VALIDATION_BODY_FIELDS = frozenset({
+    "mode", "target_document_ids", "no_formal_context_expected", "character_review_enabled",
+    "character_baseline_run_id", "review_execution", "rules_only_offer_scope", "sensitivity",
+    "expected_review_plan_signature", "rules_only_confirmation",
+})
+_REVIEW_VALIDATION_MESSAGES = {
+    "missing": "Field required",
+    "extra_forbidden": "Extra inputs are not permitted",
+    "model_attributes_type": "Input should be an object",
+    "model_type": "Input should be an object",
+    "json_invalid": "Invalid JSON",
+    "literal_error": "Input is not a supported value",
+    "string_type": "Input should be a valid string",
+    "string_pattern_mismatch": "Input does not match the required format",
+    "string_too_short": "Input is too short",
+    "string_too_long": "Input is too long",
+    "bool_type": "Input should be a valid boolean",
+    "list_type": "Input should be a valid list",
+    "too_long": "Input contains too many items",
+}
+
+
+def _safe_review_validation_problem(problem: dict) -> dict:
+    kind = problem.get("type")
+    kind = kind if type(kind) is str and kind in _REVIEW_VALIDATION_MESSAGES else "value_error"
+    raw = problem.get("loc")
+    loc = ["body"]
+    if isinstance(raw, (tuple, list)) and raw:
+        if raw[0] == "body" and len(raw) >= 2 and kind != "extra_forbidden":
+            field = raw[1]
+            if type(field) is str and field in _REVIEW_VALIDATION_BODY_FIELDS:
+                loc = ["body", field]
+        elif tuple(raw) == ("path", "project_id"):
+            loc = ["path", "project_id"]
+        elif tuple(raw) == ("header", "Idempotency-Key"):
+            loc = ["header", "Idempotency-Key"]
+    return {"loc": loc, "type": kind, "msg": _REVIEW_VALIDATION_MESSAGES.get(kind, "Invalid request value")}
+
+
+@app.exception_handler(RequestValidationError)
+async def _review_confirmation_validation_error(request, exc):
+    route = request.scope.get("route")
+    if request.method == "POST" and getattr(route, "path", None) in _REVIEW_VALIDATION_ROUTES:
+        return JSONResponse(status_code=422, content={
+            "detail": [_safe_review_validation_problem(problem) for problem in exc.errors()],
+        })
+    return await request_validation_exception_handler(request, exc)
+
+
 settings = get_settings()
 
 
@@ -468,6 +532,7 @@ class AnalysisRunIntentIn(BaseModel):
     character_review_enabled: bool = Field(default=False, strict=True)
     character_baseline_run_id: str | None = Field(default=None, min_length=1, max_length=36)
     review_execution: Literal["deterministic_rules_v1"] | None = None
+    rules_only_offer_scope: str | None = Field(default=None, pattern=r"^[a-f0-9]{64}$")
     sensitivity: Literal[
         "conservative", "balanced", "exploratory"
     ] = "balanced"
@@ -475,6 +540,7 @@ class AnalysisRunIntentIn(BaseModel):
 
 class AnalysisRunIn(AnalysisRunIntentIn):
     expected_review_plan_signature: str | None = Field(default=None, pattern=r"^[a-f0-9]{64}$")
+    rules_only_confirmation: str | None = Field(default=None, pattern=r"^[0-9]{1,12}\.[a-f0-9]{64}$")
 
 
 class RecheckIn(BaseModel):
@@ -6381,12 +6447,17 @@ def _review_input_plan_changed() -> HTTPException:
 
 
 def rules_only_author_entry_enabled() -> bool:
-    """Dormant until author preview/confirmation UI and deployment are reviewed."""
-    return False
+    """Code-only capability; settings flags on ordinary instances do not grant it."""
+    return local_pro_rules_only_choice(settings)
 
 
 def _check_rules_only_request(payload: AnalysisRunIntentIn, context: AuthContext, *, submit=False) -> bool:
+    has_interaction_fields = bool(
+        {"rules_only_offer_scope", "rules_only_confirmation"} & payload.model_fields_set
+    )
     if payload.review_execution is None:
+        if has_interaction_fields:
+            raise _review_format_request_error(RulesOnlyReviewUnavailable())
         return False
     if (context.role != "owner" or context.anonymous or not context.user_id
             or not rules_only_author_entry_enabled()
@@ -6395,6 +6466,16 @@ def _check_rules_only_request(payload: AnalysisRunIntentIn, context: AuthContext
             or "character_review_enabled" not in payload.model_fields_set
             or payload.character_baseline_run_id is not None
             or (submit and getattr(payload, "expected_review_plan_signature", None) is None)):
+        raise _review_format_request_error(RulesOnlyReviewUnavailable())
+    # The previously-tested internal V3 plan contract is unchanged. Every
+    # reachable real factory entry also requires this separate interaction.
+    if local_pro_rules_only_choice(settings) and (
+        not context.session_id or payload.rules_only_offer_scope is None
+        or (submit and not verified_preview_confirmation(
+            settings.auth_secret_key, context, payload.rules_only_offer_scope,
+            payload.expected_review_plan_signature, payload.rules_only_confirmation,
+        ))
+    ):
         raise _review_format_request_error(RulesOnlyReviewUnavailable())
     return True
 
@@ -6418,6 +6499,39 @@ def _review_format_request_error(exc: ReviewInputFormatUnavailable) -> HTTPExcep
     })
 
 
+def _verified_rules_only_offer(
+    db, context: AuthContext | None, project_id, documents, roles, coverage, selected_contexts,
+):
+    if (not local_pro_rules_only_choice(settings) or context is None or context.anonymous
+            or context.role != "owner" or not context.session_id or not context.user_id):
+        return None
+    rules_coverage = {**coverage, "review_execution": RULES_ONLY_EXECUTION}
+    try:
+        require_rules_only_settings(settings, batch_mode="draft_review", coverage=rules_coverage)
+        if not rules_coverage.get("requested_target_document_ids"):
+            return None
+        authority = rules_only_authority(
+            db, project_id=project_id, author_id=context.user_id, workspace_id=context.workspace_id,
+        )
+        plan, frozen = build_explicit_format_review_input_plan(
+            db, project_id=project_id, documents=documents, batch_roles=roles,
+            coverage=rules_coverage, narrative_contexts=selected_contexts, rules_only_authority=authority,
+        )
+        if frozen is None:
+            return None
+        sources = rules_only_source_lists(plan, selected_contexts)
+        if sources is None:
+            return None
+    except (ReviewInputFormatUnavailable, CharacterTraitSnapshotLimitExceeded, ValueError):
+        return None
+    return {
+        "schema": RULES_ONLY_OFFER_SCHEMA, "project_id": project_id, "execution": RULES_ONLY_EXECUTION,
+        "scope_sha256": offer_scope_sha256(context, plan["plan_signature"]),
+        "intent": {key: value for key, value in plan["intent"].items() if key != "review_execution"},
+        **sources,
+    }
+
+
 def _resolve_review_input_plan(
     db, project_id: str, request: AnalysisRunIntentIn, *, expected_signature: str | None = None,
 ) -> tuple[list[DocumentRow], dict[str, str], dict, dict]:
@@ -6431,7 +6545,7 @@ def _resolve_review_input_plan(
 def _resolve_review_input_plan_with_format(
     db, project_id: str, request: AnalysisRunIntentIn, *, expected_signature: str | None = None,
     allow_format_plan: bool = True, allow_format_repair_preview: bool = False,
-    rules_authority: str | None = None,
+    rules_authority: str | None = None, author_interaction: AuthContext | None = None,
 ) -> tuple[list[DocumentRow], dict[str, str], dict, dict, ReviewFormatPlan | None]:
     selected_contexts: dict[str, dict] = {}
     try:
@@ -6447,6 +6561,12 @@ def _resolve_review_input_plan_with_format(
             )
             if rules_authority is not None:
                 require_rules_only_settings(settings, batch_mode=request.mode, coverage=coverage)
+                if author_interaction is not None:
+                    scope = offer_scope_sha256(author_interaction, plan["plan_signature"])
+                    sources = rules_only_source_lists(plan, selected_contexts)
+                    if scope != request.rules_only_offer_scope or sources is None:
+                        raise _review_input_plan_changed()
+                    plan = {**plan, **sources, "rules_only_offer_scope": scope}
             elif format_plan is not None:
                 try:
                     require_ordinary_review_format(settings, batch_mode=request.mode, coverage=coverage)
@@ -6460,6 +6580,12 @@ def _resolve_review_input_plan_with_format(
                         if repair is not None:
                             failure = _review_format_request_error(exc)
                             raise HTTPException(409, detail={**failure.detail, "repair_only": repair}) from None
+                        offer = _verified_rules_only_offer(
+                            db, author_interaction, project_id, documents, roles, coverage, selected_contexts,
+                        )
+                        if offer is not None:
+                            failure = _review_format_request_error(exc)
+                            raise HTTPException(409, detail={**failure.detail, "rules_only_offer": offer}) from None
                     raise
         else:
             plan = build_review_input_plan(
@@ -6518,6 +6644,7 @@ def preview_review_input_plan(
             documents, batch_roles, coverage, plan, format_plan = _resolve_review_input_plan_with_format(
                 db, project_id, payload,
                 allow_format_repair_preview=context.role == "owner" and not context.anonymous,
+                author_interaction=context if local_pro_rules_only_choice(settings) else None,
                 rules_authority=(rules_only_authority(
                     db, project_id=project_id, author_id=context.user_id, workspace_id=context.workspace_id,
                 ) if rules_only else None),
@@ -6530,6 +6657,10 @@ def preview_review_input_plan(
                 )
                 plan["structured_input_preflight"] = targets
                 plan["structured_background_preflight"] = backgrounds
+            if rules_only and "rules_only_offer_scope" in plan:
+                plan["rules_only_confirmation"] = preview_confirmation(
+                    settings.auth_secret_key, context, plan["rules_only_offer_scope"], plan["plan_signature"],
+                )
             return plan
     except HTTPException as exc:
         raise HTTPException(
@@ -6584,6 +6715,7 @@ def start_analysis(
         else:
             documents, batch_roles, coverage, _, review_format_plan = _resolve_review_input_plan_with_format(
                 db, project_id, request, expected_signature=expected_signature,
+                author_interaction=context if rules_only and local_pro_rules_only_choice(settings) else None,
                 rules_authority=(rules_only_authority(
                     db, project_id=project_id, author_id=context.user_id, workspace_id=context.workspace_id,
                 ) if rules_only else None),

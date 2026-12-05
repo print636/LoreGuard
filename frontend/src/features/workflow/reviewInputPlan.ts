@@ -1,4 +1,4 @@
-import type { AnalysisRunRequest, GuidedDocument, ScopedGuidedDocument } from "./guidedReview.ts";
+import { RULES_ONLY_EXECUTION, type AnalysisRunRequest, type GuidedDocument, type ScopedGuidedDocument } from "./guidedReview.ts";
 
 export type ReviewInputSource = {
   id: string;
@@ -216,6 +216,129 @@ export function isReviewInputPlanMismatch(error: unknown): boolean {
   return error instanceof ReviewInputPlanMismatch;
 }
 
+export type RulesOnlyOffer = {
+  targets: ReviewInputSource[];
+  backgrounds: ReviewInputSource[];
+  fingerprint: string;
+  offerScope: string;
+};
+export type RulesOnlyReviewPlan = ReviewInputPlan & { confirmation: string };
+
+/** The author action adds a new mode, never the ordinary plan's signature. */
+export function rulesOnlyPreviewRequest(ordinary: AnalysisRunRequest, offer: RulesOnlyOffer): AnalysisRunRequest {
+  return {
+    mode: "draft_review",
+    sensitivity: ordinary.sensitivity,
+    target_document_ids: ordinary.target_document_ids?.slice() ?? [],
+    ...(ordinary.no_formal_context_expected ? { no_formal_context_expected: true } : {}),
+    character_review_enabled: false,
+    review_execution: RULES_ONLY_EXECUTION,
+    rules_only_offer_scope: offer.offerScope,
+  };
+}
+
+function sameStructuredValue(first: unknown, second: unknown, depth = 0): boolean {
+  if (depth > 8) return false;
+  if (Array.isArray(first) || Array.isArray(second)) {
+    return Array.isArray(first) && Array.isArray(second) && first.length === second.length &&
+      first.every((value, i) => sameStructuredValue(value, second[i], depth + 1));
+  }
+  const left = record(first), right = record(second);
+  if (left || right) return Boolean(left && right && Object.keys(left).length === Object.keys(right).length &&
+    Object.keys(right).every(key => Object.hasOwn(left, key) && sameStructuredValue(left[key], right[key], depth + 1)));
+  return first === second;
+}
+
+function rulesOnlySources(data: Record<string, unknown>, projectId: string, request: AnalysisRunRequest,
+  documents: ScopedGuidedDocument[], includeExecution: boolean): Omit<RulesOnlyOffer, "offerScope"> | null {
+  const intent = record(data.intent);
+  const ids = request.target_document_ids ?? [];
+  const intentKeys = ["mode", "sensitivity", "requested_target_document_ids", "no_formal_context_expected", "character_review_enabled"];
+  const requested = intent?.requested_target_document_ids;
+  if (!onlyKeys(intent, includeExecution ? [...intentKeys, "review_execution"] : intentKeys) ||
+      data.project_id !== projectId || request.mode !== "draft_review" ||
+      Boolean(request.character_review_enabled) || request.character_baseline_run_id != null ||
+      intent.mode !== request.mode || intent.sensitivity !== request.sensitivity ||
+      intent.no_formal_context_expected !== Boolean(request.no_formal_context_expected) || intent.character_review_enabled !== false ||
+      (includeExecution && (request.review_execution !== RULES_ONLY_EXECUTION || intent.review_execution !== RULES_ONLY_EXECUTION)) ||
+      !ids.length || new Set(ids).size !== ids.length || !Array.isArray(requested) || requested.length !== ids.length ||
+      new Set(requested).size !== ids.length || !ids.every(id => requested.includes(id)) ||
+      !Array.isArray(data.targets) || !Array.isArray(data.backgrounds) || data.targets.length !== ids.length ||
+      data.targets.length + data.backgrounds.length > 32 || (request.no_formal_context_expected && data.backgrounds.length)) return null;
+
+  const current = new Map<string, ScopedGuidedDocument | null>();
+  for (const doc of documents) current.set(doc.id, current.has(doc.id) ? null : doc);
+  const seen = new Set<string>();
+  const identityRows: (string | number)[][] = [];
+  const resolve = (rows: unknown[], group: "target" | "background"): ReviewInputSource[] | null => {
+    const result: ReviewInputSource[] = [];
+    for (const raw of rows) {
+      const row = record(raw);
+      if (!onlyKeys(row, ["document_id", "document_name", "document_version", "document_role", "publication_status",
+            "resolution_state", "narrative_scope", "context_revision", "scope_sha256"]) ||
+          !label(row.document_id, 36) || seen.has(row.document_id) || row.resolution_state !== "confirmed" ||
+          !label(row.document_name) || !integer(row.document_version) || row.document_version < 1 ||
+          !label(row.document_role, 64) || !label(row.publication_status, 64) ||
+          !integer(row.context_revision) || row.context_revision < 1 || typeof row.scope_sha256 !== "string" ||
+          !/^[a-f0-9]{64}$/.test(row.scope_sha256) || !record(row.narrative_scope)) return null;
+      const local = current.get(row.document_id);
+      const context = local?.narrative_context;
+      if (!local || !context || local.project_id !== projectId || local.active !== true ||
+          local.name !== row.document_name || local.version !== row.document_version || local.document_role !== row.document_role ||
+          context.resolution_state !== "confirmed" || context.publication_status !== row.publication_status ||
+          (context.context_revision ?? context.revision) !== row.context_revision ||
+          (context.context_revision !== undefined && context.revision !== undefined && context.context_revision !== context.revision) ||
+          context.scope_sha256 !== row.scope_sha256 || !sameStructuredValue(row.narrative_scope, context.scope)) return null;
+      if (group === "target" ? (!ids.includes(local.id) || local.document_role !== "chapter" ||
+          !["draft", "in_review"].includes(context.publication_status)) :
+          (ids.includes(local.id) || !(local.document_role === "chapter" && context.publication_status === "published" ||
+            ["canon", "character_profile"].includes(local.document_role) &&
+            ["published", "unknown"].includes(context.publication_status)))) return null;
+      seen.add(local.id);
+      identityRows.push([group, local.id, row.document_name, row.document_version, row.document_role,
+        row.publication_status, row.context_revision, row.scope_sha256]);
+      result.push({ id: local.id, name: row.document_name, version: row.document_version, role: row.document_role,
+        publication: row.publication_status, scopeLabels: scopeLabels(record(row.narrative_scope)) });
+    }
+    return result;
+  };
+  const targets = resolve(data.targets, "target"), backgrounds = resolve(data.backgrounds, "background");
+  return targets && backgrounds ? { targets, backgrounds, fingerprint: JSON.stringify(identityRows) } : null;
+}
+
+export function normalizeRulesOnlyOffer(value: unknown, projectId: string, request: AnalysisRunRequest,
+  documents: ScopedGuidedDocument[]): RulesOnlyOffer | null {
+  const wrapper = record(value), detail = record(wrapper?.detail), offer = record(detail?.rules_only_offer);
+  if (request.review_execution !== undefined || request.expected_review_plan_signature !== undefined ||
+      !onlyKeys(wrapper, ["detail"]) || !onlyKeys(detail, ["code", "message", "rules_only_offer"]) ||
+      detail.code !== "review_format_policy_incompatible" || typeof detail.message !== "string" ||
+      !onlyKeys(offer, ["schema", "project_id", "execution", "scope_sha256", "intent", "targets", "backgrounds"]) ||
+      offer.schema !== "rules-only-offer-v1" || offer.execution !== RULES_ONLY_EXECUTION ||
+      typeof offer.scope_sha256 !== "string" || !/^[a-f0-9]{64}$/.test(offer.scope_sha256)) return null;
+  const resolved = rulesOnlySources(offer, projectId, request, documents, false);
+  return resolved ? { ...resolved, offerScope: offer.scope_sha256 } : null;
+}
+
+export function normalizeRulesOnlyReviewPlan(value: unknown, projectId: string, request: AnalysisRunRequest,
+  selected: GuidedDocument[], documents: ScopedGuidedDocument[], offer: RulesOnlyOffer): RulesOnlyReviewPlan {
+  const data = record(value);
+  if (!data || request.rules_only_offer_scope !== offer.offerScope || data.rules_only_offer_scope !== offer.offerScope ||
+      typeof data.rules_only_confirmation !== "string" || !/^[0-9]{1,12}\.[a-f0-9]{64}$/.test(data.rules_only_confirmation)) {
+    throw new ReviewInputPlanMismatch();
+  }
+  const matched = data && rulesOnlySources(data, projectId, request, documents, true);
+  if (!matched || matched.fingerprint !== offer.fingerprint) throw new ReviewInputPlanMismatch();
+  const plan = normalizeReviewInputPlan(value, projectId, request, selected);
+  if (plan.structuredInputPreflight?.status !== "checked" || plan.structuredInputPreflight.items.length ||
+      (plan.backgrounds.length > 0 && (plan.structuredBackgroundPreflight?.status !== "checked" ||
+        plan.structuredBackgroundPreflight.items.length))) throw new ReviewInputPlanMismatch();
+  return { ...plan, confirmation: data.rules_only_confirmation };
+}
+
+export function rulesOnlySubmitRequest(request: AnalysisRunRequest, plan: RulesOnlyReviewPlan): AnalysisRunRequest {
+  return { ...request, expected_review_plan_signature: plan.signature, rules_only_confirmation: plan.confirmation };
+}
+
 export function normalizeReviewInputPlan(
   value: unknown, projectId: string, request: AnalysisRunRequest, selected: GuidedDocument[],
 ): ReviewInputPlan {
@@ -228,6 +351,7 @@ export function normalizeReviewInputPlan(
       intent.sensitivity !== request.sensitivity || intent.no_formal_context_expected !== Boolean(request.no_formal_context_expected) ||
       (intent.character_review_enabled ?? false) !== Boolean(request.character_review_enabled) ||
       (intent.character_baseline_run_id ?? null) !== (request.character_baseline_run_id ?? null) ||
+      intent.review_execution !== request.review_execution ||
       !ids.length || expected.size !== ids.length || !Array.isArray(requested) || requested.length !== ids.length ||
       new Set(requested).size !== ids.length || !ids.every(id => expected.has(id) && requested.includes(id)) ||
       typeof data.plan_signature !== "string" || !/^[0-9a-f]{64}$/.test(data.plan_signature) ||
