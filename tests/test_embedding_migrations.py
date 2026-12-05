@@ -21,7 +21,7 @@ from app.narrative_context import payload_sha256
 
 ROOT = Path(__file__).resolve().parents[1]
 EMBEDDING_TABLES = {"embedding_profiles", "evidence_chunks", "evidence_embeddings"}
-HEAD_REVISION = "0026_document_import_metadata"
+HEAD_REVISION = "0027_document_review_format"
 
 
 class EmbeddingMigrationTests(unittest.TestCase):

@@ -1,13 +1,15 @@
 import { useLayoutEffect, useRef, useState } from "react";
 import { ApiError, apiJson } from "../../api/client";
-import type { AnalysisRunRequest, GuidedDocument } from "./guidedReview";
+import type { AnalysisRunRequest, GuidedDocument, ScopedGuidedDocument } from "./guidedReview";
 import type { InputPlanState } from "./ReviewInputPlanPanel";
-import { isReviewInputPlanMismatch, normalizeReviewInputPlan, reviewInputPlanErrorCode, reviewInputPlanPath } from "./reviewInputPlan";
+import { isReviewInputPlanMismatch, normalizeReviewFormatRepairOnly, normalizeReviewInputPlan, reviewFormatPlanErrorMessage, reviewInputPlanErrorCode, reviewInputPlanPath } from "./reviewInputPlan";
 
 const changedText = "资料已变化，本次没有启动。请重新核对用稿。";
 
 export function planFailure(error: unknown): { status: "changed" | "failed"; message: string } {
   const code = error instanceof ApiError ? reviewInputPlanErrorCode(error.detail) : null;
+  const formatMessage = reviewFormatPlanErrorMessage(code);
+  if (formatMessage) return { status: "changed", message: formatMessage };
   if (isReviewInputPlanMismatch(error) || (error instanceof ApiError && error.status === 404) || code === "review_input_plan_changed") {
     return { status: "changed", message: changedText };
   }
@@ -23,7 +25,8 @@ export function planFailure(error: unknown): { status: "changed" | "failed"; mes
   return { status: "failed", message: "没能核对本次用稿，未启动审查。请检查连接后重试。" };
 }
 
-type Candidate = { scope: string; request: AnalysisRunRequest; selected: GuidedDocument[] };
+type Candidate = { scope: string; request: AnalysisRunRequest; selected: GuidedDocument[];
+  repairContext: string; documents: ScopedGuidedDocument[] };
 
 export default function useReviewInputPlan({ projectId, owner, candidate, onRefreshDocuments, manualCheckMessage }: {
   projectId: string;
@@ -69,7 +72,12 @@ export default function useReviewInputPlan({ projectId, owner, candidate, onRefr
         if (!active || controller.signal.aborted || scopeRef.current !== scope) return;
         setPlan({ status: "ready", scope, plan: normalizeReviewInputPlan(value, projectId, request.request, request.selected) });
       }).catch((error: unknown) => {
-        if (active && !controller.signal.aborted && scopeRef.current === scope) setPlan({ scope, ...planFailure(error) });
+        if (!active || controller.signal.aborted || scopeRef.current !== scope) return;
+        const repair = error instanceof ApiError && error.status === 409 &&
+          candidateRef.current?.repairContext === request.repairContext
+          ? normalizeReviewFormatRepairOnly(error.detail, projectId, request.request, request.selected, request.documents)
+          : null;
+        setPlan(repair ? { status: "repair_only", scope, repairContext: request.repairContext, repair } : { scope, ...planFailure(error) });
       }).finally(() => clearTimeout(timeout));
     }, 250);
     return () => { active = false; clearTimeout(debounce); clearTimeout(timeout); controller.abort(); };
@@ -78,10 +86,12 @@ export default function useReviewInputPlan({ projectId, owner, candidate, onRefr
   const state: InputPlanState = !scope ? { status: "idle", scope: "" }
     : manualCheckHeld && !(plan.scope === scope && plan.status === "changed")
       ? { status: "changed", scope, message: manualCheckMessage! }
-      : plan.scope === scope ? plan : { status: "loading", scope };
+      : plan.scope !== scope ? { status: "loading", scope }
+        : plan.status === "repair_only" && plan.repairContext !== candidate?.repairContext
+          ? { status: "changed", scope, message: changedText } : plan;
 
   async function retry() {
-    if (refreshRef.current || !scope || (state.status !== "changed" && state.status !== "failed")) return;
+    if (refreshRef.current || !scope || (state.status !== "changed" && state.status !== "failed" && state.status !== "repair_only")) return;
     if (state.status === "failed") { setAttempt(count => count + 1); return; }
     const controller = new AbortController();
     refreshRef.current = controller;

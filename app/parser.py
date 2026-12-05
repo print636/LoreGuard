@@ -97,11 +97,19 @@ def _unparsed_directive_array(directives: list) -> UnparsedDirectiveArray | None
     )
 
 
+def review_input_is_json(document_name: str, interpretation_kind: str | None = None) -> bool:
+    if interpretation_kind is None or interpretation_kind == "legacy_name":
+        return document_name.lower().endswith(".json")
+    if interpretation_kind not in {"plain_text", "json_directives"}:
+        raise ValueError("unrecognized frozen document interpretation")
+    return interpretation_kind == "json_directives"
+
+
 def unparsed_structured_document(
-    document_name: str, content: str
+    document_name: str, content: str, *, interpretation_kind: str | None = None,
 ) -> UnparsedDirectiveArray | None:
     """Only the previously identified explicit container, not arbitrary JSON."""
-    if not document_name.lower().endswith(".json"):
+    if not review_input_is_json(document_name, interpretation_kind):
         return None
     try:
         directives = _directive_array(json.loads(content))
@@ -110,11 +118,13 @@ def unparsed_structured_document(
     return _unparsed_directive_array(directives) if directives is not None else None
 
 
-def parse_document(document_id: str, document_name: str, content: str) -> ParsedDocument:
+def parse_document(
+    document_id: str, document_name: str, content: str, *, interpretation_kind: str | None = None,
+) -> ParsedDocument:
     parsed = ParsedDocument(document_id=document_id, document_name=document_name)
     unmatched_natural_lines: list[int] = []
     directive_line_label = "原文第 {line} 行"
-    if document_name.lower().endswith(".json"):
+    if review_input_is_json(document_name, interpretation_kind):
         try:
             payload = json.loads(content)
             directives = _directive_array(payload)

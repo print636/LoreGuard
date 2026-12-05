@@ -1,6 +1,6 @@
 import { documentRoles } from "../../documentContext";
 import { publicationStatuses } from "./guidedReview";
-import { exactPublishedHistorySource, type FormatRevisionTarget, type ReviewInputPlan, type ReviewInputSource, type StructuredInputPreflight } from "./reviewInputPlan";
+import { exactPublishedHistorySource, type FormatRevisionTarget, type ReviewFormatRepairOnly, type ReviewInputPlan, type ReviewInputSource, type StructuredInputPreflight } from "./reviewInputPlan";
 
 type FormatRevisionAction = {
   openTargetFormatRevision?: (item: FormatRevisionTarget) => void;
@@ -12,6 +12,7 @@ type FormatRevisionAction = {
 export type InputPlanState =
   | { status: "idle" | "loading"; scope: string }
   | { status: "ready"; scope: string; plan: ReviewInputPlan }
+  | { status: "repair_only"; scope: string; repairContext: string; repair: ReviewFormatRepairOnly }
   | { status: "failed" | "changed"; scope: string; message: string };
 
 function Sources({ title, rows, empty }: { title: string; rows: ReviewInputSource[]; empty?: string }) {
@@ -32,28 +33,31 @@ function visibleFormatNotice(preflight: StructuredInputPreflight | undefined) {
 }
 
 function FormatNotice({
-  preflight, kind, backgrounds, openTargetFormatRevision, canOpenTargetFormatRevision,
+  preflight, repairItems, kind, backgrounds, openTargetFormatRevision, canOpenTargetFormatRevision,
   openHistoryFormatRevision, canOpenHistoryFormatRevision,
 }: {
-  preflight: StructuredInputPreflight; kind: "target" | "background"; backgrounds?: ReviewInputSource[];
+  preflight?: StructuredInputPreflight; repairItems?: ReviewFormatRepairOnly["items"];
+  kind: "target" | "background"; backgrounds?: ReviewInputSource[];
 } & FormatRevisionAction) {
   const isTarget = kind === "target";
   const heading = isTarget ? "文稿格式提示" : "背景格式提示";
+  const repairOnly = repairItems !== undefined;
+  const items = repairItems ?? preflight?.items ?? [];
   return <section className="reviewInputPlanFormat" aria-label={heading}>
     <h5>{heading}</h5>
-    {preflight.items.length > 0 && <>
-      <ul>{preflight.items.map(({ id, name, version, invalidItemIndex }) => {
-        const target = { id, name, version };
+    {items.length > 0 && <>
+      <ul>{items.map(target => {
+        const { id, name, version, invalidItemIndex } = target;
         const openRevision = isTarget
-          ? ((canOpenTargetFormatRevision?.(target) ?? true) ? openTargetFormatRevision : undefined)
-          : (backgrounds && exactPublishedHistorySource(backgrounds, target) &&
-            (canOpenHistoryFormatRevision?.(target) ?? true) ? openHistoryFormatRevision : undefined);
+          ? ((canOpenTargetFormatRevision?.(target) ?? !repairOnly) ? openTargetFormatRevision : undefined)
+          : ((repairOnly || backgrounds && exactPublishedHistorySource(backgrounds, target)) &&
+            (canOpenHistoryFormatRevision?.(target) ?? !repairOnly) ? openHistoryFormatRevision : undefined);
         const actionLabel = isTarget ? "打开这份稿件的修订入口" : "打开这份历史章的修订入口";
         return <li key={id}>
           <div><strong>{name}</strong> <span>v{version}</span></div>
-          <p>JSON 指令数组第 {invalidItemIndex} 项应是文本。按现行规则，{isTarget
-            ? "这份稿件不会参与审查。"
-            : "这份资料不会作为背景参与审查。"}</p>
+          <p>JSON 指令数组第 {invalidItemIndex} 项应是文本。{repairOnly
+            ? "可先修订这个格式问题。"
+            : isTarget ? "按现行规则，这份稿件不会参与审查。" : "按现行规则，这份资料不会作为背景参与审查。"}</p>
           {openRevision
             ? <button type="button" aria-label={`${actionLabel}：${name} v${version}`}
               onClick={() => openRevision(target)}>{actionLabel}</button>
@@ -63,7 +67,7 @@ function FormatNotice({
       {isTarget ? <p>请先修稿，再重新核对用稿。</p>
         : <p>请在「文稿与资料」中按原流程修订、核对资料身份，再回来核对用稿。已发布背景的修订稿不会自动继承已发布状态；若要继续作为已发布剧情背景，须由作者手动定稿并发布。</p>}
     </>}
-    {preflight.status !== "checked" && <p>这次未能核对 {preflight.uncheckedCount} 份{isTarget
+    {preflight && preflight.status !== "checked" && <p>这次未能核对 {preflight.uncheckedCount} 份{isTarget
       ? "所选新稿是否有这类格式问题，不能据此判断它们会参与审查。"
       : "适用背景是否有这类格式问题，不能据此判断它们会作为背景参与审查。"}</p>}
   </section>;
@@ -99,6 +103,8 @@ export default function ReviewInputPlanPanel({
 } & FormatRevisionAction) {
   const formatNotice = state.status === "ready" ? visibleFormatNotice(state.plan.structuredInputPreflight) : undefined;
   const backgroundNotice = state.status === "ready" ? visibleFormatNotice(state.plan.structuredBackgroundPreflight) : undefined;
+  const repairTargets = state.status === "repair_only" ? state.repair.items.filter(item => item.group === "target") : [];
+  const repairHistory = state.status === "repair_only" ? state.repair.items.filter(item => item.group === "background") : [];
   return <section className="reviewInputPlan" aria-label="核对本次用稿" aria-busy={state.status === "loading" || refreshing}>
     <h4>核对本次用稿</h4>
     {state.status === "idle" && <p>选好新稿后，这里会列出本次真正要用的文稿和版本。</p>}
@@ -107,6 +113,15 @@ export default function ReviewInputPlanPanel({
       <p role="alert">{state.message}</p>
       <button type="button" onClick={onRetry} disabled={refreshing}>{refreshing ? "正在刷新资料…" :
         state.status === "changed" ? "刷新用稿并重新核对" : "重试核对用稿"}</button>
+    </>}
+    {state.status === "repair_only" && <>
+      <p role="alert">这套设置下暂不能审查这份跨格式稿（未创建任务）。以下仅供修订，不是可提交的用稿清单。</p>
+      {repairTargets.length > 0 && <FormatNotice repairItems={repairTargets} kind="target"
+        openTargetFormatRevision={openTargetFormatRevision} canOpenTargetFormatRevision={canOpenTargetFormatRevision} />}
+      {repairHistory.length > 0 && <FormatNotice repairItems={repairHistory} kind="background"
+        openHistoryFormatRevision={openHistoryFormatRevision} canOpenHistoryFormatRevision={canOpenHistoryFormatRevision} />}
+      <p>即使修订了格式，在这套设置下仍不能启动这类审查。这里没有核清其余稿件的格式。</p>
+      <button type="button" onClick={onRetry} disabled={refreshing}>{refreshing ? "正在刷新资料…" : "刷新用稿并重新核对"}</button>
     </>}
     {historyFormatReturn && <HistoryReturnNotice expected={historyFormatReturn} plan={state.status === "ready" ? state.plan : undefined} />}
     {state.status === "ready" && <>

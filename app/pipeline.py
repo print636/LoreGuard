@@ -31,6 +31,7 @@ class DocumentInput:
     content: str
     role: str | None = None
     scope: str | None = None
+    interpretation_kind: str | None = None
 
 
 @dataclass(slots=True)
@@ -54,7 +55,12 @@ class ConsistencyChecker(Protocol):
 
 class BaselineExtractor:
     def extract(self, document: DocumentInput) -> ParsedDocument:
-        parsed = parse_document(document.id, document.name, document.content)
+        if document.interpretation_kind is None:
+            parsed = parse_document(document.id, document.name, document.content)
+        else:
+            parsed = parse_document(
+                document.id, document.name, document.content, interpretation_kind=document.interpretation_kind,
+            )
         parsed.directives = [
             directive.model_copy(
                 update={"provenance_sources": frozenset({"baseline"})}

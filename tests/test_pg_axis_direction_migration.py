@@ -13,6 +13,7 @@ from pathlib import Path
 from threading import Barrier
 from unittest.mock import patch
 
+import pytest
 from alembic import command
 from alembic.config import Config
 from fastapi.testclient import TestClient
@@ -347,3 +348,274 @@ class PgAxisDirectionMigrationTests(unittest.TestCase):
                 self.assertEqual(stored[2], LOCAL_ID)
             finally:
                 engine.dispose()
+
+
+@unittest.skipUnless(
+    os.environ.get("LOREGUARD_TEST_POSTGRES_URL"),
+    "requires an explicitly disposable PostgreSQL/pgvector test database",
+)
+class PgReviewFormatMigrationTests(unittest.TestCase):
+    @pytest.fixture(autouse=True)
+    def _capture_native_completion_marker(self, request):
+        # Scoped to this new PG-only class; existing migration tests are untouched.
+        self._native_marker_capture = request.getfixturevalue("capsys")
+
+    def test_populated_0026_review_format_upgrade_and_guarded_downgrade(self):
+        # This is native PostgreSQL DDL/DML, not a compiled schema assertion.
+        # Reuse the gate's disposable random schema; never use the public schema.
+        from app.db import DocumentRow, DocumentRevisionReviewFormatRow
+        from app.project_sort import project_name_sort_key
+        from app.review_input_format import add_document_review_format
+
+        previous = "0026_document_import_metadata"
+        current = "0027_document_review_format"
+        document_format = "document_revision_review_formats"
+        input_format = "analysis_run_input_review_formats"
+        body = "# 纸桥旧稿\r\n原始空白与中文均须保留。  \r\n"
+        digest = hashlib.sha256(body.encode("utf-8")).hexdigest()
+        with _isolated_postgres_url() as url:
+            config = _config(url)
+            command.upgrade(config, previous)
+            engine = create_engine(url)
+            try:
+                historical = MetaData()
+                tables = {name: Table(name, historical, autoload_with=engine) for name in (
+                    "projects", "documents", "document_upload_receipts",
+                    "analysis_runs", "analysis_run_inputs",
+                )}
+                with engine.begin() as connection:
+                    connection.execute(tables["projects"].insert(), [
+                        {"id": key, "workspace_id": LOCAL_ID, "name": name,
+                         "name_sort_key": project_name_sort_key(name),
+                         "description": "", "created_at": WHEN}
+                        for key, name in (("format-project", "纸桥故事"), ("other-format-project", "另一部故事"))
+                    ])
+                    connection.execute(tables["documents"].insert(), [
+                        {"id": key, "project_id": "format-project", "name": "anthology.md",
+                         "content": body, "version": version, "active": active, "created_at": WHEN}
+                        for key, version, active in (("format-old-v1", 1, False), ("format-old-v2", 2, True))
+                    ])
+                    connection.execute(tables["document_upload_receipts"].insert(), {
+                        "id": "format-old-receipt", "project_id": "format-project",
+                        "idempotency_key": "old-format-upload", "request_sha256": digest,
+                        "document_id": "format-old-v2", "superseded_document_ids": ["format-old-v1"],
+                        "created_at": WHEN, "import_metadata": {
+                            "schema_version": "document-import-v1", "uploaded_filename": "source.txt",
+                            "uploaded_format": "text", "logical_name": "anthology.md",
+                            "replaces_document_id": "format-old-v1", "replaces_document_version": 1,
+                        },
+                    })
+                    connection.execute(tables["analysis_runs"].insert(), {
+                        "id": "format-old-run", "project_id": "format-project", "status": "completed",
+                        "created_at": WHEN, "completed_at": WHEN, "input_chars": len(body),
+                        "prompt_tokens": 0, "completion_tokens": 0, "estimated_cost_usd": 0.0,
+                        "cancel_requested": False, "batch_mode": "draft_review", "sensitivity": "balanced",
+                        "batch_coverage": {"mode": "draft_review", "target_document_ids": ["format-old-v1"]},
+                    })
+                    connection.execute(tables["analysis_run_inputs"].insert(), {
+                        "id": "format-old-input", "run_id": "format-old-run", "document_id": "format-old-v1",
+                        "document_name": "anthology.md", "document_version": 1, "content": body,
+                        "content_sha256": digest, "ordinal": 0,
+                    })
+
+                # Reflected 0026 columns remain the authoritative comparison,
+                # including receipt JSON, the complete run, CRLF and body hash.
+                identities = {}
+                with engine.connect() as connection:
+                    for name, table in tables.items():
+                        identities[name] = tuple(connection.execute(select(table.c.id)).scalars())
+                    original_indexes = {row["name"] for row in inspect(connection).get_indexes("documents")}
+
+                def old_rows():
+                    with engine.connect() as connection:
+                        return {name: [dict(row) for row in connection.execute(
+                            select(table).where(table.c.id.in_(identities[name])).order_by(table.c.id)
+                        ).mappings()] for name, table in tables.items()}
+
+                before = old_rows()
+
+                def version():
+                    with engine.connect() as connection:
+                        return connection.execute(text("SELECT version_num FROM alembic_version")).scalar_one()
+
+                def assert_empty_protocol():
+                    with engine.connect() as connection:
+                        self.assertEqual(connection.execute(text(
+                            "SELECT review_format_version FROM documents ORDER BY id"
+                        )).scalars().all(), [None, None])
+                        for table_name in (document_format, input_format):
+                            self.assertEqual(connection.execute(text(
+                                f"SELECT COUNT(*) FROM {table_name}"
+                            )).scalar_one(), 0)
+                    self.assertEqual(old_rows(), before)
+
+                command.upgrade(config, current)
+                self.assertEqual(version(), current)
+                assert_empty_protocol()
+                column = next(row for row in inspect(engine).get_columns("documents")
+                              if row["name"] == "review_format_version")
+                self.assertTrue(column["nullable"])
+                self.assertIsNone(column["default"])
+                self.assertEqual({row["name"] for row in inspect(engine).get_indexes("documents")}, original_indexes)
+                self.assertTrue({"uq_documents_project_lower_name_active", "uq_documents_project_lower_name_version"}
+                                <= original_indexes)
+                self.assertIn("uq_analysis_run_input_ordinal", {
+                    row["name"] for row in inspect(engine).get_unique_constraints("analysis_run_inputs")
+                })
+                receipt_fk = next(row for row in inspect(engine).get_foreign_keys("document_upload_receipts")
+                                  if row["name"] == "fk_document_upload_receipt_project_document")
+                self.assertEqual(receipt_fk["options"]["ondelete"], "RESTRICT")
+
+                # Historical data alone does not block a genuinely unused
+                # 0027 protocol's native rollback, and can be upgraded again.
+                command.downgrade(config, previous)
+                self.assertEqual(version(), previous)
+                self.assertEqual(old_rows(), before)
+                self.assertNotIn("review_format_version", {
+                    row["name"] for row in inspect(engine).get_columns("documents")
+                })
+                self.assertFalse({document_format, input_format} & set(inspect(engine).get_table_names()))
+                command.upgrade(config, current)
+                assert_empty_protocol()
+
+                new_schema = MetaData()
+                formats = Table(document_format, new_schema, autoload_with=engine)
+                frozen_formats = Table(input_format, new_schema, autoload_with=engine)
+
+                def rejected(statement, constraint):
+                    with self.assertRaises(IntegrityError) as failure:
+                        with engine.begin() as connection:
+                            connection.execute(statement)
+                    self.assertEqual(failure.exception.orig.diag.constraint_name, constraint)
+
+                rejected(text("UPDATE documents SET review_format_version=2 WHERE id='format-old-v1'"),
+                         "ck_documents_review_format_version")
+                base_format = {"document_id": "format-old-v1", "project_id": "format-project",
+                               "document_version": 1, "content_sha256": digest, "interpretation_kind": "json_directives"}
+                for change, constraint in (
+                    ({"project_id": "other-format-project"}, "fk_document_revision_review_format_document"),
+                    ({"document_version": 0}, "ck_document_revision_review_format_version"),
+                    ({"content_sha256": "short"}, "ck_document_revision_review_format_content_hash"),
+                    ({"interpretation_kind": "legacy_name"}, "ck_document_revision_review_format_kind"),
+                ):
+                    rejected(formats.insert().values(**(base_format | change)), constraint)
+                base_input_format = {"input_id": "format-old-input", "interpretation_kind": "legacy_name",
+                                     "binding_sha256": digest}
+                for change, constraint in (
+                    ({"input_id": "missing-format-input"}, "analysis_run_input_review_formats_input_id_fkey"),
+                    ({"interpretation_kind": "bogus"}, "ck_analysis_run_input_review_format_kind"),
+                    ({"binding_sha256": "short"}, "ck_analysis_run_input_review_format_binding_hash"),
+                ):
+                    rejected(frozen_formats.insert().values(**(base_input_format | change)), constraint)
+                for doc_version, active, constraint in (
+                    (3, True, "uq_documents_project_lower_name_active"),
+                    (2, False, "uq_documents_project_lower_name_version"),
+                ):
+                    rejected(tables["documents"].insert().values(
+                        id="format-invalid-duplicate", project_id="format-project", name="ANTHOLOGY.MD",
+                        content=body, version=doc_version, active=active, created_at=WHEN,
+                    ), constraint)
+                rejected(tables["documents"].delete().where(tables["documents"].c.id == "format-old-v2"),
+                         "fk_document_upload_receipt_project_document")
+                assert_empty_protocol()
+
+                def decline_downgrade():
+                    with self.assertRaisesRegex(RuntimeError, "explicit backup"):
+                        command.downgrade(config, previous)
+                    self.assertEqual(version(), current)
+                    self.assertTrue({document_format, input_format} <= set(inspect(engine).get_table_names()))
+
+                # Independently retain orphan markers/sidecars, before any DDL.
+                with engine.begin() as connection:
+                    connection.execute(text("UPDATE documents SET review_format_version=1 WHERE id='format-old-v1'"))
+                decline_downgrade()
+                with engine.begin() as connection:
+                    self.assertEqual(connection.execute(text(
+                        "SELECT review_format_version FROM documents WHERE id='format-old-v1'"
+                    )).scalar_one(), 1)
+                    connection.execute(text("UPDATE documents SET review_format_version=NULL WHERE id='format-old-v1'"))
+                    connection.execute(formats.insert().values(**base_format))
+                decline_downgrade()
+                with engine.begin() as connection:
+                    self.assertEqual(dict(connection.execute(select(formats)).mappings().one()), base_format)
+                    connection.execute(formats.delete())
+                    connection.execute(frozen_formats.insert().values(**base_input_format))
+                decline_downgrade()
+                with engine.begin() as connection:
+                    self.assertEqual(dict(connection.execute(select(frozen_formats)).mappings().one()), base_input_format)
+                    connection.execute(frozen_formats.delete())
+                    connection.execute(tables["analysis_runs"].update().where(
+                        tables["analysis_runs"].c.id == "format-old-run"
+                    ).values(batch_coverage={"frozen_review_format_v1": None}))
+                decline_downgrade()
+                with engine.begin() as connection:
+                    self.assertEqual(connection.execute(select(tables["analysis_runs"].c.batch_coverage)).scalar_one(),
+                                     {"frozen_review_format_v1": None})
+                    connection.execute(tables["analysis_runs"].update().values(
+                        batch_coverage=before["analysis_runs"][0]["batch_coverage"]
+                    ))
+                assert_empty_protocol()
+
+                # The actual storage helper requires no upload receipt/key.
+                # Both the document and its format must share commit/rollback.
+                pg_session = sessionmaker(bind=engine, expire_on_commit=False)
+                with self.assertRaisesRegex(RuntimeError, "abort synthetic format insert"):
+                    with pg_session.begin() as session:
+                        row = DocumentRow(id="format-aborted", project_id="format-project", name="aborted.md",
+                                          content=body, version=1)
+                        session.add(row)
+                        session.flush()
+                        add_document_review_format(session, row, uploaded_format="json")
+                        session.flush()
+                        self.assertEqual(session.get(DocumentRevisionReviewFormatRow, row.id).content_sha256, digest)
+                        raise RuntimeError("abort synthetic format insert")
+                with pg_session() as session:
+                    self.assertIsNone(session.get(DocumentRow, "format-aborted"))
+                    self.assertIsNone(session.get(DocumentRevisionReviewFormatRow, "format-aborted"))
+                assert_empty_protocol()
+                with pg_session.begin() as session:
+                    row = DocumentRow(id="format-committed", project_id="format-project", name="committed.md",
+                                      content=body, version=1)
+                    session.add(row)
+                    session.flush()
+                    add_document_review_format(session, row, uploaded_format="json")
+                with engine.begin() as connection:
+                    self.assertEqual(connection.execute(text(
+                        "SELECT review_format_version FROM documents WHERE id='format-committed'"
+                    )).scalar_one(), 1)
+                    self.assertEqual(dict(connection.execute(select(formats)).mappings().one()), {
+                        **base_format, "document_id": "format-committed",
+                    })
+                    self.assertEqual(connection.execute(text("SELECT COUNT(*) FROM document_upload_receipts")).scalar_one(), 1)
+                    connection.execute(tables["analysis_run_inputs"].insert().values(
+                        id="format-new-input", run_id="format-old-run", document_id="format-committed",
+                        document_name="committed.md", document_version=1, content=body,
+                        content_sha256=digest, ordinal=1,
+                    ))
+                    connection.execute(frozen_formats.insert().values(**(base_input_format | {"input_id": "format-new-input"})))
+                decline_downgrade()
+                with engine.begin() as connection:
+                    connection.execute(tables["documents"].delete().where(tables["documents"].c.id == "format-committed"))
+                    self.assertEqual(connection.execute(select(formats)).all(), [])
+                    # Frozen proof belongs to its input, not to the live document.
+                    self.assertEqual(connection.execute(select(frozen_formats.c.input_id)).scalar_one(), "format-new-input")
+                    self.assertEqual(connection.execute(select(tables["analysis_run_inputs"].c.content).where(
+                        tables["analysis_run_inputs"].c.id == "format-new-input"
+                    )).scalar_one(), body)
+                decline_downgrade()
+                with engine.begin() as connection:
+                    connection.execute(tables["analysis_run_inputs"].delete().where(
+                        tables["analysis_run_inputs"].c.id == "format-new-input"
+                    ))
+                    self.assertEqual(connection.execute(select(frozen_formats)).all(), [])
+                assert_empty_protocol()
+                command.downgrade(config, previous)
+                self.assertEqual(version(), previous)
+                self.assertEqual(old_rows(), before)
+                self.assertEqual({row["name"] for row in inspect(engine).get_indexes("documents")}, original_indexes)
+                self.assertFalse({document_format, input_format} & set(inspect(engine).get_table_names()))
+            finally:
+                engine.dispose()
+        # Reached only after all native assertions AND disposable-schema cleanup.
+        with self._native_marker_capture.disabled():
+            print("P110_PG_REVIEW_FORMAT_NATIVE_OK", flush=True)
