@@ -42,8 +42,8 @@ function FormatNotice({
   return <section className="reviewInputPlanFormat" aria-label={heading}>
     <h5>{heading}</h5>
     {preflight.items.length > 0 && <>
-      <ul>{preflight.items.map(({ id, name, version, invalidItemIndex }) => {
-        const target = { id, name, version };
+      <ul>{preflight.items.map(target => {
+        const { id, name, version, invalidItemIndex } = target;
         const openRevision = isTarget
           ? ((canOpenTargetFormatRevision?.(target) ?? true) ? openTargetFormatRevision : undefined)
           : (backgrounds && exactPublishedHistorySource(backgrounds, target) &&

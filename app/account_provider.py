@@ -394,6 +394,21 @@ def bind_account_provider_to_run(
     run.provider_identity = runtime.identity
 
 
+def run_character_review_consented(settings: Settings, *, batch_mode: str, coverage: dict) -> bool:
+    """The existing effective per-run character choice, without resolving secrets."""
+    if not (settings.character_review_requires_opt_in or "character_review_enabled" in coverage):
+        return True
+    return bool(
+        settings.character_review_requires_opt_in
+        and coverage.get("character_review_enabled") is True
+        and (
+            batch_mode == "baseline_build"
+            or (batch_mode == "draft_review" and coverage.get("character_baseline_run_id")
+                and not coverage.get("no_formal_context_expected"))
+        )
+    )
+
+
 def runtime_for_analysis_run(
     db,
     run: AnalysisRunRow,
@@ -404,18 +419,8 @@ def runtime_for_analysis_run(
 
     settings = base_settings or get_settings()
     coverage = run.batch_coverage if isinstance(run.batch_coverage, dict) else {}
-    if settings.character_review_requires_opt_in or "character_review_enabled" in coverage:
-        consented = (
-            settings.character_review_requires_opt_in
-            and coverage.get("character_review_enabled") is True
-            and (
-                run.batch_mode == "baseline_build"
-                or (run.batch_mode == "draft_review" and coverage.get("character_baseline_run_id")
-                    and not coverage.get("no_formal_context_expected"))
-            )
-        )
-        if not consented:
-            settings = settings.model_copy(update={"enable_character_consistency": False})
+    if not run_character_review_consented(settings, batch_mode=run.batch_mode, coverage=coverage):
+        settings = settings.model_copy(update={"enable_character_consistency": False})
     identity = run.provider_identity if isinstance(run.provider_identity, dict) else None
     source = identity.get("source") if identity else None
     if run.provider_config_id is not None:

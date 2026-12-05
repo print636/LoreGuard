@@ -122,7 +122,9 @@ import type { SessionIdentity } from "./app/session";
 import NarrativeContextWorkbench from "./features/workflow/NarrativeContextWorkbench";
 import GuidedReviewLaunch from "./features/workflow/GuidedReviewLaunch";
 import { exactFormatDraft, exactFormatHistory, exactFormatReplacement, type FormatRevisionReturn, type FormatRevisionSelection } from "./features/workflow/formatRevisionHandoff";
-import type { FormatRevisionTarget } from "./features/workflow/reviewInputPlan";
+import {
+  reviewFormatPlanErrorMessage, reviewInputPlanErrorCode, type FormatRevisionTarget,
+} from "./features/workflow/reviewInputPlan";
 import ReviewPreparationRail from "./features/workflow/ReviewPreparationRail";
 import { ThemeToggle } from "./app/appearance/ThemeToggle";
 import "./app/creative-workspace.css";
@@ -1568,7 +1570,10 @@ export default function App({ identity, onLoggedOut }: AppProps) {
         browserNavigate(workspacePath("audit", project, recovery.runId));
         return;
       }
-      const message = request.expected_review_plan_signature ? "未收到任务创建确认，请查看用稿核对或任务记录。" : `启动分析失败：${String(error)}`;
+      const formatMessage = error instanceof ApiError
+        ? reviewFormatPlanErrorMessage(reviewInputPlanErrorCode(error.detail)) : null;
+      const message = formatMessage ?? (request.expected_review_plan_signature
+        ? "未收到任务创建确认，请查看用稿核对或任务记录。" : `启动分析失败：${String(error)}`);
       setMessage(message);
       throw error;
     }

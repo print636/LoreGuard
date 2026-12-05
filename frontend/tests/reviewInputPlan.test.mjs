@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
-  isReviewInputPlanMismatch, normalizeReviewInputPlan, reviewInputPlanErrorCode, reviewInputPlanPath,
+  isReviewInputPlanMismatch, normalizeReviewInputPlan, reviewFormatPlanErrorMessage, reviewInputPlanErrorCode, reviewInputPlanPath,
 } from "../src/features/workflow/reviewInputPlan.ts";
+import { exactFormatDraft, exactFormatHistory, exactFormatReplacement } from "../src/features/workflow/formatRevisionHandoff.ts";
 
 const publication = "draft";
 function row(id, name, version = 2) {
@@ -61,4 +62,123 @@ test("no eligible background is valid for a formal mode, but a self-check cannot
   const single = { intent: { ...response().intent, no_formal_context_expected: true, requested_target_document_ids: ["a"] }, targets: [chapterA] };
   assert.deepEqual(normalizeReviewInputPlan(response({ ...single, backgrounds: [] }), "project", selfCheck, [selected[0]]).backgrounds, []);
   assert.throws(() => normalizeReviewInputPlan(response(single), "project", selfCheck, [selected[0]]));
+});
+
+const verifiedJson = { format_origin: "verified_json_revision" };
+function preflight(document, extras = {}) {
+  return { status: "checked", unchecked_count: 0, items: [{
+    document_id: document.document_id, document_name: document.document_name,
+    document_version: document.document_version, invalid_item_index: 2, ...extras,
+  }] };
+}
+
+test("a typed JSON warning follows the exact logical Markdown or text version and its actual group", () => {
+  const history = { ...background, document_name: "同名修订.txt" };
+  const plan = normalizeReviewInputPlan(response({
+    backgrounds: [history],
+    structured_input_preflight: preflight(chapterA, verifiedJson),
+    structured_background_preflight: preflight(history, verifiedJson),
+  }), "project", request, selected);
+  assert.deepEqual(plan.structuredInputPreflight.items, [{
+    id: "a", name: "甲.md", version: 2, invalidItemIndex: 2, group: "target", formatOrigin: "verified_json_revision",
+  }]);
+  assert.deepEqual(plan.structuredBackgroundPreflight.items, [{
+    id: "history", name: "同名修订.txt", version: 3, invalidItemIndex: 2, group: "background", formatOrigin: "verified_json_revision",
+  }]);
+  for (const invalid of [
+    preflight(chapterA), preflight(chapterA, { format_origin: null }),
+    preflight(chapterB),
+    preflight(chapterA, { ...verifiedJson, document_version: 3 }),
+    preflight(chapterA, { ...verifiedJson, document_id: "near-name", document_name: "近名甲.md" }),
+    preflight(history, verifiedJson),
+  ]) {
+    const checked = normalizeReviewInputPlan(response({ structured_input_preflight: invalid }), "project", request, selected);
+    assert.deepEqual(checked.structuredInputPreflight, { status: "unavailable", items: [], uncheckedCount: 2 });
+    assert.equal(checked.signature, sign); // A corrupt advisory must not modify the selection or signature.
+  }
+  const legacy = { ...background, document_name: "原历史.JSON" };
+  const ready = normalizeReviewInputPlan(response({
+    backgrounds: [legacy], structured_background_preflight: preflight(legacy),
+  }), "project", request, selected);
+  assert.deepEqual(ready.structuredBackgroundPreflight.items, [{
+    id: "history", name: "原历史.JSON", version: 3, invalidItemIndex: 2, group: "background",
+  }]);
+  assert.equal(normalizeReviewInputPlan(response({
+    backgrounds: [legacy], structured_background_preflight: preflight(legacy, { format_origin: "future" }),
+  }), "project", request, selected).structuredBackgroundPreflight.status, "unavailable");
+});
+
+test("typed revisions keep original source and receipt checks including new identity and manual history publication", () => {
+  const target = { id: "a", name: "甲.md", version: 2, group: "target", formatOrigin: "verified_json_revision" };
+  const makeDocument = (id, version, active, status) => ({
+    id, name: "甲.md", version, active, project_id: "project", document_role: "chapter",
+    narrative_context: { resolution_state: "confirmed", publication_status: status },
+  });
+  const draft = makeDocument("a", 2, true, "draft");
+  assert.equal(exactFormatDraft([draft], "project", target), draft);
+  assert.equal(exactFormatDraft([draft], "project", { ...target, formatOrigin: undefined }), null);
+  assert.equal(exactFormatDraft([draft], "project", { ...target, group: "background" }), null);
+  assert.equal(exactFormatDraft([draft], "project", { ...target, id: "near-name" }), null);
+  const original = { ...draft, active: false };
+  const newer = makeDocument("new", 3, true, "draft");
+  const receipt = {
+    id: "new", name: "甲.md", version: 3, project_id: "project",
+    uploaded_filename: "修订.json", uploaded_format: "json", replaces_document_id: "a", replaces_document_version: 2,
+  };
+  const next = exactFormatReplacement([original, newer], "project", target, receipt);
+  assert.equal(exactFormatDraft([original, newer], "project", next), newer);
+  for (const bad of [{ uploaded_format: "markdown" }, { replaces_document_id: "near-name" },
+    { replaces_document_version: 1 }, { id: "a" }, { version: 4 }, { name: "近名甲.md" },
+    { project_id: "other" }]) {
+    assert.equal(exactFormatReplacement([original, newer], "project", target, { ...receipt, ...bad }), null);
+  }
+  const history = { ...target, group: "background" };
+  assert.equal(exactFormatHistory([makeDocument("a", 2, true, "published")], "project", history)?.id, "a");
+  const previousHistory = makeDocument("a", 2, false, "published");
+  const historyNext = exactFormatReplacement([previousHistory, newer], "project", history, receipt);
+  assert.equal(exactFormatHistory([previousHistory, newer], "project", historyNext), null);
+  const published = makeDocument("new", 3, true, "published");
+  assert.equal(exactFormatHistory([previousHistory, published], "project", historyNext), published);
+});
+
+test("verified JSON under a retained DOCX name opens only the originally matched chapter and exact JSON repair", () => {
+  const plan = normalizeReviewInputPlan(response({
+    structured_input_preflight: preflight(chapterB, verifiedJson),
+  }), "project", request, selected);
+  const [target] = plan.structuredInputPreflight.items;
+  assert.deepEqual(target, {
+    id: "b", name: "乙.docx", version: 2, invalidItemIndex: 2, group: "target", formatOrigin: "verified_json_revision",
+  });
+  assert.equal(plan.signature, sign);
+  const active = {
+    id: "b", name: "乙.docx", version: 2, project_id: "project", active: true, document_role: "chapter",
+    narrative_context: { resolution_state: "confirmed", publication_status: "draft" },
+  };
+  assert.equal(exactFormatDraft([active], "project", target), active);
+  for (const bad of [{ id: "near-name" }, { version: 3 }, { name: "近名乙.docx" },
+    { document_role: "reference" }, { project_id: "neighbor" }, { active: false }]) {
+    assert.equal(exactFormatDraft([{ ...active, ...bad }], "project", target), null);
+  }
+  assert.equal(exactFormatDraft([active], "project", { ...target, formatOrigin: undefined }), null);
+  assert.equal(exactFormatDraft([active], "project", { ...target, formatOrigin: "unknown" }), null);
+
+  const original = { ...active, active: false };
+  const repaired = { ...active, id: "b-v3", version: 3 };
+  const receipt = {
+    id: "b-v3", project_id: "project", name: "乙.docx", version: 3,
+    uploaded_filename: "乙修订.json", uploaded_format: "json", replaces_document_id: "b", replaces_document_version: 2,
+  };
+  const handoff = exactFormatReplacement([original, repaired], "project", target, receipt);
+  assert.equal(exactFormatDraft([original, repaired], "project", handoff), repaired);
+  for (const bad of [{ uploaded_format: "docx" }, { replaces_document_id: "near-name" },
+    { replaces_document_version: 1 }, { id: "b" }, { version: 4 }]) {
+    assert.equal(exactFormatReplacement([original, repaired], "project", target, { ...receipt, ...bad }), null);
+  }
+});
+
+test("format-policy rejects without offering a nonexistent mode, while proof failure asks to recheck", () => {
+  assert.equal(reviewFormatPlanErrorMessage("review_format_policy_incompatible"), "这套设置下暂不能审查这份跨格式稿（未创建任务）。");
+  assert.match(reviewFormatPlanErrorMessage("review_format_proof_unavailable"), /无法核实.*没有启动.*准确版本.*重新核对用稿/);
+  assert.equal(reviewFormatPlanErrorMessage("review_format_member_limit_exceeded"), "本次用稿超过跨格式审查可核对的 256 份上限，未创建任务。");
+  assert.equal(reviewFormatPlanErrorMessage("not_a_format_failure"), null);
 });

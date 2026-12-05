@@ -123,3 +123,12 @@ test("only a completed, unchanged comparison without unresolved material is comp
     assert.equal(canCompactUnchangedImpact(limited), false);
   }
 });
+
+
+test("a format-policy recheck block does not announce a manuscript change", () => {
+  const recheck = { inputs_changed: null, can_prepare: false, reason: "recheck_review_format_incompatible", input_signature: null };
+  const status = { comparison_status: "unavailable", recheck };
+  assert.match(recheckReason(recheck.reason), /未判断稿件有变化/);
+  assert.match(impactHeadline(status), /暂不能按相同方式复检/);
+  assert.equal(canPrepareRecheck(status), false);
+});

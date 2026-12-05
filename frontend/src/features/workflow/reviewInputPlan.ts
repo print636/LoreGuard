@@ -9,17 +9,29 @@ export type ReviewInputSource = {
   scopeLabels: string[];
 };
 
-export type FormatRevisionTarget = Pick<ReviewInputSource, "id" | "name" | "version">;
+type FormatRevisionGroup = "target" | "background";
+type FormatRevisionOrigin = "verified_json_revision";
+
+export type FormatRevisionTarget = Pick<ReviewInputSource, "id" | "name" | "version"> & {
+  group?: FormatRevisionGroup;
+  formatOrigin?: FormatRevisionOrigin;
+};
+
+export function hasFormatRevisionSource(name: string, origin: unknown): boolean {
+  const logicalName = name.toLowerCase();
+  if (origin === undefined) return logicalName.endsWith(".json");
+  return origin === "verified_json_revision" && [".json", ".md", ".txt", ".docx"].some(suffix => logicalName.endsWith(suffix));
+}
 
 export function exactPublishedHistorySource(rows: ReviewInputSource[], expected: FormatRevisionTarget): ReviewInputSource | null {
   const [row, duplicate] = rows.filter(source => source.id === expected.id);
-  return row && !duplicate && row.name === expected.name && row.version === expected.version &&
+  return expected.group !== "target" && row && !duplicate && row.name === expected.name && row.version === expected.version &&
     row.role === "chapter" && row.publication === "published" ? row : null;
 }
 
 export type StructuredInputPreflight = {
   status: "checked" | "partial" | "unavailable";
-  items: (FormatRevisionTarget & { invalidItemIndex: number })[];
+  items: (FormatRevisionTarget & { group: FormatRevisionGroup; invalidItemIndex: number })[];
   uncheckedCount: number;
 };
 
@@ -46,7 +58,7 @@ function integer(value: unknown): value is number {
 }
 
 function normalizeStructuredInputPreflight(
-  value: unknown, sources: ReviewInputSource[],
+  value: unknown, sources: ReviewInputSource[], group: FormatRevisionGroup,
 ): StructuredInputPreflight {
   // This is advisory only. Missing or inconsistent evidence must not invalidate
   // the existing plan or attach a format warning to an unverified document.
@@ -65,9 +77,11 @@ function normalizeStructuredInputPreflight(
     if (!row || typeof row.document_id !== "string" ||
         !integer(row.invalid_item_index) || row.invalid_item_index < 1) return unavailable;
     const source = remaining.get(row.document_id);
-    if (!source || row.document_name !== source.name || row.document_version !== source.version) return unavailable;
+    if (!source || row.document_name !== source.name || row.document_version !== source.version ||
+        !hasFormatRevisionSource(source.name, row.format_origin)) return unavailable;
     remaining.delete(source.id);
-    items.push({ id: source.id, name: source.name, version: source.version, invalidItemIndex: row.invalid_item_index });
+    items.push({ id: source.id, name: source.name, version: source.version, invalidItemIndex: row.invalid_item_index,
+      group, ...(row.format_origin === "verified_json_revision" ? { formatOrigin: row.format_origin } : {}) });
   }
   return { status, items, uncheckedCount: data.unchecked_count };
 }
@@ -93,6 +107,19 @@ export function reviewInputPlanErrorCode(payload: unknown): string | null {
   const source = record(payload);
   const detail = record(source?.detail) ?? source;
   return typeof detail?.code === "string" ? detail.code : null;
+}
+
+export function reviewFormatPlanErrorMessage(code: string | null): string | null {
+  if (code === "review_format_policy_incompatible") {
+    return "这套设置下暂不能审查这份跨格式稿（未创建任务）。";
+  }
+  if (code === "review_format_member_limit_exceeded") {
+    return "本次用稿超过跨格式审查可核对的 256 份上限，未创建任务。";
+  }
+  if (code === "review_format_proof_unavailable") {
+    return "无法核实本次用稿的实际格式或原文，本次没有启动。请在「文稿与资料」核对准确版本，再重新核对用稿。";
+  }
+  return null;
 }
 
 const exclusionLabels = new Map([
@@ -157,9 +184,9 @@ export function normalizeReviewInputPlan(
   });
   return { signature: data.plan_signature, targets, backgrounds, excluded, excludedTotal: data.excluded_documents_total,
     ...(!request.character_review_enabled && data.structured_input_preflight !== undefined
-      ? { structuredInputPreflight: normalizeStructuredInputPreflight(data.structured_input_preflight, targets) }
+      ? { structuredInputPreflight: normalizeStructuredInputPreflight(data.structured_input_preflight, targets, "target") }
       : {}),
     ...(!request.character_review_enabled && backgrounds.length > 0 && data.structured_background_preflight !== undefined
-      ? { structuredBackgroundPreflight: normalizeStructuredInputPreflight(data.structured_background_preflight, backgrounds) }
+      ? { structuredBackgroundPreflight: normalizeStructuredInputPreflight(data.structured_background_preflight, backgrounds, "background") }
       : {}) };
 }
