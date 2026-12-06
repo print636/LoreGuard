@@ -7,12 +7,77 @@ from __future__ import annotations
 
 import json
 import os
+import re
 from pathlib import Path
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
 
 _MARKER = "P148_NATIVE_MIGRATION_AUTH_EMPTY_STATUS_AND_RAW_CLOSE_OK"
+_PRAGMA_DIAG = "P150_FIRST_DENIED_MIGRATION_PRAGMA"
+# Names here are labels for a denial, not an authorization list.
+_PRAGMA_NAMES = (
+    "table_info", "table_xinfo", "index_list", "index_info", "index_xinfo", "foreign_key_list",
+    "read_uncommitted", "foreign_keys", "database_list", "table_list",
+)
+_PRAGMA_AXES = (
+    {"migration"},
+    {"migration", "app", "other"},
+    {"none", "migration-execute", "migration-table", "migration-index", "migration-txn-end", "other"},
+    set(_PRAGMA_NAMES) | {"other"},
+    {"exact", "case-folded", "other"},
+    {"none", "empty", "onoff-literal", "integer", "identifier", "other"},
+    {"none", "main", "temp", "other"},
+    {"direct", "indirect"},
+    {"owner", "other"},
+)
+
+
+def _pragma_refusal_detail(phase, mode, permit, name, arg, database, source, on_owner_thread):
+    # No field of the emitted record is copied from a raw name, parameter,
+    # SQL string, path, trigger, or exception. All labels are finite.
+    name_enum, spelling = "other", "other"
+    for known in _PRAGMA_NAMES:
+        if type(name) is str and len(name) <= 32 and name.casefold() == known:
+            name_enum, spelling = known, ("exact" if name == known else "case-folded")
+            break
+    if arg is None:
+        arg_class = "none"
+    elif type(arg) is not str or len(arg) > 160:
+        arg_class = "other"
+    elif arg == "":
+        arg_class = "empty"
+    elif arg.casefold() in {"on", "off", "true", "false", "yes", "no"}:
+        arg_class = "onoff-literal"
+    elif re.fullmatch(r"[+-]?[0-9]+", arg):
+        arg_class = "integer"
+    elif re.fullmatch(r"[a-zA-Z0-9_]+", arg):
+        arg_class = "identifier"
+    else:
+        arg_class = "other"
+    if permit is None:
+        lane = "none"
+    elif permit[0] == "migration-txn-end":
+        lane = "migration-txn-end"
+    elif permit[0] != "migration":
+        lane = "other"
+    elif permit[1] is None:
+        lane = "migration-execute"
+    else:
+        lane = {"table": "migration-table", "index": "migration-index"}.get(permit[1][0], "other")
+    phase_enum = "migration" if phase == "migration" else "other"
+    mode_enum = "migration" if mode == "migration" else "app" if mode == "app" else "other"
+    db_enum = "none" if database is None else "main" if database == "main" else "temp" if database == "temp" else "other"
+    return ":".join((_PRAGMA_DIAG, phase_enum, mode_enum, lane, name_enum, spelling, arg_class,
+                     db_enum, "direct" if source is None else "indirect", "owner" if on_owner_thread else "other"))
+
+
+def _valid_pragma_refusal_line(line):
+    if len(line) > 180:
+        return False
+    fields = line.split(":")
+    return (len(fields) == len(_PRAGMA_AXES) + 1 and fields[0] == _PRAGMA_DIAG
+            and all(value in allowed for value, allowed in zip(fields[1:], _PRAGMA_AXES)))
 
 
 def test_native_authenticated_empty_provider_status(tmp_path, capsys):
@@ -38,6 +103,14 @@ def test_native_authenticated_empty_provider_status(tmp_path, capsys):
             if layer_a:
                 with capsys.disabled():
                     print(a_marker, flush=True)
+                lines = lines[1:]
+            # Child emits at most one diagnostic adjacent to the existing
+            # STOP token. Never print an unclassified line or trust a record
+            # from a success or a different stage.
+            if (not layer_a and result.returncode == 1 and len(lines) == 2
+                    and _valid_pragma_refusal_line(lines[0]) and lines[1] == "STOP:migration:pragma"):
+                with capsys.disabled():
+                    print(lines[0], flush=True)
                 lines = lines[1:]
             if not layer_a or result.returncode or len(lines) != 1 or result.stderr:
                 approved = {f"STOP:{stage}{suffix}" for stage in (
@@ -80,6 +153,7 @@ def _child(lane, scratch):
     nullpool_seen, nullpool_closed, apppool_seen = [], [], []
     ddl_done, driver_blocks, ddl_negative = set(), [], []
     auth_denials, migration_txn_ends = [], []
+    first_migration_pragma = None
     counters = dict(status=0, config=0, stale=0, wrong_owner=0, raw=0)
     active = contextvars.ContextVar("p148_request", default=None)
     pending = None
@@ -351,6 +425,7 @@ def _child(lane, scratch):
             opening = False
         connections[raw] = "migration" if phase == "migration" else "app"
         def authorize(action, a, b, database, source):
+            nonlocal first_migration_pragma
             verdict = protect(raw, action, a, b, database, source)
             if verdict == sql.SQLITE_DENY:
                 # Fixed opcode categories only: no SQL, role IDs or values.
@@ -358,6 +433,18 @@ def _child(lane, scratch):
                     category = "protected-read"
                 elif action == sql.SQLITE_PRAGMA:
                     category = "pragma"
+                    # Scope is from this enrolled connection/control phase,
+                    # not a SQL string. The planned canaries are READs, so
+                    # cannot occupy this one, first-denied-PRAGMA record.
+                    if phase == "migration" and first_migration_pragma is None:
+                        try:
+                            first_migration_pragma = _pragma_refusal_detail(
+                                phase, connections.get(raw), executing.get(raw), a, b, database, source,
+                                threading.get_ident() == owner_thread,
+                            )
+                        except Exception:
+                            # Diagnostic failure cannot change the gate result.
+                            first_migration_pragma = ""
                 elif action in write:
                     category = "write"
                 elif action in {sql.SQLITE_CREATE_TABLE, sql.SQLITE_CREATE_INDEX, sql.SQLITE_ALTER_TABLE}:
@@ -737,6 +824,9 @@ def _child(lane, scratch):
     except Exception:
         unexpected = auth_denials[1:] if ddl_negative else auth_denials
         suffix = ":" + unexpected[0][1] if unexpected else ""
+        if (stage == "migration" and suffix == ":pragma" and first_migration_pragma
+                and _valid_pragma_refusal_line(first_migration_pragma)):
+            print(first_migration_pragma, flush=True)
         print("STOP:" + stage + suffix, flush=True)
         return 1
 
