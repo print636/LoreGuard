@@ -3,7 +3,10 @@ on: [push, pull_request]
 jobs:
   test:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     env:
+      WINDOWS_TRIAL_EXPORT: ${{ github.repository == 'print636/LoreGuard' && github.event_name == 'push' && github.ref == 'refs/heads/codex/windows-trial-pages-c12b6207' && github.run_attempt == '1' && github.event.created == true && github.event.forced == false && github.event.deleted == false && github.event.before == '0000000000000000000000000000000000000000' && github.event.after == github.sha }}
       DATABASE_URL: sqlite:////tmp/loreguard-ci.db
       OPENAI_API_KEY: ""
       ENABLE_MODEL_EXTRACTION: "false"
@@ -11,6 +14,9 @@ jobs:
       ENABLE_EMBEDDINGS: "false"
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          fetch-depth: ${{ env.WINDOWS_TRIAL_EXPORT == 'true' && 2 || 1 }}
       - uses: actions/setup-python@v7
         with: {python-version: "3.12"}
       - run: pip install -r requirements-dev.txt
@@ -21,10 +27,30 @@ jobs:
       - run: corepack enable
       - run: pnpm install --frozen-lockfile
         working-directory: frontend
-      - run: pnpm run build
+      - name: Check Windows trial page inputs
+        if: ${{ env.WINDOWS_TRIAL_EXPORT == 'true' }}
+        run: python .github/scripts/export_windows_trial_pages.py before
+      - id: production_frontend
+        run: pnpm run build
         working-directory: frontend
+      - name: Package verified Windows trial pages
+        id: package_windows_trial_pages
+        if: ${{ success() && env.WINDOWS_TRIAL_EXPORT == 'true' && steps.production_frontend.outcome == 'success' }}
+        env:
+          LOREGUARD_BUILD_STEP: ${{ steps.production_frontend.outcome }}
+        run: python .github/scripts/export_windows_trial_pages.py after
       - run: pnpm test
         working-directory: frontend
+      - name: Upload Windows trial pages (one-shot)
+        if: ${{ success() && env.WINDOWS_TRIAL_EXPORT == 'true' && steps.package_windows_trial_pages.outcome == 'success' }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: loreguard-windows-trial-pages-${{ github.sha }}-a${{ github.run_attempt }}
+          path: ${{ runner.temp }}/loreguard-windows-trial-pages.zip
+          if-no-files-found: error
+          retention-days: 7
+          overwrite: false
+          include-hidden-files: false
   compose-smoke:
     needs: test
     runs-on: ubuntu-latest
