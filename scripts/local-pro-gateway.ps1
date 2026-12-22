@@ -1,7 +1,7 @@
 [CmdletBinding()]
 param(
     [Parameter(Mandatory = $true)]
-    [ValidateSet('Setup', 'Start', 'Stop', 'Status', 'CodexLogin', 'SiwcBind', 'Models', 'StartLoreGuard', 'StopLoreGuard')]
+    [ValidateSet('Setup', 'Start', 'Stop', 'Status', 'CodexLogin', 'SiwcBind', 'Models', 'EnableGpt63', 'StartLoreGuard', 'StopLoreGuard')]
     [string]$Action,
     [string]$CredentialFileName
 )
@@ -28,7 +28,9 @@ $taskAppPython = Join-Path $taskRepository '.venv\Scripts\python.exe'
 $taskAppData = Join-Path $taskRuntime 'loreguard-data'
 $taskExe = Join-Path $taskRuntime "bin\$taskVersion\cli-proxy-api.exe"
 $taskBaseUrl = 'http://127.0.0.1:8317/v1'
+$taskCatalogPath = Join-Path $taskRuntime 'models-gpt63.json'
 . (Join-Path $PSScriptRoot 'local-pro-gateway-proxy.ps1')
+. (Join-Path $PSScriptRoot 'local-pro-gateway-catalog.ps1')
 
 function Assert-NoReparsePath([string]$Path) {
     $taskWalk = [IO.Path]::GetFullPath($Path)
@@ -99,6 +101,14 @@ function Assert-Installation {
     if ((Get-FileHash -LiteralPath $taskConfig -Algorithm SHA256).Hash -ne $taskManifest.config_sha256 -or
         (Get-FileHash -LiteralPath $taskKeyPath -Algorithm SHA256).Hash -ne $taskManifest.key_sha256) {
         throw 'Private configuration changed; the local-only launcher refuses unreviewed edits.'
+    }
+    if ($taskManifest.PSObject.Properties['model_catalog_sha256']) {
+        Assert-NoReparsePath $taskCatalogPath
+        if ($taskManifest.model_catalog_sha256 -notmatch '^[A-Fa-f0-9]{64}$' -or
+            !(Test-Path -LiteralPath $taskCatalogPath -PathType Leaf) -or
+            (Get-FileHash -LiteralPath $taskCatalogPath -Algorithm SHA256).Hash -ne $taskManifest.model_catalog_sha256) {
+            throw 'Pinned local model catalog is missing or changed; refusing startup.'
+        }
     }
 }
 
@@ -350,6 +360,88 @@ plugins:
 }
 
 Assert-Installation
+if ($Action -eq 'EnableGpt63') {
+    $taskManifest = Get-Content -LiteralPath $taskManifestPath -Raw | ConvertFrom-Json
+    if ($taskManifest.PSObject.Properties['model_catalog_sha256']) {
+        Write-Output 'Verified existing GPT-6.3 Astra catalog extension; default model and credentials unchanged.'
+        return
+    }
+    if ($null -ne (Get-OwnedProcess $taskStatePath) -or $null -ne (Get-OwnedProcess $taskOAuthStatePath) -or
+        @(Get-NetTCPConnection -State Listen -LocalPort 8317 -ErrorAction SilentlyContinue).Count -gt 0) {
+        throw 'Stop the owned gateway before enabling its catalog extension; no active service will be changed.'
+    }
+    $taskAuthSummary = Get-AuthSummary
+    $taskAuthFiles = @(Get-ChildItem -LiteralPath $taskAuthDir -Filter '*.json' -File)
+    if ($taskAuthSummary.total -ne 1 -or $taskAuthSummary.bound -ne 1 -or $taskAuthFiles.Count -ne 1) {
+        throw 'The catalog extension requires exactly one SIWC-bound account.'
+    }
+    Assert-NoReparsePath $taskAuthFiles[0].FullName
+    $taskAuthMetadata = Get-Content -LiteralPath $taskAuthFiles[0].FullName -Raw | ConvertFrom-Json
+    $taskPro = $taskAuthMetadata.PSObject.Properties['plan_type'] -and $taskAuthMetadata.plan_type -eq 'pro'
+    Remove-Variable taskAuthMetadata -ErrorAction SilentlyContinue
+    if (!$taskPro) { throw 'This extension only changes the verified Pro catalog; no account plan will be modified.' }
+    $taskVisibleModels = @(& $PSCommandPath -Action Models)
+    if ('gpt-6.3-astra' -notin $taskVisibleModels) { throw 'The official account catalog does not list GPT-6.3 Astra; no local model will be added.' }
+    if (Test-Path -LiteralPath $taskCatalogPath) { throw 'Unregistered catalog file already exists; refusing to overwrite it.' }
+
+    # Download public metadata only, pinned to the installed source commit and
+    # digest. Never fetch catalogs from a credential-bearing/private endpoint.
+    Add-Type -AssemblyName System.Net.Http
+    $taskHandler = New-Object System.Net.Http.HttpClientHandler
+    $taskHandler.AllowAutoRedirect = $false
+    Set-LocalGatewayHttpProxy $taskHandler (Get-LocalGatewayProxy)
+    $taskClient = New-Object System.Net.Http.HttpClient($taskHandler)
+    $taskClient.Timeout = [TimeSpan]::FromSeconds(20)
+    $taskClient.MaxResponseContentBufferSize = 1048576
+    $taskResponse = $null
+    try {
+        $taskSource = 'https://raw.githubusercontent.com/router-for-me/CLIProxyAPI/2422c6b0f5fe16495320fa29456493874c1977a0/internal/registry/models/models.json'
+        $taskResponse = $taskClient.GetAsync($taskSource).GetAwaiter().GetResult()
+        if ([int]$taskResponse.StatusCode -ne 200) { throw 'Pinned public catalog download was not successful.' }
+        $taskBytes = $taskResponse.Content.ReadAsByteArrayAsync().GetAwaiter().GetResult()
+        $taskHasher = [Security.Cryptography.SHA256]::Create()
+        try { $taskDigest = ([BitConverter]::ToString($taskHasher.ComputeHash($taskBytes))).Replace('-', '').ToLowerInvariant() }
+        finally { $taskHasher.Dispose() }
+        if ($taskDigest -ne '202d50ff901832d8ed915db9a4f852e957ea5c2370b5f8bbfac7db226ba8b7d9') { throw 'Pinned base catalog digest mismatch.' }
+        $taskCatalogText = New-Gpt63GatewayCatalog ([Text.Encoding]::UTF8.GetString($taskBytes))
+    } catch { throw 'Pinned public catalog could not be prepared; private configuration was not changed.' }
+    finally {
+        if ($null -ne $taskResponse) { $taskResponse.Dispose() }
+        $taskClient.Dispose()
+        $taskHandler.Dispose()
+    }
+    # Recheck after public network I/O before copying or changing private files.
+    Assert-Installation
+    $taskConfigBefore = Get-Content -LiteralPath $taskConfig -Raw
+    $taskManifestBefore = Get-Content -LiteralPath $taskManifestPath -Raw
+    $taskConfigAfter = Add-LocalGatewayCatalogSource $taskConfigBefore $taskCatalogPath
+    $taskBackupRoot = Join-Path $taskRuntime 'configuration-backups'
+    Assert-NoReparsePath $taskBackupRoot
+    if (!(Test-Path -LiteralPath $taskBackupRoot)) { New-Item -ItemType Directory -Path $taskBackupRoot | Out-Null }
+    Set-PrivateDirectoryAcl $taskBackupRoot
+    $taskBackup = Join-Path $taskBackupRoot ('catalog-gpt63-' + [Guid]::NewGuid().ToString('N'))
+    New-Item -ItemType Directory -Path $taskBackup | Out-Null
+    Set-PrivateDirectoryAcl $taskBackup
+    Copy-Item -LiteralPath $taskConfig -Destination (Join-Path $taskBackup 'config.yaml')
+    Copy-Item -LiteralPath $taskManifestPath -Destination (Join-Path $taskBackup 'installation.json')
+    try {
+        Write-PrivateText $taskCatalogPath $taskCatalogText
+        Write-PrivateText $taskConfig $taskConfigAfter
+        $taskManifest.config_sha256 = (Get-FileHash -LiteralPath $taskConfig -Algorithm SHA256).Hash
+        $taskManifest | Add-Member -NotePropertyName model_catalog_sha256 -NotePropertyValue ((Get-FileHash -LiteralPath $taskCatalogPath -Algorithm SHA256).Hash)
+        Write-PrivateText $taskManifestPath ($taskManifest | ConvertTo-Json -Depth 32)
+        Assert-Installation
+    } catch {
+        Write-PrivateText $taskConfig $taskConfigBefore
+        Write-PrivateText $taskManifestPath $taskManifestBefore
+        if (Test-Path -LiteralPath $taskCatalogPath) { Move-Item -LiteralPath $taskCatalogPath -Destination (Join-Path $taskBackup 'catalog.failed.json') }
+        throw 'Catalog installation failed; prior private configuration restored and diagnostic copy retained.'
+    }
+    Write-Output 'Added exact GPT-6.3 Astra ID to the local Pro catalog; binary, credentials and default model unchanged.'
+    Write-Output 'Private configuration backup retained under configuration-backups. Start the gateway, then verify both its local model list and real inference.'
+    return
+}
+
 if ($Action -eq 'Stop') {
     Stop-OwnedProcess $taskStatePath
     Stop-OwnedProcess $taskOAuthStatePath

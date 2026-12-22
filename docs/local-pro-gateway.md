@@ -33,6 +33,7 @@ C:\Users\dell\Desktop\dev\tools\LoreGuard-Pro-Gateway\
   bin\8.0.33\cli-proxy-api.exe
   downloads\                         # 固定发行包及校验文件
   installation.json                   # 归属、版本、SHA-256，不含密钥
+  models-gpt63.json                    # 可选：固定来源的本地模型目录扩展
   config.yaml                         # 私有真实配置，包含本机客户端密钥
   client-api-key.txt                  # 在 LoreGuard 表单使用的固定密钥
   auth\                              # 本实例的 OAuth 凭据，不复用 .codex/auth.json
@@ -74,6 +75,51 @@ oauth:
 `--local-model` 固定本版本内置模型目录，不为无凭据预检下载动态模型目录。
 没有管理密钥时，两套 management/config 路由返回 404。服务只监听 IPv4 loopback，
 不监听 `0.0.0.0`，不要为方便访问而修改为全网卡绑定。
+
+### 可选：把 GPT-6.3 Astra 加入原本机接口
+
+上游授权账户目录和本机 `GET /v1/models` 不是同一份目录。账户可见
+`gpt-6.3-astra`，不代表旧网关已经注册了它；反过来，模型出现在本机列表中也不证明
+账户有权推理。`-Action Models` 读取的仍是**上游账户目录**。
+
+当前使用网关正式支持的 `models.catalog` 本地文件扩展，不升级二进制、不伪装模型
+名称、不改授权或客户端密钥。管理员明确启用前，原安装行为不变。启用要求当前只有
+一个 SIWC 绑定的 Pro 账户，且官方账户目录确实列出目标模型；不会修改账户计划。
+
+先等正在执行的请求结束，再运行：
+
+```powershell
+.\scripts\local-pro-gateway.ps1 -Action Stop
+.\scripts\local-pro-gateway.ps1 -Action EnableGpt63
+.\scripts\local-pro-gateway.ps1 -Action Start
+```
+
+`EnableGpt63` 只在网关停止时安装：下载固定源码提交中的公共模型目录，验证
+SHA-256，保留该快照全部已有定义，并在 Pro 部分追加真实 ID `gpt-6.3-astra`。
+快照可能与旧二进制嵌入目录存在差异，不将本机列表数量简单解释为新增授权数量。
+
+- 来源：[`2422c6b0` 的模型目录](https://github.com/router-for-me/CLIProxyAPI/blob/2422c6b0f5fe16495320fa29456493874c1977a0/internal/registry/models/models.json)。
+- 原始目录 SHA-256：`202d50ff901832d8ed915db9a4f852e957ea5c2370b5f8bbfac7db226ba8b7d9`。
+- [网关目录配置](https://github.com/router-for-me/CLIProxyAPI/blob/v8.0.33/config.example.yaml)：显式本地目录优先于 `--local-model`。
+- [模型元数据来源](https://developers.openai.com/api/docs/models/gpt-6.3-astra)：上下文及推理档位只代表模型元数据，不是 LoreGuard 长篇容量或质量验收结果；创建时间未知，目录记为 `0`。
+
+生成文件位于原私有运行目录。改动前的 `config.yaml` 与 `installation.json`
+保存在同目录 `configuration-backups/catalog-gpt63-*` 的受限备份中。写入失败会还原
+原配置；安装成功后，目录自身的 SHA-256 也加入启动完整性检查，缺失或被改动会拒绝
+启动。已验证的安装重复启用不会重复追加或改写文件。
+
+需要回退时，停止本实例，核对并还原**本次**备份中的配置及 manifest，再启动；保留
+目录文件便于核查，不要删除授权或固定密钥，也不要用任意更早的备份覆盖当前设置。
+回退后再次启用前，应先核对保留的未注册目录文件，启动器不会静默覆盖它。
+
+启用后继续使用原 Base URL `http://127.0.0.1:8317/v1` 和原客户端密钥，在调用方将
+模型填写为 `gpt-6.3-astra` 即可。**不会自动修改 LoreGuard 的 `.env` 默认模型或
+网站账户保存的模型**，也不改写已冻结任务。
+
+本次本机验证：本机目录含目标 ID；真实 Chat Completions 返回 HTTP 200，响应
+`model` 与请求的 `gpt-6.3-astra` 完全一致，JSON 合同通过；生产抽取器对原创三行
+短文完成 1 个模型分块、0 失败、4 条有效记录，保留 3 条抽取提示。仅证明接通及
+小输入格式兼容，不证明角色审查准确率、全部工具能力或长篇负载已达标。
 
 ## 2. 先准备，再由本人做浏览器授权
 
